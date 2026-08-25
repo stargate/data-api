@@ -1,5 +1,6 @@
 package io.stargate.sgv2.jsonapi.api.v1.mcp;
 
+import static io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfig.RerankingProviderConfig.ModelConfig.RequestProperties.TruncateOption.NONE;
 import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -530,7 +531,7 @@ class McpClauseSchemaContractTest {
                 ApiModelSupport.SupportStatus.SUPPORTED, Optional.empty()),
             false,
             "https://example.com/rerank",
-            new RequestPropertiesImpl(3, 10, 100, 100, 0.5, 10));
+            new RequestPropertiesImpl(3, 10, 100, 100, 0.5, 10, NONE));
     return new RerankingProvidersConfigImpl(
         Map.of(
             "nvidia",
