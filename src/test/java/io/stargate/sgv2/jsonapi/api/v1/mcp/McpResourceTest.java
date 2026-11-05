@@ -25,6 +25,7 @@ import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
 import io.stargate.sgv2.jsonapi.api.request.EmbeddingCredentialsResolver;
 import io.stargate.sgv2.jsonapi.api.request.RequestContext;
 import io.stargate.sgv2.jsonapi.api.request.tenant.RequestTenantResolver;
+import io.stargate.sgv2.jsonapi.api.request.token.PrincipalTokenResolver;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeatures;
 import io.stargate.sgv2.jsonapi.metrics.JsonProcessingMetricsReporter;
@@ -262,6 +263,7 @@ class McpResourceTest {
         () -> routingContext,
         () -> securityIdentity,
         instanceOf(tenantResolver),
+        instanceOf(new PrincipalTokenResolver()),
         instanceOf(mock(EmbeddingCredentialsResolver.class)));
   }
 
