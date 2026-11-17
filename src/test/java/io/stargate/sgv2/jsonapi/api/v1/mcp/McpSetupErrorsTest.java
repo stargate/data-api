@@ -46,6 +46,7 @@ import io.stargate.sgv2.jsonapi.api.request.EmbeddingCredentialsResolver;
 import io.stargate.sgv2.jsonapi.api.request.RequestContext;
 import io.stargate.sgv2.jsonapi.api.request.tenant.RequestTenantResolver;
 import io.stargate.sgv2.jsonapi.api.request.token.PrincipalTokenResolver;
+import io.stargate.sgv2.jsonapi.api.security.McpOAuthMetadata;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
 import io.stargate.sgv2.jsonapi.config.feature.FeaturesConfig;
 import io.stargate.sgv2.jsonapi.exception.APIException;
@@ -146,6 +147,7 @@ class McpSetupErrorsTest {
         new McpResource(
             objectMapper,
             mock(Validator.class),
+            mock(McpOAuthMetadata.class),
             commandProcessor,
             mock(MeterRegistry.class),
             mock(JsonProcessingMetricsReporter.class),
