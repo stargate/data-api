@@ -103,7 +103,6 @@ public class DocumentScores implements Comparable<DocumentScores> {
     // $vectorRank is null. For example, a document from a $lexical sort with includeScores gets:
     //   {"scores": {"$rerank": 3.5, "$vector": -2.14748365E9, "$vectorRank": null,
     //               "$bm25Rank": 1, "$rrf": 0.016393442}}
-    // Write null as the $vector score instead, the same as the ranks below.
     return new DocumentScoresDesc(
         rerankScore.score(),
         vectorScore.score(),
