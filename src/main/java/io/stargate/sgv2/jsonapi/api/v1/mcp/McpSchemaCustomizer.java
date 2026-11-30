@@ -42,6 +42,12 @@ public class McpSchemaCustomizer implements SchemaGeneratorConfigCustomizer {
                   ? schema.description()
                   : null;
             })
+        // A field with @Schema(nullable) also accepts null, as it does for Swagger.
+        .withNullableCheck(
+            field -> {
+              var schema = field.getAnnotationConsideringFieldAndGetter(Schema.class);
+              return schema != null && schema.nullable() ? Boolean.TRUE : null;
+            })
         // Leave out fields that are not part of the request JSON.
         .withIgnoreCheck(
             field -> {
