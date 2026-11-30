@@ -271,11 +271,11 @@ request-errors:
     code: UNSUPPORTED_RERANKING_COMMAND
     title: Reranking not enabled and no override provided
     body: |-
-      The `findAndRerank` is not enabled for the collection, and a reranking service override was not provided with the command.
+      The command attempted to run `findAndRerank` without a reranking service. The collection does not have reranking enabled, and the command has no `rerank` option to override the reranking service.
 
-      The Command is only supported for collections that have `vector`, `lexical`, and `rerank` configured, or when a reranking service override is provided via the `rerank` command option. They additionally require a vectorize configuration if `$vectorize` is used.
+      The command uses the reranking service in its `rerank` option, e.g. `{"rerank": {"provider": "nvidia", "modelName": "nvidia/llama-3.2-nv-rerankqa-1b-v2"}}`. Without this option, it uses the reranking service of the collection.
 
-      Resend using a supported collection or provide a `rerank` override in the command options.
+      Resend the command with a `rerank` option, or use a collection that has reranking enabled.
 
   - scope:
     code: INVALID_RERANK_OVERRIDE
