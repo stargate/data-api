@@ -62,7 +62,8 @@ public class DocumentScores implements Comparable<DocumentScores> {
 
   /**
    * When we did a read with only a filter and optional field sorts. The document gets an RRF score
-   * for its rank. The scores have no filter rank.
+   * for its rank, so documents with the same rerank score keep the user's sort order, e.g. <code>
+   * {"age": -1}</code>.
    */
   static DocumentScores fromFilterRead(int rank) {
     return new DocumentScores(
