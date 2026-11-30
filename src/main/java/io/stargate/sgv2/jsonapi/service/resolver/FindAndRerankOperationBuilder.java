@@ -196,8 +196,6 @@ class FindAndRerankOperationBuilder {
     // copying the hybrid limits on the command context so the find command resolver can pick it up
     // when the command runs later, so we can set the page size to be the same as the limit
     // A sort without $hybrid has no hybridLimits, so we copy the read limit of its one read
-    // For a filter read the resolver only checks that the hybrid limits are set, then it reads up
-    // to the limit of the read
     commandContext.setHybridLimits(
         switch (command.sortClause()) {
           case FindAndRerankSort.MultiLeg ignored ->
