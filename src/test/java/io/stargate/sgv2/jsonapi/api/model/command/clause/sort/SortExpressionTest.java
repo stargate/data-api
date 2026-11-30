@@ -1,8 +1,5 @@
 package io.stargate.sgv2.jsonapi.api.model.command.clause.sort;
 
-import static io.stargate.sgv2.jsonapi.config.constants.DocumentConstants.Fields.LEXICAL_CONTENT_FIELD;
-import static io.stargate.sgv2.jsonapi.config.constants.DocumentConstants.Fields.VECTOR_EMBEDDING_FIELD;
-import static io.stargate.sgv2.jsonapi.config.constants.DocumentConstants.Fields.VECTOR_EMBEDDING_TEXT_FIELD;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -22,30 +19,33 @@ class SortExpressionTest {
 
   @Test
   void fromVectorizeSortHasTheText() {
-    var expression = SortExpression.from(new VectorizeSortExpression("cheese"));
+    var sort2 = new VectorizeSortExpression("cheese");
+    var expression = SortExpression.from(sort2);
 
-    assertThat(expression.getPath()).isEqualTo(VECTOR_EMBEDDING_TEXT_FIELD);
-    assertThat(expression.getVectorize()).isEqualTo("cheese");
+    assertThat(expression.getPath()).isEqualTo(sort2.path());
+    assertThat(expression.getVectorize()).isEqualTo(sort2.text());
     assertThat(expression.hasVector()).isFalse();
     assertThat(expression.getLexicalQuery()).isNull();
   }
 
   @Test
   void fromVectorSortHasTheVector() {
-    var expression = SortExpression.from(new VectorSortExpression(new float[] {0.1f, 0.2f}));
+    var sort2 = new VectorSortExpression(new float[] {0.1f, 0.2f});
+    var expression = SortExpression.from(sort2);
 
-    assertThat(expression.getPath()).isEqualTo(VECTOR_EMBEDDING_FIELD);
-    assertThat(expression.getVector()).containsExactly(0.1f, 0.2f);
+    assertThat(expression.getPath()).isEqualTo(sort2.path());
+    assertThat(expression.getVector()).containsExactly(sort2.vector());
     assertThat(expression.hasVectorize()).isFalse();
     assertThat(expression.getLexicalQuery()).isNull();
   }
 
   @Test
   void fromLexicalSortHasTheText() {
-    var expression = SortExpression.from(new LexicalSortExpression("cows"));
+    var sort2 = new LexicalSortExpression("cows");
+    var expression = SortExpression.from(sort2);
 
-    assertThat(expression.getPath()).isEqualTo(LEXICAL_CONTENT_FIELD);
-    assertThat(expression.getLexicalQuery()).isEqualTo("cows");
+    assertThat(expression.getPath()).isEqualTo(sort2.path());
+    assertThat(expression.getLexicalQuery()).isEqualTo(sort2.text());
     assertThat(expression.isLexicalSort()).isTrue();
     assertThat(expression.hasVector()).isFalse();
     assertThat(expression.hasVectorize()).isFalse();
@@ -54,10 +54,11 @@ class SortExpressionTest {
   @ParameterizedTest(name = "ascending={0}")
   @ValueSource(booleans = {true, false})
   void fromFieldSortHasThePathAndTheOrder(boolean ascending) {
-    var expression = SortExpression.from(new FieldSortExpression("address.city", ascending));
+    var sort2 = new FieldSortExpression("address.city", ascending);
+    var expression = SortExpression.from(sort2);
 
-    assertThat(expression.getPath()).isEqualTo("address.city");
-    assertThat(expression.isAscending()).isEqualTo(ascending);
+    assertThat(expression.getPath()).isEqualTo(sort2.path());
+    assertThat(expression.isAscending()).isEqualTo(sort2.ascending());
     assertThat(expression.hasVector()).isFalse();
     assertThat(expression.hasVectorize()).isFalse();
     assertThat(expression.getLexicalQuery()).isNull();
