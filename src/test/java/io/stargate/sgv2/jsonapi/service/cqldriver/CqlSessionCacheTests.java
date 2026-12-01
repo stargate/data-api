@@ -433,10 +433,10 @@ public class CqlSessionCacheTests extends CacheTestsBase {
             .subscribe()
             .withSubscriber(UniAssertSubscriber.create());
 
-    // the core if the PR that added this test is that the uni/future returned from
+    // the core of the PR that added this test is that the uni/future returned from
     // cache.get() MUST NOT cancel the future the cache is waiting, in this case from
     // sessionFactory.
-    // we *want to* the loaded session to go into the cache so it can be properly removed from it
+    // we want the loaded session to go into the cache so it can be properly removed from it
     // The async cache DOES NOT cache the session from sessionFactory, it caches the FUTURE from it.
 
     // redundant, here to be explicit about what is happening.

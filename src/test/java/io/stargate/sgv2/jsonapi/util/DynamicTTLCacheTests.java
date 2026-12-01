@@ -8,12 +8,14 @@ import com.github.benmanes.caffeine.cache.RemovalCause;
 import com.github.benmanes.caffeine.cache.Ticker;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.smallrye.context.SmallRyeThreadContext;
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.helpers.test.UniAssertSubscriber;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import org.eclipse.microprofile.context.ThreadContext;
 import org.junit.jupiter.api.Test;
 
 /** Tests for {@link DynamicTTLCache}. */
@@ -317,15 +319,32 @@ public class DynamicTTLCacheTests extends CacheTestsBase {
         .isTrue();
 
     // we now expect the value to be in the cache
-    var optPeekSession = fixture.cache.peekValue(CACHE_KEY);
-    assertThat(optPeekSession)
-        .as("after sessionFactoryFuture.complete() - session is in cache")
+    var optPeekValue = fixture.cache.peekValue(CACHE_KEY);
+    assertThat(optPeekValue)
+        .as("after valueFactoryFuture.complete() - value is in cache")
         .isPresent();
 
     // check that the uncanceled get() has the expected value.
     uncanceledGet.assertItem(fixture.expectedValue);
   }
-  
+
+  @Test
+  public void lookupCompletesWhenValueIsLoadedFromUni() {
+    var fixture = newFixture();
+    // The schema cache loads from a Uni. Capture context explicitly so this test also exercises
+    // SmallRye's contextual future when it runs outside Quarkus.
+    var threadContext =
+        SmallRyeThreadContext.builder().propagated().unchanged(ThreadContext.ALL_REMAINING).build();
+    var loadedValue = Uni.createFrom().item(fixture.expectedValue).subscribeAsCompletionStage();
+    when(fixture.valueFactory.apply(CACHE_KEY))
+        .thenReturn(threadContext.withContextCapture(loadedValue));
+
+    // A lookup using minimalCompletionStage() on the contextual future would time out here.
+    assertThat(fixture.cache.get(CACHE_KEY).await().atMost(Duration.ofSeconds(5)))
+        .as("Lookup completes with the loaded value")
+        .isSameAs(fixture.expectedValue);
+  }
+
   // =======================================================
   // Metrics related tests
   // =======================================================
