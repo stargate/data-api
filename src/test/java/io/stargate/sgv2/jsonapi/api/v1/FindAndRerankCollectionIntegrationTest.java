@@ -708,7 +708,7 @@ public class FindAndRerankCollectionIntegrationTest extends AbstractCollectionIn
         .body("errors[0].errorCode", is(RequestException.Code.UNSUPPORTED_RERANKING_COMMAND.name()))
         .body(
             "errors[0].message",
-            containsString("reranking service override was not provided with the command"));
+            containsString("the command has no `rerank` option to override the reranking service"));
   }
 
   // Any non-null `"rerank"` payload is treated as an override attempt and validated; `{}` and
