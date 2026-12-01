@@ -526,6 +526,19 @@ public class FindAndRerankCollectionIntegrationTest extends AbstractCollectionIn
         .body("errors[0].errorCode", is(RequestException.Code.MISSING_RERANK_ON.name()));
   }
 
+  /** A collection with reranking and without vector, for the filter leg. */
+  private static final String RERANK_NO_VECTOR_SPEC =
+      """
+      {
+        "name" : "%s",
+        "options": {
+          "rerank": {
+            "enabled": true
+          }
+        }
+      }
+      """;
+
   /**
    * A field sort and no sort read with the filter leg. The filter leg has no text to rerank with
    * and no field to rerank on, so the command must have the rerankQuery and rerankOn options.
@@ -588,19 +601,6 @@ public class FindAndRerankCollectionIntegrationTest extends AbstractCollectionIn
         .body("errors[0].errorCode", is(SortException.Code.SORT_CLAUSE_PATH_UNINDEXED.name()))
         .body("errors[0].message", containsString("Collection field 'name' is not indexed"));
   }
-
-  /** A collection with reranking and without vector, for the filter leg. */
-  private static final String RERANK_NO_VECTOR_SPEC =
-      """
-      {
-        "name" : "%s",
-        "options": {
-          "rerank": {
-            "enabled": true
-          }
-        }
-      }
-      """;
 
   /**
    * Sends a findAndRerank command with the sort. The command has the rerankQuery and rerankOn
