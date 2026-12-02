@@ -84,7 +84,7 @@
 #
 # Last updated: 2026-12-02 / aaron
 #
-FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:1.24-5.1795165348
+FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:1.24-5.1795165349
 
 ENV LANGUAGE='en_US:en'
 
