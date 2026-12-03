@@ -107,7 +107,8 @@ public class McpOpenApiSchemaAdapter implements GlobalInputSchemaGenerator {
   /**
    * Generates the tool schema as usual, then copies in the OpenAPI schemas it points to.
    *
-   * <p>The MCP library calls this each time a client lists tools, once for each tool.
+   * <p>The MCP library calls this once for each tool and caches the result, since Quarkus MCP
+   * Server 2.1 ({@code quarkus.mcp.server.tools.cache-schemas}).
    */
   @Override
   public InputSchema generate(ToolInfo tool) {
