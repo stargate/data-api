@@ -2,6 +2,7 @@ package io.stargate.sgv2.jsonapi.service.resolver;
 
 import static io.stargate.sgv2.jsonapi.TestConstants.rerankingModelConfig;
 import static io.stargate.sgv2.jsonapi.TestConstants.rerankingProvidersConfig;
+import static io.stargate.sgv2.jsonapi.config.constants.DocumentConstants.Fields.LEXICAL_CONTENT_FIELD;
 import static io.stargate.sgv2.jsonapi.config.constants.DocumentConstants.Fields.VECTOR_EMBEDDING_TEXT_FIELD;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
@@ -13,6 +14,8 @@ import io.stargate.sgv2.jsonapi.TestConstants;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandConfig;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandContext;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandName;
+import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.LexicalSortExpression;
+import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.VectorSortExpression;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.FindAndRerankCommand;
 import io.stargate.sgv2.jsonapi.config.IntConfigWithBounds;
 import io.stargate.sgv2.jsonapi.config.OperationsConfig;
@@ -35,10 +38,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * Tests for {@link FindAndRerankPlanner}: the legs it plans for each kind of sort, and the error
+ * Tests for {@link FindAndRerankPlanner}: the reads it plans for each kind of sort, and the error
  * for each check.
  */
 class FindAndRerankPlannerTest {
@@ -65,6 +67,12 @@ class FindAndRerankPlannerTest {
 
   private static final int DEFAULT_READ_LIMIT = RerankingConstants.HybridSearchLimits.DEFAULT;
 
+  /**
+   * The default rerankCandidateLimit in the config of the cases. It is not the hybridLimits
+   * default, so a case fails if a sort without $hybrid reads with the hybridLimits default.
+   */
+  private static final int DEFAULT_CANDIDATE_LIMIT = 40;
+
   // The lines of the errors that name the collection, formatted with the keyspace and collection
   private static final String NO_VECTOR_LINE =
       "The collection %s.%s does not have vectors enabled.";
@@ -78,26 +86,26 @@ class FindAndRerankPlannerTest {
   private final TestConstants TEST_CONSTANTS = new TestConstants();
 
   // ===========================================================================================
-  // Legs
+  // Reads
   // ===========================================================================================
 
   @ParameterizedTest(name = "{0}")
-  @MethodSource("legCases")
-  void plansLegs(LegCase legCase) throws Exception {
+  @MethodSource("readCases")
+  void plansReads(ReadCase readCase) throws Exception {
     var plan =
         FindAndRerankPlanner.plan(
-            command(legCase.sort(), legCase.options()), commandContext(legCase.collection()));
+            command(readCase.sort(), readCase.options()), commandContext(readCase.collection()));
 
     assertThat(plan.vectorizeStep() == null ? null : plan.vectorizeStep().text())
-        .as("%s: text to vectorize", legCase.description())
-        .isEqualTo(legCase.vectorizeText());
-    assertThat(plan.legs())
-        .as("%s: legs", legCase.description())
-        .containsExactlyInAnyOrderElementsOf(legCase.legs());
+        .as("%s: text to vectorize", readCase.description())
+        .isEqualTo(readCase.vectorizeText());
+    assertThat(plan.reads())
+        .as("%s: reads", readCase.description())
+        .containsExactlyInAnyOrderElementsOf(readCase.reads());
   }
 
   /**
-   * A case for {@link #plansLegs}. The name of the test is the description.
+   * A case for {@link #plansReads}. The name of the test is the description.
    *
    * @param description What the case is about.
    * @param sort The JSON for the sort.
@@ -105,15 +113,15 @@ class FindAndRerankPlannerTest {
    * @param collection The collection the command runs on.
    * @param vectorizeText The text the plan vectorizes, or <code>null</code> when the plan has no
    *     vectorize step.
-   * @param legs The legs the plan has, in any order.
+   * @param reads The reads the plan has, in any order.
    */
-  private record LegCase(
+  private record ReadCase(
       String description,
       String sort,
       String options,
       Collection collection,
       String vectorizeText,
-      List<FindAndRerankPlan.RerankLeg> legs) {
+      List<FindAndRerankPlan.ReadPlan> reads) {
 
     @Override
     public String toString() {
@@ -121,9 +129,9 @@ class FindAndRerankPlannerTest {
     }
   }
 
-  static Stream<LegCase> legCases() {
+  static Stream<ReadCase> readCases() {
     return Stream.of(
-        new LegCase(
+        new ReadCase(
             "$hybrid text, collection with a lexical index",
             """
             {"$hybrid": "cheese"}
@@ -131,8 +139,8 @@ class FindAndRerankPlannerTest {
             RERANK_OPTIONS,
             Collection.VECTORIZE_LEXICAL,
             "cheese",
-            List.of(vectorizedLeg(DEFAULT_READ_LIMIT), lexicalLeg("cheese", DEFAULT_READ_LIMIT))),
-        new LegCase(
+            List.of(vectorizeRead(DEFAULT_READ_LIMIT), lexicalRead("cheese", DEFAULT_READ_LIMIT))),
+        new ReadCase(
             "$hybrid text, collection without a lexical index",
             """
             {"$hybrid": "cheese"}
@@ -140,8 +148,8 @@ class FindAndRerankPlannerTest {
             RERANK_OPTIONS,
             Collection.VECTORIZE_NO_LEXICAL,
             "cheese",
-            List.of(vectorizedLeg(DEFAULT_READ_LIMIT))),
-        new LegCase(
+            List.of(vectorizeRead(DEFAULT_READ_LIMIT))),
+        new ReadCase(
             "$vectorize",
             """
             {"$hybrid": {"$vectorize": "cheese"}}
@@ -149,15 +157,15 @@ class FindAndRerankPlannerTest {
             RERANK_OPTIONS,
             Collection.VECTORIZE_NO_LEXICAL,
             "cheese",
-            List.of(vectorizedLeg(DEFAULT_READ_LIMIT))),
-        new LegCase(
+            List.of(vectorizeRead(DEFAULT_READ_LIMIT))),
+        new ReadCase(
             "$vector",
             VECTOR_SORT,
             RERANK_OPTIONS,
             Collection.VECTOR_LEXICAL,
             null,
-            List.of(vectorLeg(DEFAULT_READ_LIMIT))),
-        new LegCase(
+            List.of(vectorRead(DEFAULT_READ_LIMIT))),
+        new ReadCase(
             "$vectorize and $vector, $vectorize is used",
             """
             {"$hybrid": {"$vectorize": "cheese", "$vector": [0.1, 0.2, 0.3]}}
@@ -165,8 +173,8 @@ class FindAndRerankPlannerTest {
             RERANK_OPTIONS,
             Collection.VECTORIZE_NO_LEXICAL,
             "cheese",
-            List.of(vectorizedLeg(DEFAULT_READ_LIMIT))),
-        new LegCase(
+            List.of(vectorizeRead(DEFAULT_READ_LIMIT))),
+        new ReadCase(
             "$vectorize and $lexical",
             """
             {"$hybrid": {"$vectorize": "cheese", "$lexical": "cows"}}
@@ -174,8 +182,8 @@ class FindAndRerankPlannerTest {
             RERANK_OPTIONS,
             Collection.VECTORIZE_LEXICAL,
             "cheese",
-            List.of(vectorizedLeg(DEFAULT_READ_LIMIT), lexicalLeg("cows", DEFAULT_READ_LIMIT))),
-        new LegCase(
+            List.of(vectorizeRead(DEFAULT_READ_LIMIT), lexicalRead("cows", DEFAULT_READ_LIMIT))),
+        new ReadCase(
             "$vector and $lexical",
             """
             {"$hybrid": {"$vector": [0.1, 0.2, 0.3], "$lexical": "cows"}}
@@ -183,8 +191,8 @@ class FindAndRerankPlannerTest {
             RERANK_OPTIONS,
             Collection.VECTOR_LEXICAL,
             null,
-            List.of(vectorLeg(DEFAULT_READ_LIMIT), lexicalLeg("cows", DEFAULT_READ_LIMIT))),
-        new LegCase(
+            List.of(vectorRead(DEFAULT_READ_LIMIT), lexicalRead("cows", DEFAULT_READ_LIMIT))),
+        new ReadCase(
             "$lexical null, no lexical index needed",
             """
             {"$hybrid": {"$vectorize": "cheese", "$lexical": null}}
@@ -192,8 +200,8 @@ class FindAndRerankPlannerTest {
             RERANK_OPTIONS,
             Collection.VECTORIZE_NO_LEXICAL,
             "cheese",
-            List.of(vectorizedLeg(DEFAULT_READ_LIMIT))),
-        new LegCase(
+            List.of(vectorizeRead(DEFAULT_READ_LIMIT))),
+        new ReadCase(
             "$lexical empty, no lexical index needed",
             """
             {"$hybrid": {"$vectorize": "cheese", "$lexical": ""}}
@@ -201,8 +209,8 @@ class FindAndRerankPlannerTest {
             RERANK_OPTIONS,
             Collection.VECTORIZE_NO_LEXICAL,
             "cheese",
-            List.of(vectorizedLeg(DEFAULT_READ_LIMIT))),
-        new LegCase(
+            List.of(vectorizeRead(DEFAULT_READ_LIMIT))),
+        new ReadCase(
             "hybridLimits for each leg",
             """
             {"$hybrid": {"$vector": [0.1, 0.2, 0.3], "$lexical": "cows"}}
@@ -213,8 +221,8 @@ class FindAndRerankPlannerTest {
             """,
             Collection.VECTOR_LEXICAL,
             null,
-            List.of(vectorLeg(100), lexicalLeg("cows", 25))),
-        new LegCase(
+            List.of(vectorRead(100), lexicalRead("cows", 25))),
+        new ReadCase(
             "hybridLimits as one number for both legs",
             """
             {"$hybrid": {"$vector": [0.1, 0.2, 0.3], "$lexical": "cows"}}
@@ -224,8 +232,8 @@ class FindAndRerankPlannerTest {
             """,
             Collection.VECTOR_LEXICAL,
             null,
-            List.of(vectorLeg(30), lexicalLeg("cows", 30))),
-        new LegCase(
+            List.of(vectorRead(30), lexicalRead("cows", 30))),
+        new ReadCase(
             "hybridLimits at the min of the bounds",
             """
             {"$hybrid": {"$vector": [0.1, 0.2, 0.3], "$lexical": "cows"}}
@@ -235,8 +243,8 @@ class FindAndRerankPlannerTest {
             """,
             Collection.VECTOR_LEXICAL,
             null,
-            List.of(vectorLeg(1), lexicalLeg("cows", 1))),
-        new LegCase(
+            List.of(vectorRead(1), lexicalRead("cows", 1))),
+        new ReadCase(
             "hybridLimits at the max of the bounds",
             """
             {"$hybrid": {"$vector": [0.1, 0.2, 0.3], "$lexical": "cows"}}
@@ -246,8 +254,8 @@ class FindAndRerankPlannerTest {
             """,
             Collection.VECTOR_LEXICAL,
             null,
-            List.of(vectorLeg(100), lexicalLeg("cows", 100))),
-        new LegCase(
+            List.of(vectorRead(100), lexicalRead("cows", 100))),
+        new ReadCase(
             "rerankCandidateLimit null, the option is not set",
             """
             {"$hybrid": {"$vector": [0.1, 0.2, 0.3], "$lexical": "cows"}}
@@ -257,7 +265,43 @@ class FindAndRerankPlannerTest {
             """,
             Collection.VECTOR_LEXICAL,
             null,
-            List.of(vectorLeg(DEFAULT_READ_LIMIT), lexicalLeg("cows", DEFAULT_READ_LIMIT))));
+            List.of(vectorRead(DEFAULT_READ_LIMIT), lexicalRead("cows", DEFAULT_READ_LIMIT))),
+        new ReadCase(
+            "sort without $hybrid: $vectorize",
+            """
+            {"$vectorize": "cheese"}
+            """,
+            RERANK_OPTIONS,
+            Collection.VECTORIZE_NO_LEXICAL,
+            "cheese",
+            List.of(vectorizeRead(DEFAULT_CANDIDATE_LIMIT))),
+        new ReadCase(
+            "sort without $hybrid: $vector",
+            """
+            {"$vector": [0.1, 0.2, 0.3]}
+            """,
+            RERANK_OPTIONS,
+            Collection.VECTOR_LEXICAL,
+            null,
+            List.of(vectorRead(DEFAULT_CANDIDATE_LIMIT))),
+        new ReadCase(
+            "sort without $hybrid: $lexical",
+            """
+            {"$lexical": "cows"}
+            """,
+            RERANK_OPTIONS,
+            Collection.VECTORIZE_LEXICAL,
+            null,
+            List.of(lexicalRead("cows", DEFAULT_CANDIDATE_LIMIT))),
+        new ReadCase(
+            "sort without $hybrid: $lexical, collection without vector",
+            """
+            {"$lexical": "cows"}
+            """,
+            RERANK_OPTIONS,
+            Collection.LEXICAL_NO_VECTOR,
+            null,
+            List.of(lexicalRead("cows", DEFAULT_CANDIDATE_LIMIT))));
   }
 
   // ===========================================================================================
@@ -360,65 +404,63 @@ class FindAndRerankPlannerTest {
   }
 
   /**
-   * Until GH #2602 and GH #2603, a sort without $hybrid parses but cannot be planned. The error
-   * must not tell the user they sent no sort. The collection is not checked for a sort that is
-   * rejected, so the error is the same on a collection that cannot run the sort.
+   * Until GH #2603, a sort that needs the filter leg parses but cannot be planned. The error must
+   * not tell the user they sent no sort. A valid rerankCandidateLimit passes its checks, then the
+   * command fails for the sort.
    */
   @ParameterizedTest(name = "{0}")
-  @MethodSource("singleLegSorts")
-  void rejectsSingleLegSort(String description, String sort, Collection collection)
+  @MethodSource("filterLegSorts")
+  void rejectsFilterLegSort(String description, String sort, String options, Collection collection)
       throws Exception {
     var ex =
         assertPlanFails(
             description,
-            command(sort, RERANK_OPTIONS),
+            command(sort, options),
             collection,
             SortException.class,
             SortException.Code.UNSUPPORTED_FIND_AND_RERANK_SORT);
 
     assertThat(ex)
         .hasMessageContaining(
-            "The command attempted to run findAndRerank without a `$hybrid` sort.");
+            "The command attempted to run findAndRerank with a sort by document fields, or without a sort.");
   }
 
-  static Stream<Arguments> singleLegSorts() {
+  static Stream<Arguments> filterLegSorts() {
+    var fieldSort =
+        """
+        {"age": -1}
+        """;
     return Stream.of(
+        Arguments.of("field sort", fieldSort, RERANK_OPTIONS, Collection.VECTORIZE_LEXICAL),
         Arguments.of(
-            "vector leg, $vectorize",
+            "two field sorts",
             """
-            {"$vectorize": "cheese"}
+            {"age": -1, "name": 1}
             """,
+            RERANK_OPTIONS,
             Collection.VECTORIZE_LEXICAL),
         Arguments.of(
-            "vector leg, $vector",
-            """
-            {"$vector": [0.1, 0.2, 0.3]}
-            """,
-            Collection.VECTORIZE_LEXICAL),
-        Arguments.of(
-            "lexical leg",
-            """
-            {"$lexical": "cows"}
-            """,
-            Collection.VECTORIZE_LEXICAL),
-        Arguments.of(
-            "filter leg",
-            """
-            {"age": -1}
-            """,
-            Collection.VECTORIZE_LEXICAL),
-        Arguments.of(
-            "vector leg, collection without vector",
-            """
-            {"$vector": [0.1, 0.2, 0.3]}
-            """,
+            "field sort, collection without vector",
+            fieldSort,
+            RERANK_OPTIONS,
             Collection.LEXICAL_NO_VECTOR),
         Arguments.of(
-            "lexical leg, collection without lexical index",
+            "field sort and a valid rerankCandidateLimit",
+            fieldSort,
+            rerankCandidateLimitOptions("50"),
+            Collection.VECTORIZE_LEXICAL),
+        Arguments.of(
+            "no sort and a valid rerankCandidateLimit",
+            null,
+            rerankCandidateLimitOptions("50"),
+            Collection.VECTORIZE_LEXICAL),
+        Arguments.of(
+            "sort empty and a valid rerankCandidateLimit",
             """
-            {"$lexical": "cows"}
+            {}
             """,
-            Collection.VECTORIZE_NO_LEXICAL));
+            rerankCandidateLimitOptions("50"),
+            Collection.VECTORIZE_LEXICAL));
   }
 
   // ===========================================================================================
@@ -495,6 +537,42 @@ class FindAndRerankPlannerTest {
             "$lexical, collection without a lexical index",
             """
             {"$hybrid": {"$vectorize": "cheese", "$lexical": "cows"}}
+            """,
+            Collection.VECTORIZE_NO_LEXICAL,
+            SchemaException.class,
+            SchemaException.Code.LEXICAL_NOT_ENABLED_FOR_COLLECTION,
+            NO_LEXICAL_INDEX_LINE),
+        Arguments.of(
+            "sort without $hybrid: $vectorize, collection without vectorize",
+            """
+            {"$vectorize": "cheese"}
+            """,
+            Collection.VECTOR_LEXICAL,
+            SortException.class,
+            SortException.Code.UNSUPPORTED_VECTORIZE_SORT_FOR_COLLECTION,
+            NO_VECTORIZE_LINE),
+        Arguments.of(
+            "sort without $hybrid: $vectorize, collection without vector",
+            """
+            {"$vectorize": "cheese"}
+            """,
+            Collection.LEXICAL_NO_VECTOR,
+            SortException.class,
+            SortException.Code.UNSUPPORTED_VECTOR_SORT_FOR_COLLECTION,
+            NO_VECTOR_LINE),
+        Arguments.of(
+            "sort without $hybrid: $vector, collection without vector",
+            """
+            {"$vector": [0.1, 0.2, 0.3]}
+            """,
+            Collection.LEXICAL_NO_VECTOR,
+            SortException.class,
+            SortException.Code.UNSUPPORTED_VECTOR_SORT_FOR_COLLECTION,
+            NO_VECTOR_LINE),
+        Arguments.of(
+            "sort without $hybrid: $lexical, collection without a lexical index",
+            """
+            {"$lexical": "cows"}
             """,
             Collection.VECTORIZE_NO_LEXICAL,
             SchemaException.class,
@@ -623,6 +701,64 @@ class FindAndRerankPlannerTest {
             """,
             ProjectionException.class,
             ProjectionException.Code.UNSUPPORTED_PROJECTION_PARAM));
+  }
+
+  /**
+   * A $vector sort and a field sort have no text to rerank with and no field to rerank on, so the
+   * command must set rerankQuery and rerankOn. The options are checked before the field sort is
+   * rejected.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("sortWithoutRerankDefaultsCases")
+  void rejectsSortWithoutRerankDefaultsWhenOptionIsMissing(
+      String description, String sort, String options, RequestException.Code code)
+      throws Exception {
+    assertPlanFails(
+        description,
+        command(sort, options),
+        Collection.VECTORIZE_LEXICAL,
+        RequestException.class,
+        code);
+  }
+
+  static Stream<Arguments> sortWithoutRerankDefaultsCases() {
+    var vectorSort =
+        """
+        {"$vector": [0.1, 0.2, 0.3]}
+        """;
+    var fieldSort =
+        """
+        {"age": -1}
+        """;
+    var noRerankQuery =
+        """
+        {"rerankOn": "body"}
+        """;
+    var noRerankOn =
+        """
+        {"rerankQuery": "q"}
+        """;
+    return Stream.of(
+        Arguments.of(
+            "$vector sort, no rerankQuery",
+            vectorSort,
+            noRerankQuery,
+            RequestException.Code.MISSING_RERANK_QUERY_TEXT),
+        Arguments.of(
+            "$vector sort, no rerankOn",
+            vectorSort,
+            noRerankOn,
+            RequestException.Code.MISSING_RERANK_ON),
+        Arguments.of(
+            "field sort, no rerankQuery",
+            fieldSort,
+            noRerankQuery,
+            RequestException.Code.MISSING_RERANK_QUERY_TEXT),
+        Arguments.of(
+            "field sort, no rerankOn",
+            fieldSort,
+            noRerankOn,
+            RequestException.Code.MISSING_RERANK_ON));
   }
 
   /** hybridLimits outside the bounds in the config, the error names the field and the value. */
@@ -811,52 +947,46 @@ class FindAndRerankPlannerTest {
   }
 
   /**
-   * A rerankCandidateLimit inside the bounds passes its checks. Until GH #2602 and GH #2603 a
-   * single leg sort cannot be planned, so the command then fails for the sort.
+   * A rerankCandidateLimit inside the bounds is the read limit of the one read of a sort without
+   * $hybrid. When the option is not set the read uses the default from the config.
    */
   @ParameterizedTest(name = "{0}")
   @MethodSource("validRerankCandidateLimitCases")
-  void rejectsSingleLegSortAfterValidRerankCandidateLimit(
-      String description, String sort, String limit) throws Exception {
-    assertPlanFails(
-        description,
-        command(sort, rerankCandidateLimitOptions(limit)),
-        Collection.VECTORIZE_LEXICAL,
-        SortException.class,
-        SortException.Code.UNSUPPORTED_FIND_AND_RERANK_SORT);
+  void usesRerankCandidateLimitAsReadLimitOfSortWithoutHybrid(
+      String description, String sort, String limit, FindAndRerankPlan.ReadPlan read)
+      throws Exception {
+    var plan =
+        FindAndRerankPlanner.plan(
+            command(sort, rerankCandidateLimitOptions(limit)),
+            commandContext(Collection.VECTORIZE_LEXICAL));
+
+    assertThat(plan.reads()).as(description).containsExactly(read);
   }
 
   static Stream<Arguments> validRerankCandidateLimitCases() {
     return Stream.of(
-        Arguments.of("at the min of the bounds", SINGLE_LEG_SORT, "1"),
-        Arguments.of("inside the bounds", SINGLE_LEG_SORT, "50"),
-        Arguments.of("at the max of the bounds", SINGLE_LEG_SORT, "100"),
-        Arguments.of("null, the option is not set", SINGLE_LEG_SORT, "null"),
+        Arguments.of("at the min of the bounds", SINGLE_LEG_SORT, "1", vectorizeRead(1)),
+        Arguments.of("inside the bounds", SINGLE_LEG_SORT, "50", vectorizeRead(50)),
+        Arguments.of("at the max of the bounds", SINGLE_LEG_SORT, "100", vectorizeRead(100)),
+        Arguments.of(
+            "null, the option is not set",
+            SINGLE_LEG_SORT,
+            "null",
+            vectorizeRead(DEFAULT_CANDIDATE_LIMIT)),
         Arguments.of(
             "$vector sort",
             """
             {"$vector": [0.1, 0.2, 0.3]}
             """,
-            "50"),
+            "50",
+            vectorRead(50)),
         Arguments.of(
             "$lexical sort",
             """
             {"$lexical": "cows"}
             """,
-            "50"),
-        Arguments.of(
-            "field sort",
-            """
-            {"age": -1}
-            """,
-            "50"),
-        Arguments.of("no sort", null, "50"),
-        Arguments.of(
-            "sort empty",
-            """
-            {}
-            """,
-            "50"));
+            "50",
+            lexicalRead("cows", 50)));
   }
 
   @Test
@@ -878,13 +1008,114 @@ class FindAndRerankPlannerTest {
     assertThat(plan.rerankStep().passageLocator().path()).isEqualTo(VECTOR_EMBEDDING_TEXT_FIELD);
   }
 
+  /**
+   * The rerank query and the field to rerank on for a sort without $hybrid: the rerankQuery and
+   * rerankOn options when they are not blank, otherwise the text and the field of the sort.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("sortWithoutHybridRerankCases")
+  void usesRerankOptionsOrSortTextForSortWithoutHybrid(
+      String description,
+      String sort,
+      String options,
+      Collection collection,
+      String query,
+      RerankingQuery.Source source,
+      String rerankField)
+      throws Exception {
+    var rerankStep =
+        FindAndRerankPlanner.plan(command(sort, options), commandContext(collection)).rerankStep();
+
+    assertThat(rerankStep.rerankingQuery().query()).as("%s: query", description).isEqualTo(query);
+    assertThat(rerankStep.rerankingQuery().source())
+        .as("%s: source of the query", description)
+        .isEqualTo(source);
+    assertThat(rerankStep.passageLocator().path())
+        .as("%s: field to rerank on", description)
+        .isEqualTo(rerankField);
+  }
+
+  static Stream<Arguments> sortWithoutHybridRerankCases() {
+    var vectorizeSort =
+        """
+        {"$vectorize": "cheese"}
+        """;
+    var lexicalSort =
+        """
+        {"$lexical": "cows"}
+        """;
+    var blankOptions =
+        """
+        {"rerankQuery": "   ", "rerankOn": "  "}
+        """;
+    return Stream.of(
+        Arguments.of(
+            "$vectorize, no options",
+            vectorizeSort,
+            null,
+            Collection.VECTORIZE_NO_LEXICAL,
+            "cheese",
+            RerankingQuery.Source.VECTORIZE,
+            VECTOR_EMBEDDING_TEXT_FIELD),
+        Arguments.of(
+            "$vectorize, blank options",
+            vectorizeSort,
+            blankOptions,
+            Collection.VECTORIZE_NO_LEXICAL,
+            "cheese",
+            RerankingQuery.Source.VECTORIZE,
+            VECTOR_EMBEDDING_TEXT_FIELD),
+        Arguments.of(
+            "$vectorize, options",
+            vectorizeSort,
+            RERANK_OPTIONS,
+            Collection.VECTORIZE_NO_LEXICAL,
+            "q",
+            RerankingQuery.Source.OPTIONS,
+            "body"),
+        Arguments.of(
+            "$lexical, no options",
+            lexicalSort,
+            null,
+            Collection.VECTORIZE_LEXICAL,
+            "cows",
+            RerankingQuery.Source.LEXICAL,
+            LEXICAL_CONTENT_FIELD),
+        Arguments.of(
+            "$lexical, blank options",
+            lexicalSort,
+            blankOptions,
+            Collection.VECTORIZE_LEXICAL,
+            "cows",
+            RerankingQuery.Source.LEXICAL,
+            LEXICAL_CONTENT_FIELD),
+        Arguments.of(
+            "$lexical, options",
+            lexicalSort,
+            RERANK_OPTIONS,
+            Collection.VECTORIZE_LEXICAL,
+            "q",
+            RerankingQuery.Source.OPTIONS,
+            "body"),
+        Arguments.of(
+            "$vector, options",
+            """
+            {"$vector": [0.1, 0.2, 0.3]}
+            """,
+            RERANK_OPTIONS,
+            Collection.VECTOR_LEXICAL,
+            "q",
+            RerankingQuery.Source.OPTIONS,
+            "body"));
+  }
+
   // ===========================================================================================
   // Error order
   // ===========================================================================================
 
   /**
    * The one error order the planner keeps on purpose, see the NOTE in {@link
-   * FindAndRerankPlanner#plan}: the options are checked before the legs are planned. This command
+   * FindAndRerankPlanner#plan}: the options are checked before the reads are planned. This command
    * has no rerank query and a $hybrid sort with no value, it fails for the rerank query.
    */
   @Test
@@ -904,28 +1135,15 @@ class FindAndRerankPlannerTest {
   }
 
   /**
-   * A single leg sort is rejected after the options are checked, the same as a $hybrid sort is
-   * planned after them. These commands have no rerank query, they fail for the rerank query. This
-   * is also true for $vectorize: the text of a single leg sort is not used as the rerank query.
+   * The same error order for a command with no sort and no options, see GH #2057: no sort needs the
+   * filter leg, which is rejected after the options are checked. The command fails for the rerank
+   * query.
    */
-  @ParameterizedTest
-  @ValueSource(
-      strings = {
-        """
-        {"$lexical": "cows"}
-        """,
-        """
-        {"$vectorize": "cheese"}
-        """
-      })
-  void reportsMissingRerankQueryBeforeSingleLegSort(String sort) throws Exception {
+  @Test
+  void reportsMissingRerankQueryBeforeNoSort() throws Exception {
     assertPlanFails(
-        "no rerank query and a single leg sort",
-        command(
-            sort,
-            """
-            {"rerankOn": "body"}
-            """),
+        "no sort and no options",
+        command(null, null),
         Collection.VECTORIZE_LEXICAL,
         RequestException.class,
         RequestException.Code.MISSING_RERANK_QUERY_TEXT);
@@ -956,9 +1174,9 @@ class FindAndRerankPlannerTest {
         .isEqualTo(
             new FindAndRerankPlan.VectorizeStep(
                 "cheese", vectorizeColumn.vectorSize(), vectorizeColumn.vectorizeDefinition()));
-    assertThat(plan.legs())
+    assertThat(plan.reads())
         .containsExactlyInAnyOrder(
-            vectorizedLeg(DEFAULT_READ_LIMIT), lexicalLeg("cheese", DEFAULT_READ_LIMIT));
+            vectorizeRead(DEFAULT_READ_LIMIT), lexicalRead("cheese", DEFAULT_READ_LIMIT));
 
     var rerankStep = plan.rerankStep();
     assertThat(rerankStep.rerankServiceDef())
@@ -989,7 +1207,7 @@ class FindAndRerankPlannerTest {
             commandContext(Collection.VECTOR_LEXICAL));
 
     assertThat(plan.vectorizeStep()).isNull();
-    assertThat(plan.legs()).containsExactlyInAnyOrder(vectorLeg(20), lexicalLeg("cows", 30));
+    assertThat(plan.reads()).containsExactlyInAnyOrder(vectorRead(20), lexicalRead("cows", 30));
 
     var rerankStep = plan.rerankStep();
     assertThat(rerankStep.rerankingQuery().query()).isEqualTo("q");
@@ -998,6 +1216,34 @@ class FindAndRerankPlannerTest {
     assertThat(rerankStep.limit()).isEqualTo(5);
     assertThat(plan.includeScores()).isTrue();
     assertThat(plan.includeSortVector()).isTrue();
+  }
+
+  /** A $lexical sort runs on a collection without vector and has nothing to vectorize. */
+  @Test
+  void plansLexicalWithDefaults() throws Exception {
+    var plan =
+        FindAndRerankPlanner.plan(
+            command(
+                """
+                {"$lexical": " cows "}
+                """,
+                null),
+            commandContext(Collection.LEXICAL_NO_VECTOR));
+
+    assertThat(plan.vectorizeStep()).isNull();
+    assertThat(plan.reads()).containsExactly(lexicalRead("cows", DEFAULT_CANDIDATE_LIMIT));
+
+    var rerankStep = plan.rerankStep();
+    assertThat(rerankStep.rerankServiceDef())
+        .isEqualTo(
+            new CollectionRerankDef.RerankServiceDef(
+                "nvidia", TestConstants.RERANK_MODEL, null, null));
+    assertThat(rerankStep.rerankingQuery().query()).isEqualTo("cows");
+    assertThat(rerankStep.rerankingQuery().source()).isEqualTo(RerankingQuery.Source.LEXICAL);
+    assertThat(rerankStep.passageLocator().path()).isEqualTo(LEXICAL_CONTENT_FIELD);
+    assertThat(rerankStep.limit()).isEqualTo(OperationsConfig.DEFAULT_FIND_AND_RERANK_LIMIT);
+    assertThat(plan.includeScores()).isFalse();
+    assertThat(plan.includeSortVector()).isFalse();
   }
 
   // ===========================================================================================
@@ -1068,8 +1314,9 @@ class FindAndRerankPlannerTest {
   }
 
   /**
-   * The config the planner reads, with the default bounds of hybridLimits and rerankCandidateLimit,
-   * and the default limit.
+   * The config the planner reads: the default bounds of hybridLimits, the default bounds of
+   * rerankCandidateLimit with {@link #DEFAULT_CANDIDATE_LIMIT} as the default, and the default
+   * limit.
    */
   private static CommandConfig commandConfig() {
     var hybridLimitBounds =
@@ -1084,7 +1331,7 @@ class FindAndRerankPlannerTest {
         .thenReturn(
             new IntConfigWithBounds(
                 RerankingConstants.RerankCandidateLimits.MIN,
-                RerankingConstants.RerankCandidateLimits.DEFAULT,
+                DEFAULT_CANDIDATE_LIMIT,
                 RerankingConstants.RerankCandidateLimits.MAX));
     when(operationsConfig.defaultFindAndRerankLimit())
         .thenReturn(OperationsConfig.DEFAULT_FIND_AND_RERANK_LIMIT);
@@ -1105,18 +1352,18 @@ class FindAndRerankPlannerTest {
     };
   }
 
-  /** A VECTOR_LEG that reads with the vector from the vectorize step. */
-  private static FindAndRerankPlan.RerankLeg vectorizedLeg(int readLimit) {
-    return new FindAndRerankPlan.RerankLeg(RerankLegType.VECTOR_LEG, null, null, readLimit);
+  /** A read with the vector from the vectorize step. */
+  private static FindAndRerankPlan.ReadPlan vectorizeRead(int readLimit) {
+    return new FindAndRerankPlan.VectorizeReadPlan(readLimit);
   }
 
-  /** A VECTOR_LEG that reads with {@link #VECTOR}. */
-  private static FindAndRerankPlan.RerankLeg vectorLeg(int readLimit) {
-    return new FindAndRerankPlan.RerankLeg(RerankLegType.VECTOR_LEG, VECTOR, null, readLimit);
+  /** A read with {@link #VECTOR}. */
+  private static FindAndRerankPlan.ReadPlan vectorRead(int readLimit) {
+    return new FindAndRerankPlan.VectorReadPlan(new VectorSortExpression(VECTOR), readLimit);
   }
 
-  private static FindAndRerankPlan.RerankLeg lexicalLeg(String lexicalText, int readLimit) {
-    return new FindAndRerankPlan.RerankLeg(RerankLegType.LEXICAL_LEG, null, lexicalText, readLimit);
+  private static FindAndRerankPlan.ReadPlan lexicalRead(String lexicalText, int readLimit) {
+    return new FindAndRerankPlan.LexicalReadPlan(new LexicalSortExpression(lexicalText), readLimit);
   }
 
   /** The collection configs the cases run against. */
