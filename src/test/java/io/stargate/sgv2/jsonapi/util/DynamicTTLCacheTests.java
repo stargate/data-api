@@ -8,10 +8,14 @@ import com.github.benmanes.caffeine.cache.RemovalCause;
 import com.github.benmanes.caffeine.cache.Ticker;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.smallrye.context.SmallRyeThreadContext;
+import io.smallrye.mutiny.Uni;
+import io.smallrye.mutiny.helpers.test.UniAssertSubscriber;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import org.eclipse.microprofile.context.ThreadContext;
 import org.junit.jupiter.api.Test;
 
 /** Tests for {@link DynamicTTLCache}. */
@@ -278,6 +282,67 @@ public class DynamicTTLCacheTests extends CacheTestsBase {
     assertThat(fixture.cache.peekValue(longKey))
         .as("Value is not present in cache when peeking with Long TTL - after Long TTL expiry")
         .isNotPresent();
+  }
+
+  /**
+   * Overlapping get() to the cache, if the first is canceled the second should complete
+   *
+   * <p>Two requests wait for the same value while it loads, then one is canceled. If the cancel
+   * reached the load they share, the other request would fail with a CancellationException.
+   */
+  @Test
+  public void canceledGetDoesNotFailConcurrentGets() {
+
+    var fixture = newFixture();
+    var valueFactoryFuture = new CompletableFuture<String>();
+    when(fixture.valueFactory.apply(CACHE_KEY)).thenReturn(valueFactoryFuture);
+
+    var canceledGet =
+        fixture.cache.get(CACHE_KEY).subscribe().withSubscriber(UniAssertSubscriber.create());
+    var uncanceledGet =
+        fixture.cache.get(CACHE_KEY).subscribe().withSubscriber(UniAssertSubscriber.create());
+
+    // redundant, here to be explicit about what is happening.
+    assertThat(valueFactoryFuture.isCancelled())
+        .as("before canceledGet.cancel() - valueFactoryFuture has not been cancelled")
+        .isFalse();
+    canceledGet.cancel();
+    assertThat(valueFactoryFuture.isCancelled())
+        .as("after canceledGet.cancel() - valueFactoryFuture has not been cancelled")
+        .isFalse();
+
+    // mocking the async value creation completing async later
+    // returns TRUE if complete() changed the state of the future.
+    var completeResult = valueFactoryFuture.complete(fixture.expectedValue);
+    assertThat(completeResult)
+        .as("after canceledGet.cancel() - valueFactoryFuture.complete() returned true")
+        .isTrue();
+
+    // we now expect the value to be in the cache
+    var optPeekValue = fixture.cache.peekValue(CACHE_KEY);
+    assertThat(optPeekValue)
+        .as("after valueFactoryFuture.complete() - value is in cache")
+        .isPresent();
+
+    // check that the uncanceled get() has the expected value.
+    uncanceledGet.assertItem(fixture.expectedValue);
+  }
+
+  @Test
+  public void lookupCompletesWhenValueIsLoadedFromUni() {
+    var fixture = newFixture();
+    // The schema cache loads from a Uni. Capture context explicitly so this test also exercises
+    // SmallRye's contextual future when it runs outside Quarkus.
+    var threadContext =
+        SmallRyeThreadContext.builder().propagated().unchanged(ThreadContext.ALL_REMAINING).build();
+    var loadedValue = Uni.createFrom().item(fixture.expectedValue).subscribeAsCompletionStage();
+    when(fixture.valueFactory.apply(CACHE_KEY))
+        .thenReturn(threadContext.withContextCapture(loadedValue));
+
+    // A lookup using minimalCompletionStage() on the contextual future would time out here.
+    assertThat(fixture.cache.get(CACHE_KEY).await().atMost(Duration.ofSeconds(5)))
+        .as("Lookup completes with the loaded value")
+        .isSameAs(fixture.expectedValue);
   }
 
   // =======================================================
