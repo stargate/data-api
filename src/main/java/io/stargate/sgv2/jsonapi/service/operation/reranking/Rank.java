@@ -20,6 +20,8 @@ public class Rank {
 
   public static final Rank EMPTY_BM25_RANK = new Rank(RankSource.BM25, false, NO_RANK);
 
+  public static final Rank EMPTY_FILTER_RANK = new Rank(RankSource.FILTER, false, NO_RANK);
+
   public enum RankSource {
     /** Rank came from a vector similarity sort */
     VECTOR,
@@ -61,6 +63,10 @@ public class Rank {
 
   public static Rank bm25Rank(int rank) {
     return new Rank(RankSource.BM25, true, rank);
+  }
+
+  public static Rank filterRank(int rank) {
+    return new Rank(RankSource.FILTER, true, rank);
   }
 
   Rank merge(Rank other) {
