@@ -1,5 +1,30 @@
 # Changelog
 
+## [v1.0.58](https://github.com/stargate/data-api/tree/v1.0.58) (2026-12-02)
+
+[Full Changelog](https://github.com/stargate/data-api/compare/v1.0.57...v1.0.58)
+
+**Merged pull requests:**
+
+- update base image and jdk [\#2694](https://github.com/stargate/data-api/pull/2694) ([amorton](https://github.com/amorton))
+- chore: upgrade Quarkus to 3.40.1.2 [\#2692](https://github.com/stargate/data-api/pull/2692) ([erichare](https://github.com/erichare))
+- Refactor findAndRerank RerankLeg into sealed ReadPlan records [\#2686](https://github.com/stargate/data-api/pull/2686) ([Hazel-Datastax](https://github.com/Hazel-Datastax))
+- Support findAndRerank single leg retrieval [\#2678](https://github.com/stargate/data-api/pull/2678) ([Hazel-Datastax](https://github.com/Hazel-Datastax))
+- Add findAndRerank rerankCandidateLimit option [\#2676](https://github.com/stargate/data-api/pull/2676) ([Hazel-Datastax](https://github.com/Hazel-Datastax))
+- Update findAndRerank sort contract [\#2675](https://github.com/stargate/data-api/pull/2675) ([Hazel-Datastax](https://github.com/Hazel-Datastax))
+- Publish and fetch data-api artifacts via TaaS [\#2674](https://github.com/stargate/data-api/pull/2674) ([JeremiahDJordan](https://github.com/JeremiahDJordan))
+- Prevent request cancellation from leaking CQL sessions [\#2671](https://github.com/stargate/data-api/pull/2671) ([erichare](https://github.com/erichare))
+- Fix \#2597: build one findAndRerank read for each plan leg [\#2670](https://github.com/stargate/data-api/pull/2670) ([Hazel-Datastax](https://github.com/Hazel-Datastax))
+- fix: describe every MCP tool argument and the JSON it takes [\#2658](https://github.com/stargate/data-api/pull/2658) ([erichare](https://github.com/erichare))
+- fix: describe accepted MCP update syntax in tool schemas [\#2651](https://github.com/stargate/data-api/pull/2651) ([erichare](https://github.com/erichare))
+- plan findAndRerank before building the operation [\#2650](https://github.com/stargate/data-api/pull/2650) ([Hazel-Datastax](https://github.com/Hazel-Datastax))
+- MCP: upgrade framework and test stateless tools/list [\#2644](https://github.com/stargate/data-api/pull/2644) ([erichare](https://github.com/erichare))
+- Reduce integration test CI time: fewer restarts, one shared database [\#2620](https://github.com/stargate/data-api/pull/2620) ([Hazel-Datastax](https://github.com/Hazel-Datastax))
+- fix: advertise Data API clause JSON in MCP schemas [\#2619](https://github.com/stargate/data-api/pull/2619) ([erichare](https://github.com/erichare))
+- test: cover successful findAndRerank through the Nvidia HTTP client [\#2605](https://github.com/stargate/data-api/pull/2605) ([erichare](https://github.com/erichare))
+- Bumping version for next data-api release [\#2595](https://github.com/stargate/data-api/pull/2595) ([github-actions[bot]](https://github.com/apps/github-actions))
+- fix: correct DOCUMENT\_ALREADY\_EXISTS and DOCUMENT\_REPLACE\_DIFFERENT\_DOCID error message wording [\#2547](https://github.com/stargate/data-api/pull/2547) ([adityaanikam](https://github.com/adityaanikam))
+
 ## [v1.0.57](https://github.com/stargate/data-api/tree/v1.0.57) (2026-09-28)
 
 [Full Changelog](https://github.com/stargate/data-api/compare/v1.0.56...v1.0.57)

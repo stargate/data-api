@@ -1,11 +1,15 @@
 package io.stargate.sgv2.jsonapi.service.resolver;
 
+import static io.stargate.sgv2.jsonapi.config.constants.DocumentConstants.Fields.LEXICAL_CONTENT_FIELD;
 import static io.stargate.sgv2.jsonapi.config.constants.DocumentConstants.Fields.VECTOR_EMBEDDING_TEXT_FIELD;
 import static io.stargate.sgv2.jsonapi.exception.ErrorFormatters.errVars;
 import static io.stargate.sgv2.jsonapi.util.ApiOptionUtils.getOrDefault;
 
 import io.stargate.sgv2.jsonapi.api.model.command.CommandContext;
 import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.FindAndRerankSort;
+import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.LexicalSortExpression;
+import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.VectorSortExpression;
+import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.VectorizeSortExpression;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.FindAndRerankCommand;
 import io.stargate.sgv2.jsonapi.config.IntConfigWithBounds;
 import io.stargate.sgv2.jsonapi.config.OperationsConfig;
@@ -17,6 +21,7 @@ import io.stargate.sgv2.jsonapi.service.operation.reranking.RerankingQuery;
 import io.stargate.sgv2.jsonapi.service.schema.collections.CollectionRerankDef;
 import io.stargate.sgv2.jsonapi.service.schema.collections.CollectionSchemaObject;
 import io.stargate.sgv2.jsonapi.util.PathMatchLocator;
+import io.stargate.sgv2.jsonapi.util.StringUtil;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -37,7 +42,7 @@ class FindAndRerankPlanner {
    *
    * @param command The command to plan.
    * @param commandContext Context for the command, it has the collection and the config.
-   * @return The plan, it always has a VECTOR_LEG.
+   * @return The plan. A $hybrid sort always has a vector read, any other sort has one read.
    */
   static FindAndRerankPlan plan(
       FindAndRerankCommand command, CommandContext<CollectionSchemaObject> commandContext) {
@@ -51,31 +56,28 @@ class FindAndRerankPlanner {
 
     validateSortSupported(sort, schemaObject);
     validateHybridLimits(command, operationsConfig);
-    validateRerankCandidateLimit(command, operationsConfig);
+    var rerankCandidateLimit = resolveRerankCandidateLimit(command, operationsConfig);
 
     var rerankServiceDef = resolveRerankServiceDef(command, commandContext);
-    var rerankingQuery =
-        RerankingQuery.create(
-            getOrDefault(command.options(), FindAndRerankCommand.Options::rerankQuery, null),
-            vectorizeText(sort));
-    var passageLocator = passageLocator(command);
+    var rerankingQuery = buildRerankingQuery(command);
+    var passageLocator = buildPassageLocator(command);
     var projector = command.buildProjector();
 
-    // NOTE: the legs are planned after the options and the projection are checked, to keep the
+    // NOTE: the reads are planned after the options and the projection are checked, to keep the
     // error order of the command: e.g. {"$hybrid": ""} with no rerankQuery fails with
-    // MISSING_RERANK_QUERY_TEXT, not MISSING_HYBRID_SORT_VALUE
+    // MISSING_RERANK_QUERY_TEXT, not MISSING_HYBRID_SORT_VALUE. And a command with no sort and no
+    // options fails with MISSING_RERANK_QUERY_TEXT, not UNSUPPORTED_FIND_AND_RERANK_SORT.
 
     // NOTE: a sort with no $vector or $vectorize fails here with a SORT error, not later with an
     // UNEXPECTED_SERVER_ERROR, see GH #2577
-    var legs =
+    var reads =
         switch (sort) {
-          case FindAndRerankSort.MultiLeg multiLeg -> multiLegs(command, multiLeg, schemaObject);
-            // TODO: GH #2602, GH #2603 - plan single leg sorts. Until then every sort without
-            // $hybrid is rejected here, after the checks above
-          case FindAndRerankSort.SingleLeg ignored ->
-              throw SortException.Code.UNSUPPORTED_FIND_AND_RERANK_SORT.get();
+          case FindAndRerankSort.MultiLeg multiLeg ->
+              buildMultiLegReads(command, multiLeg, schemaObject);
+          case FindAndRerankSort.SingleLeg singleLeg ->
+              List.of(buildSingleLegRead(singleLeg, rerankCandidateLimit));
         };
-    var vectorizeStep = isVectorizeSort(sort) ? planVectorizeStep(sort, schemaObject) : null;
+    var vectorizeStep = isVectorizeSort(sort) ? buildVectorizeStep(sort, schemaObject) : null;
 
     int limit =
         getOrDefault(
@@ -85,7 +87,7 @@ class FindAndRerankPlanner {
 
     return new FindAndRerankPlan(
         vectorizeStep,
-        legs,
+        reads,
         new FindAndRerankPlan.RerankStep(
             rerankServiceDef, rerankingQuery, passageLocator, projector, limit),
         getOrDefault(command.options(), FindAndRerankCommand.Options::includeScores, false),
@@ -117,23 +119,29 @@ class FindAndRerankPlanner {
   }
 
   /**
-   * Validate the user-supplied rerankCandidateLimit: it cannot be used with a $hybrid sort, and
-   * must be inside the dynamic OperationsConfig bounds.
+   * Resolves the read limit for a sort without $hybrid.
+   *
+   * @param command The command. It may have the <code>rerankCandidateLimit</code> option.
+   * @param operationsConfig The config that has the default and the bounds for the read limit.
+   * @return The <code>rerankCandidateLimit</code> option, or the default from the config when the
+   *     option is not set.
    */
-  private static void validateRerankCandidateLimit(
+  private static int resolveRerankCandidateLimit(
       FindAndRerankCommand command, OperationsConfig operationsConfig) {
+    var bounds = operationsConfig.rerankCandidateLimit();
     var limit =
         getOrDefault(command.options(), FindAndRerankCommand.Options::rerankCandidateLimit, null);
     if (limit == null) {
-      return;
+      // not set on the command, so use the default from the config
+      return bounds.defaultValue();
     }
+    // rerankCandidateLimit is only for a single leg sort, so a $hybrid sort must use hybridLimits
     if (command.sortClause() instanceof FindAndRerankSort.MultiLeg) {
       throw RequestException.Code.UNSUPPORTED_RERANK_CANDIDATE_LIMIT_WITH_HYBRID_SORT.get();
     }
-    validateLimitInBounds(
-        FindAndRerankCommand.Options.Names.RERANK_CANDIDATE_LIMIT,
-        limit,
-        operationsConfig.rerankCandidateLimit());
+
+    validateLimitInBounds(FindAndRerankCommand.Options.Names.RERANK_CANDIDATE_LIMIT, limit, bounds);
+    return limit;
   }
 
   private static void validateLimitInBounds(String field, int value, IntConfigWithBounds bounds) {
@@ -186,16 +194,21 @@ class FindAndRerankPlanner {
   }
 
   /**
-   * The legs of a $hybrid sort: always a vector leg, and a lexical leg when the sort has lexical
-   * text and the collection has a lexical index. Without a lexical index the $hybrid text skips the
-   * lexical leg, and an explicit $lexical throws. Throws when the sort has no vectorize text and no
-   * vector for the vector leg.
+   * Builds the reads for a $hybrid sort.
+   *
+   * @param command The command. Its <code>hybridLimits</code> option sets the read limit of each
+   *     read.
+   * @param multiLeg The $hybrid sort of the command.
+   * @param schemaObject The collection. The lexical read needs its lexical index.
+   * @return A vector read, and a lexical read when the sort has lexical text and the collection has
+   *     a lexical index.
    */
-  private static List<FindAndRerankPlan.RerankLeg> multiLegs(
+  private static List<FindAndRerankPlan.ReadPlan> buildMultiLegReads(
       FindAndRerankCommand command,
       FindAndRerankSort.MultiLeg multiLeg,
       CollectionSchemaObject schemaObject) {
 
+    // every $hybrid sort reads with the vector leg, so it needs $vectorize text or a $vector
     if (!isVectorizeSort(multiLeg) && !isVectorSort(multiLeg)) {
       throw isLexicalSort(multiLeg)
           ? SortException.Code.MISSING_VECTOR_OR_VECTORIZE_IN_HYBRID_SORT.get()
@@ -207,42 +220,69 @@ class FindAndRerankPlanner {
             command.options(),
             FindAndRerankCommand.Options::hybridLimits,
             FindAndRerankCommand.HybridLimits.DEFAULT);
-    var legs = new ArrayList<FindAndRerankPlan.RerankLeg>(2);
+    var reads = new ArrayList<FindAndRerankPlan.ReadPlan>(2);
 
-    // the vector leg reads with the vector from the vectorize step when there is text to vectorize,
-    // otherwise with the vector from the command
+    // TODO: HybridText and HybridObject hold the raw text and vector, not a SortExpression2, so
+    // this method makes the sort expressions for the reads. When they hold a SortExpression2,
+    // pass it to the reads like buildSingleLegRead() does.
+
+    // the vector read uses the vector from the vectorize step when there is text to vectorize,
+    // otherwise the vector from the command
     // NOTE: when the sort has both, $vectorize wins and $vector is ignored
     // TODO: GH #2616 - reject a sort that has both $vectorize and $vector
-    legs.add(
-        new FindAndRerankPlan.RerankLeg(
-            RerankLegType.VECTOR_LEG,
-            isVectorizeSort(multiLeg) ? null : vector(multiLeg),
-            null,
-            hybridLimits.vectorLimit()));
+    reads.add(
+        isVectorizeSort(multiLeg)
+            ? new FindAndRerankPlan.VectorizeReadPlan(hybridLimits.vectorLimit())
+            : new FindAndRerankPlan.VectorReadPlan(
+                new VectorSortExpression(vector(multiLeg)), hybridLimits.vectorLimit()));
 
     // the lexical leg is optional: if there is a lexical sort, but the user did not ask explicitly
     // for it then it is OK to skip when there is no lexical index.
     if (isLexicalSort(multiLeg)) {
       if (schemaObject.lexicalDef().enabled()) {
-        legs.add(
-            new FindAndRerankPlan.RerankLeg(
-                RerankLegType.LEXICAL_LEG,
-                null,
-                lexicalText(multiLeg),
-                hybridLimits.lexicalLimit()));
+        reads.add(
+            new FindAndRerankPlan.LexicalReadPlan(
+                new LexicalSortExpression(lexicalText(multiLeg)), hybridLimits.lexicalLimit()));
       } else if (isExplicitLexicalSort(multiLeg)) {
         // error should have been caught in validateSortSupported() safety here
         throwIfNoLexicalIndex(schemaObject);
       }
     }
-    return legs;
+    return reads;
   }
 
   /**
-   * The {@link FindAndRerankPlan.VectorizeStep} for the vectorize text of the sort, using the
-   * vectorize column of the collection.
+   * Builds the read for a sort without $hybrid.
+   *
+   * @param singleLeg The sort of the command.
+   * @param readLimit The maximum number of documents to read.
+   * @return A vectorize read for a $vectorize sort, a vector read for a $vector sort, or a lexical
+   *     read for a $lexical sort.
    */
-  private static FindAndRerankPlan.VectorizeStep planVectorizeStep(
+  private static FindAndRerankPlan.ReadPlan buildSingleLegRead(
+      FindAndRerankSort.SingleLeg singleLeg, int readLimit) {
+    return switch (singleLeg) {
+      case FindAndRerankSort.VectorLegSort(VectorizeSortExpression ignored) ->
+          new FindAndRerankPlan.VectorizeReadPlan(readLimit);
+      case FindAndRerankSort.VectorLegSort(VectorSortExpression sort) ->
+          new FindAndRerankPlan.VectorReadPlan(sort, readLimit);
+      case FindAndRerankSort.LexicalLegSort(var sort) ->
+          new FindAndRerankPlan.LexicalReadPlan(sort, readLimit);
+        // TODO: GH #2603 - plan the filter leg. Until then a field sort, an empty sort and no sort
+        // are rejected here, after the checks in plan()
+      case FindAndRerankSort.FilterLegSort ignored ->
+          throw SortException.Code.UNSUPPORTED_FIND_AND_RERANK_SORT.get();
+    };
+  }
+
+  /**
+   * Builds the {@link FindAndRerankPlan.VectorizeStep} for the vectorize text of the sort.
+   *
+   * @param sort The sort of the command. It must have vectorize text.
+   * @param schemaObject The collection. The step uses its vectorize column.
+   * @return The step that vectorizes the text with the vectorize service of the collection.
+   */
+  private static FindAndRerankPlan.VectorizeStep buildVectorizeStep(
       FindAndRerankSort sort, CollectionSchemaObject schemaObject) {
 
     // sanity check, validateSortSupported() checked the collection has a vectorize column
@@ -288,24 +328,52 @@ class FindAndRerankPlanner {
     return serviceDef;
   }
 
-  private static PathMatchLocator passageLocator(FindAndRerankCommand command) {
+  /**
+   * Builds the query to rerank with.
+   *
+   * @param command The command. It has the sort and may have the <code>rerankQuery</code> option.
+   * @return The query from the <code>rerankQuery</code> option, or from the sort when the option is
+   *     null or blank.
+   */
+  private static RerankingQuery buildRerankingQuery(FindAndRerankCommand command) {
+    var sort = command.sortClause();
+    var rerankQueryOption =
+        getOrDefault(command.options(), FindAndRerankCommand.Options::rerankQuery, null);
 
-    var rerankOn = getOrDefault(command.options(), FindAndRerankCommand.Options::rerankOn, null);
-    var isRerankOn = rerankOn != null && !rerankOn.isBlank();
+    // the default query is the text of the sort: the lexical text for a $lexical sort, otherwise
+    // the vectorize text for $vectorize or $hybrid
+    return sort instanceof FindAndRerankSort.LexicalLegSort(LexicalSortExpression(var lexicalText))
+        ? RerankingQuery.forLexicalSort(rerankQueryOption, lexicalText)
+        : RerankingQuery.forVectorizeSort(rerankQueryOption, vectorizeText(sort));
+  }
 
-    String finalRerankField;
+  /**
+   * Builds the locator that finds the passage to rerank in each document.
+   *
+   * @param command The command. It has the sort and may have the <code>rerankOn</code> option.
+   * @return The locator for the field in the <code>rerankOn</code> option, or for the default field
+   *     of the sort when the option is null or blank.
+   */
+  private static PathMatchLocator buildPassageLocator(FindAndRerankCommand command) {
+    var sort = command.sortClause();
+    var rerankOnOption =
+        getOrDefault(command.options(), FindAndRerankCommand.Options::rerankOn, null);
 
-    if (isVectorizeSort(command.sortClause())) {
-      // use the vectorize field, unless the user has overridden
-      finalRerankField = isRerankOn ? rerankOn : VECTOR_EMBEDDING_TEXT_FIELD;
-    } else if (isRerankOn) {
-      // user has to provide a field to rerank on
-      finalRerankField = rerankOn;
-    } else {
-      throw RequestException.Code.MISSING_RERANK_ON.get();
+    // the user set rerankOn, so it replaces the default field of the sort
+    if (!StringUtil.isNullOrBlank(rerankOnOption)) {
+      return PathMatchLocator.forPath(rerankOnOption);
     }
-
-    return PathMatchLocator.forPath(finalRerankField);
+    // a $lexical sort reranks on the $lexical field by default
+    if (sort instanceof FindAndRerankSort.LexicalLegSort) {
+      return PathMatchLocator.forPath(LEXICAL_CONTENT_FIELD);
+    }
+    // a sort with vectorize text, e.g. $vectorize or $hybrid, reranks on the $vectorize field by
+    // default
+    if (isVectorizeSort(sort)) {
+      return PathMatchLocator.forPath(VECTOR_EMBEDDING_TEXT_FIELD);
+    }
+    // other sorts, e.g. $vector or a field sort, have no default field, so rerankOn is required
+    throw RequestException.Code.MISSING_RERANK_ON.get();
   }
 
   private static void throwIfNoLexicalIndex(CollectionSchemaObject schemaObject) {
@@ -322,7 +390,10 @@ class FindAndRerankPlanner {
     return switch (sort) {
       case FindAndRerankSort.HybridText hybridText -> hybridText.text();
       case FindAndRerankSort.HybridObject hybridObject -> hybridObject.vectorize();
-      case FindAndRerankSort.SingleLeg ignored -> null;
+      case FindAndRerankSort.VectorLegSort(VectorizeSortExpression(var text)) -> text;
+      case FindAndRerankSort.VectorLegSort(VectorSortExpression ignored) -> null;
+      case FindAndRerankSort.LexicalLegSort ignored -> null;
+      case FindAndRerankSort.FilterLegSort ignored -> null;
     };
   }
 
@@ -333,25 +404,40 @@ class FindAndRerankPlanner {
     return switch (sort) {
       case FindAndRerankSort.HybridText hybridText -> hybridText.text();
       case FindAndRerankSort.HybridObject hybridObject -> hybridObject.lexical();
-      case FindAndRerankSort.SingleLeg ignored -> null;
+      case FindAndRerankSort.LexicalLegSort(LexicalSortExpression(var text)) -> text;
+      case FindAndRerankSort.VectorLegSort ignored -> null;
+      case FindAndRerankSort.FilterLegSort ignored -> null;
     };
   }
 
-  /** The vector from the $hybrid object, or <code>null</code>. */
+  /** The vector from the $hybrid object or from the $vector sort, or <code>null</code>. */
   private static float[] vector(FindAndRerankSort sort) {
-    return sort instanceof FindAndRerankSort.HybridObject hybridObject
-        ? hybridObject.vector()
-        : null;
+    return switch (sort) {
+      case FindAndRerankSort.HybridText ignored -> null;
+      case FindAndRerankSort.HybridObject hybridObject -> hybridObject.vector();
+      case FindAndRerankSort.VectorLegSort(VectorSortExpression(var vector)) -> vector;
+      case FindAndRerankSort.VectorLegSort(VectorizeSortExpression ignored) -> null;
+      case FindAndRerankSort.LexicalLegSort ignored -> null;
+      case FindAndRerankSort.FilterLegSort ignored -> null;
+    };
   }
 
   private static boolean isLexicalSort(FindAndRerankSort sort) {
     return lexicalText(sort) != null;
   }
 
-  /** The $hybrid object has $lexical text, so the collection must have a lexical index. */
+  /**
+   * The $hybrid object has $lexical text, or the sort is $lexical, so the collection must have a
+   * lexical index.
+   */
   private static boolean isExplicitLexicalSort(FindAndRerankSort sort) {
-    return sort instanceof FindAndRerankSort.HybridObject hybridObject
-        && hybridObject.lexical() != null;
+    return switch (sort) {
+      case FindAndRerankSort.HybridText ignored -> false;
+      case FindAndRerankSort.HybridObject hybridObject -> hybridObject.lexical() != null;
+      case FindAndRerankSort.LexicalLegSort ignored -> true;
+      case FindAndRerankSort.VectorLegSort ignored -> false;
+      case FindAndRerankSort.FilterLegSort ignored -> false;
+    };
   }
 
   private static boolean isVectorizeSort(FindAndRerankSort sort) {

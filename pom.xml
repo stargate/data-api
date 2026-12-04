@@ -3,14 +3,15 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.stargate</groupId>
   <artifactId>sgv2-jsonapi</artifactId>
-  <version>1.0.58-SNAPSHOT</version>
+  <version>1.0.59-SNAPSHOT</version>
   <properties>
     <!-- Quarkus -->
     <quarkus.platform.artifact-id>quarkus-bom</quarkus.platform.artifact-id>
     <quarkus.platform.group-id>io.quarkus.platform</quarkus.platform.group-id>
     <!-- 14-oct-2025, aaron: Updated to latest Quarkus for security fixes in netty -->
     <!-- 10-Aug-2026, hazel: Updated to latest Quarkus -->
-    <quarkus.platform.version>3.38.1</quarkus.platform.version>
+    <!-- 01-Dec-2026, eric: Updated to latest 3.40 platform release [data-api#2691] -->
+    <quarkus.platform.version>3.40.1.2</quarkus.platform.version>
     <!-- miscellaneous -->
     <wiremock.version>3.4.2</wiremock.version>
     <!-- 17-Oct-2025, tatu: Although quarkus-bom provides for Mockito version,
@@ -665,13 +666,13 @@
       <uniqueVersion>false</uniqueVersion>
       <id>stargate-central</id>
       <name>stargate-releases</name>
-      <url>https://repo.datastax.com/artifactory/stargate-private</url>
+      <url>https://na.artifactory.swg-devops.com/artifactory/datastax-team-nosql-stargate-private-maven-local</url>
     </repository>
     <snapshotRepository>
       <uniqueVersion>false</uniqueVersion>
       <id>stargate-snapshots</id>
       <name>stargate-snapshots</name>
-      <url>https://repo.datastax.com/artifactory/stargate-private</url>
+      <url>https://na.artifactory.swg-devops.com/artifactory/datastax-team-nosql-stargate-private-maven-local</url>
     </snapshotRepository>
   </distributionManagement>
 </project>
