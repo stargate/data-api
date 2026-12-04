@@ -219,8 +219,10 @@ public class FindAndRerankCollectionSuccessIntegrationTest
                       Map.of("rerankQuery", "query", "rerankOn", "content", "includeScores", true)))
           .body("data.documents._id", contains("doc3", "doc2", "doc1"))
           .body("status.documentResponses.scores.'$rerank'", contains(3.0f, 2.0f, 1.0f))
+          .body("status.documentResponses.scores.'$vector'", everyItem(notNullValue()))
           .body("status.documentResponses.scores.'$vectorRank'", everyItem(notNullValue()))
-          .body("status.documentResponses.scores.'$bm25Rank'", everyItem(notNullValue()));
+          .body("status.documentResponses.scores.'$bm25Rank'", everyItem(notNullValue()))
+          .body("status.documentResponses.scores.'$filterRank'", everyItem(nullValue()));
 
       assertThat(requestedPassages())
           .containsExactlyInAnyOrder(
@@ -307,8 +309,10 @@ public class FindAndRerankCollectionSuccessIntegrationTest
                 "options", Map.of("includeScores", true, "includeSortVector", true)))
         .body("data.documents._id", contains("high", "middle", "low"))
         .body("status.documentResponses.scores.'$rerank'", contains(5.0f, 3.0f, 1.0f))
+        .body("status.documentResponses.scores.'$vector'", everyItem(notNullValue()))
         .body("status.documentResponses.scores.'$vectorRank'", everyItem(notNullValue()))
         .body("status.documentResponses.scores.'$bm25Rank'", everyItem(nullValue()))
+        .body("status.documentResponses.scores.'$filterRank'", everyItem(nullValue()))
         .body("status.sortVector", contains(0.25f, 0.25f, 0.25f, 0.25f, 0.25f))
         .hasNoField("data.nextPageState");
 
@@ -377,8 +381,10 @@ public class FindAndRerankCollectionSuccessIntegrationTest
                   "options", Map.of("includeScores", true, "includeSortVector", true)))
           .body("data.documents._id", contains("high", "middle", "low"))
           .body("status.documentResponses.scores.'$rerank'", contains(5.0f, 3.0f, 1.0f))
+          .body("status.documentResponses.scores.'$vector'", everyItem(nullValue()))
           .body("status.documentResponses.scores.'$vectorRank'", everyItem(nullValue()))
           .body("status.documentResponses.scores.'$bm25Rank'", everyItem(notNullValue()))
+          .body("status.documentResponses.scores.'$filterRank'", everyItem(nullValue()))
           .body("status.sortVector", nullValue());
 
       assertThat(requestedPassages())
@@ -445,7 +451,8 @@ public class FindAndRerankCollectionSuccessIntegrationTest
   /**
    * A field sort, an empty sort and no sort read with the filter leg: the documents the filter
    * matches. The filter leg runs on a collection without vector. It uses the rerankQuery and
-   * rerankOn options, and the scores have no vector or BM25 rank.
+   * rerankOn options. The scores have the filter rank, the order of the read, and no vector score,
+   * vector rank or BM25 rank.
    */
   @Test
   void filterLegReranksDocumentsTheFilterMatches() {
@@ -473,6 +480,9 @@ public class FindAndRerankCollectionSuccessIntegrationTest
                   "filter", Map.of("country", "nz"), "sort", Map.of("age", -1), "options", options))
           .body("data.documents._id", contains("nz-40", "nz-20", "nz-60"))
           .body("status.documentResponses.scores.'$rerank'", contains(5.0f, 3.0f, 1.0f))
+          // the sort by age -1 reads nz-60, nz-40, nz-20
+          .body("status.documentResponses.scores.'$filterRank'", contains(2, 3, 1))
+          .body("status.documentResponses.scores.'$vector'", everyItem(nullValue()))
           .body("status.documentResponses.scores.'$vectorRank'", everyItem(nullValue()))
           .body("status.documentResponses.scores.'$bm25Rank'", everyItem(nullValue()))
           .hasNoField("data.nextPageState");
@@ -517,7 +527,8 @@ public class FindAndRerankCollectionSuccessIntegrationTest
                 "options",
                 Map.of("rerankQuery", "cheese", "rerankOn", "food", "includeScores", true)))
         .body("data.documents._id", contains("b", "c", "a"))
-        .body("status.documentResponses.scores.'$rerank'", everyItem(is(2.0f)));
+        .body("status.documentResponses.scores.'$rerank'", everyItem(is(2.0f)))
+        .body("status.documentResponses.scores.'$filterRank'", contains(1, 2, 3));
   }
 
   /**
@@ -606,6 +617,27 @@ public class FindAndRerankCollectionSuccessIntegrationTest
         .body("data.documents._id", contains("rank2", "rank0"));
     assertThat(requestedPassages())
         .containsExactlyInAnyOrder("score:1 first passage", "score:3 third passage");
+  }
+
+  /**
+   * A document whose rerankOn field is an array or an object has no passage to rerank on. The
+   * command drops the document, the same as a document without the rerankOn field, and reranks the
+   * other documents.
+   */
+  @Test
+  void dropsDocumentsWithArrayOrObjectRerankOn() {
+    insertDocuments(
+        collectionName,
+        List.of(
+            Map.of("_id", "text", "content", "score:1 text passage"),
+            Map.of("_id", "array", "content", List.of("score:2 array passage")),
+            Map.of("_id", "object", "content", Map.of("text", "score:3 object passage"))));
+
+    findAndRerank(
+            collectionName,
+            Map.of("options", Map.of("rerankQuery", "query", "rerankOn", "content")))
+        .body("data.documents._id", contains("text"));
+    assertThat(requestedPassages()).containsExactly("score:1 text passage");
   }
 
   /** The filter leg reranks on the rerankOn field, even when the projection excludes it. */
