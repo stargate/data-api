@@ -271,7 +271,7 @@ request-errors:
     code: UNSUPPORTED_RERANKING_COMMAND
     title: Reranking not enabled and no override provided
     body: |-
-      The command attempted to run `findAndRerank` without a reranking service. The collection does not have reranking enabled, and the command has no `rerank` option to override the reranking service.
+      The command attempted to run `findAndRerank` without a reranking service. The collection does not have reranking enabled, and the command did not specify the `rerank` option to override the reranking service.
 
       The command uses the reranking service in its `rerank` option, e.g. `{"rerank": {"provider": "nvidia", "modelName": "nvidia/llama-3.2-nv-rerankqa-1b-v2"}}`. Without this option, it uses the reranking service of the collection.
 
