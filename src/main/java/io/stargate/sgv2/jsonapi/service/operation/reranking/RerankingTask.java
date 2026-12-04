@@ -95,6 +95,9 @@ public class RerankingTask<SchemaT extends TableBasedSchemaObject>
 
     var dedupResult = deduplicateResults();
 
+    // TODO: the deduplication counts only go to the request trace. The response does not tell the
+    // user that documents without a passage to rerank on were dropped. Return the counts in the
+    // response, see https://github.com/stargate/data-api/pull/2685#discussion_r4778500071
     commandContext
         .requestTracing()
         .maybeTrace(
