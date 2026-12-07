@@ -17,6 +17,7 @@ import io.stargate.sgv2.jsonapi.service.cqldriver.executor.VectorConfig;
 import io.stargate.sgv2.jsonapi.service.schema.tables.TableBasedSchemaObject;
 import io.stargate.sgv2.jsonapi.util.CacheTestsBase;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
@@ -150,12 +151,22 @@ public class SchemaObjectCacheTests extends CacheTestsBase {
 
   private static <T> T runWithoutBlocking(
       Supplier<T> action, CompletableFuture<?> pendingLoadToReleaseOnFailure) throws Exception {
-    var future = CompletableFuture.supplyAsync(action);
+    var callerClassLoader = Thread.currentThread().getContextClassLoader();
+    var executor =
+        Executors.newSingleThreadExecutor(
+            runnable -> {
+              var thread = new Thread(runnable, "schema-cache-lookup-test");
+              thread.setDaemon(true);
+              thread.setContextClassLoader(callerClassLoader);
+              return thread;
+            });
     try {
-      return future.get(2, TimeUnit.SECONDS);
+      return executor.submit(action::get).get(2, TimeUnit.SECONDS);
     } catch (TimeoutException e) {
       pendingLoadToReleaseOnFailure.cancel(false);
       throw new AssertionError("Lookup blocked while schema load was pending", e);
+    } finally {
+      executor.shutdownNow();
     }
   }
 

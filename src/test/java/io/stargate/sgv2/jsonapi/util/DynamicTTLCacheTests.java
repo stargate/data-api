@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.eclipse.microprofile.context.ThreadContext;
 import org.junit.jupiter.api.Test;
@@ -358,13 +359,23 @@ public class DynamicTTLCacheTests extends CacheTestsBase {
     var pendingGet =
         fixture.cache.get(CACHE_KEY).subscribe().withSubscriber(UniAssertSubscriber.create());
 
-    var peekResult = CompletableFuture.supplyAsync(() -> fixture.cache.peekValue(CACHE_KEY));
+    var callerClassLoader = Thread.currentThread().getContextClassLoader();
+    var executor =
+        Executors.newSingleThreadExecutor(
+            runnable -> {
+              var thread = new Thread(runnable, "dynamic-ttl-cache-peek-test");
+              thread.setDaemon(true);
+              thread.setContextClassLoader(callerClassLoader);
+              return thread;
+            });
     try {
+      var peekResult = executor.submit(() -> fixture.cache.peekValue(CACHE_KEY));
       assertThat(peekResult.get(2, TimeUnit.SECONDS))
           .as("getIfPresent returns empty without blocking while load is pending")
           .isEmpty();
     } finally {
       valueFactoryFuture.complete(fixture.expectedValue);
+      executor.shutdownNow();
     }
 
     pendingGet.assertItem(fixture.expectedValue);
