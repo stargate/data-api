@@ -169,8 +169,8 @@ public class SchemaObjectCache
           LOGGER.trace(
               "getTableBased() - found existing collection schema object collectionKey: {}",
               collectionKey);
-          return Uni.createFrom().item((TableBasedSchemaObject) existingCollection.get());
         }
+        return Uni.createFrom().item((TableBasedSchemaObject) existingCollection.get());
       }
 
       var existingTable = getIfPresent(tableKey);

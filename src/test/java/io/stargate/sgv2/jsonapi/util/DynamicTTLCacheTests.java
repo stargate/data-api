@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.eclipse.microprofile.context.ThreadContext;
 import org.junit.jupiter.api.Test;
 
@@ -343,6 +344,33 @@ public class DynamicTTLCacheTests extends CacheTestsBase {
     assertThat(fixture.cache.get(CACHE_KEY).await().atMost(Duration.ofSeconds(5)))
         .as("Lookup completes with the loaded value")
         .isSameAs(fixture.expectedValue);
+  }
+
+  @Test
+  public void getIfPresentReturnsEmptyWhileLoadIsPending() throws Exception {
+    var fixture = newFixture();
+    var threadContext =
+        SmallRyeThreadContext.builder().propagated().unchanged(ThreadContext.ALL_REMAINING).build();
+    var valueFactoryFuture = new CompletableFuture<String>();
+    when(fixture.valueFactory.apply(CACHE_KEY))
+        .thenReturn(threadContext.withContextCapture(valueFactoryFuture));
+
+    var pendingGet =
+        fixture.cache.get(CACHE_KEY).subscribe().withSubscriber(UniAssertSubscriber.create());
+
+    var peekResult = CompletableFuture.supplyAsync(() -> fixture.cache.peekValue(CACHE_KEY));
+    try {
+      assertThat(peekResult.get(2, TimeUnit.SECONDS))
+          .as("getIfPresent returns empty without blocking while load is pending")
+          .isEmpty();
+    } finally {
+      valueFactoryFuture.complete(fixture.expectedValue);
+    }
+
+    pendingGet.assertItem(fixture.expectedValue);
+    assertThat(fixture.cache.peekValue(CACHE_KEY))
+        .as("getIfPresent returns value once load completes")
+        .containsSame(fixture.expectedValue);
   }
 
   // =======================================================
