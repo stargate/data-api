@@ -1,0 +1,18 @@
+name: astra-mcp-permissions
+
+services:
+  cassandra:
+    command:
+      - bash
+      - -ec
+      - |
+        sed -i 's/^authenticator:.*/authenticator: PasswordAuthenticator/; s/^authorizer:.*/authorizer: CassandraAuthorizer/' /etc/cassandra/cassandra.yaml
+        exec /usr/local/bin/docker-entrypoint.sh cassandra -f
+    healthcheck:
+      test: [CMD, cqlsh, -u, cassandra, -p, cassandra, -e, 'SELECT release_version FROM system.local']
+
+  data-api:
+    environment:
+      STARGATE_JSONAPI_OPERATIONS_DATABASE_CONFIG_FIXED_TOKEN: !reset null
+    ports: !override
+      - '127.0.0.1:18182:8181'

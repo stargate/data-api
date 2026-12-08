@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Did every order make it in? · Data API MCP</title>
+    <link rel="stylesheet" href="/stage.css" />
+  </head>
+  <body>
+    <main id="screen">
+      <header>
+        <span><b>Data API</b> &nbsp;/&nbsp; Model Context Protocol</span
+        ><span id="location">Local Docker · PR #2659 · a5f427396</span>
+      </header>
+      <section id="opening" class="scene on">
+        <h1>Did every order make it in?</h1>
+        <p class="lede">
+          Two Codex sessions share a database. Each discovers the available tools and sends requests
+          with its own credentials.
+        </p>
+        <div class="pipeline">
+          <div class="people">
+            <div class="node">
+              <h3>Builder · Codex</h3>
+              <p>demo_builder</p>
+            </div>
+            <div class="node">
+              <h3>Worker · Codex</h3>
+              <p>demo_worker</p>
+            </div>
+          </div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="node">
+            <h3>Data API</h3>
+            <p>POST /v1/mcp</p>
+          </div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="node">
+            <h3>Cassandra</h3>
+            <p>release_demo</p>
+          </div>
+        </div>
+      </section>
+      <section id="session" class="scene">
+        <div class="title-row">
+          <h2 id="storyTitle">Discover the tools</h2>
+          <small id="scope"></small>
+        </div>
+        <div class="columns">
+          <article class="card">
+            <div class="card-head">
+              <b id="actorTitle">Builder session</b><span id="actorRole">demo_builder</span>
+            </div>
+            <div class="card-body">
+              <div class="tag" id="actorLabel"></div>
+              <p id="actorText"></p>
+              <ul class="activity" id="activity"></ul>
+            </div>
+          </article>
+          <article class="card" id="wireCard">
+            <div class="card-head">
+              <b>MCP trace</b>
+              <div id="wireHead">
+                <button id="showRaw">Full exchange</button><span>Data API</span>
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="wire-block">
+                <span class="wire-label" id="requestLabel">Request</span>
+                <div id="wireTool" class="wire-tool"></div>
+                <pre id="args"></pre>
+              </div>
+              <div>
+                <span class="wire-label" id="replyLabel"></span>
+                <pre id="reply"></pre>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+      <section id="finish" class="scene">
+        <div class="title-row"><h2>Did every order make it in?</h2></div>
+        <div class="columns">
+          <article class="card">
+            <div class="card-head"><b>Receipt read back</b><span>import_batches</span></div>
+            <div class="end-body">
+              <p>Batch</p>
+              <code id="receiptId"></code>
+              <div class="import-row">
+                <div>
+                  <div class="bigstat" id="imported"></div>
+                  <div class="statname">imported_orders</div>
+                </div>
+                <div>
+                  <div class="bigstat" id="expected"></div>
+                  <div class="statname">expected_orders</div>
+                </div>
+              </div>
+              <div class="end-line"><span>status</span><strong id="receiptStatus"></strong></div>
+            </div>
+          </article>
+          <article class="card">
+            <div class="card-head"><b>Worker report</b><span>Codex → importer</span></div>
+            <div class="end-body">
+              <p>Batch</p>
+              <code id="reportId"></code>
+              <div class="import-row">
+                <div>
+                  <div class="bigstat" id="reportCount"></div>
+                  <div class="statname">missing_orders</div>
+                </div>
+              </div>
+              <div class="end-line">
+                <span>cleanup_status</span><strong class="denied" id="cleanup"></strong>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+      <div class="caption" id="caption">
+        The builder starts with a simple receipt for an overnight order import.
+      </div>
+      <aside id="raw" hidden>
+        <header><b>Raw MCP exchange</b><button id="closeRaw">Close</button></header>
+        <pre id="rawBody"></pre>
+      </aside>
+    </main>
+    <script src="/stage.js"></script>
+  </body>
+</html>

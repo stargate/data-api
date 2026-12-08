@@ -1,0 +1,4 @@
+services:
+  data-api:
+    image: local/data-api-mcp-stack:a5f427396
+    pull_policy: never

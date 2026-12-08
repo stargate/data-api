@@ -1,0 +1,36 @@
+name: astra-mcp-demo
+
+services:
+  cassandra:
+    image: cassandra:5.0.9
+    environment:
+      MAX_HEAP_SIZE: 768M
+      HEAP_NEWSIZE: 128M
+    healthcheck:
+      test: [CMD, cqlsh, -e, 'SELECT release_version FROM system.local']
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    tmpfs:
+      - /var/lib/cassandra
+
+  data-api:
+    image: stargateio/data-api:v1.0.57
+    depends_on:
+      cassandra:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:18181:8181'
+    environment:
+      STARGATE_FEATURE_FLAGS_MCP: 'true'
+      STARGATE_JSONAPI_OPERATIONS_DATABASE_CONFIG_CASSANDRA_END_POINTS: cassandra
+      STARGATE_JSONAPI_OPERATIONS_DATABASE_CONFIG_LOCAL_DATACENTER: datacenter1
+      STARGATE_JSONAPI_OPERATIONS_DATABASE_CONFIG_FIXED_TOKEN: astra-mcp-demo
+      JAVA_OPTS_APPEND: >-
+        -Dquarkus.http.host=0.0.0.0
+        -Ddatastax-java-driver.profiles.table-read.basic.request.page-size=2
+    healthcheck:
+      test: [CMD, curl, -fsS, 'http://127.0.0.1:8181/stargate/health']
+      interval: 5s
+      timeout: 5s
+      retries: 24

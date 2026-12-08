@@ -1,0 +1,5 @@
+{
+  "on": "import.completed",
+  "keyspace": "release_demo",
+  "table": "import_batches"
+}
