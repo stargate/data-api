@@ -11,6 +11,7 @@ public class DocumentScores implements Comparable<DocumentScores> {
           Score.EMPTY_VECTOR_SCORE,
           Rank.EMPTY_VECTOR_RANK,
           Rank.EMPTY_BM25_RANK,
+          Rank.EMPTY_FILTER_RANK,
           Score.RRFScore.EMPTY_RRF);
 
   private Score vectorScore;
@@ -18,17 +19,20 @@ public class DocumentScores implements Comparable<DocumentScores> {
   private Score.RRFScore rrfScore;
   private Rank vectorRank;
   private Rank bm25Rank;
+  private Rank filterRank;
 
   private DocumentScores(
       Score rerankScore,
       Score vectorScore,
       Rank vectorRank,
       Rank bm25Rank,
+      Rank filterRank,
       Score.RRFScore rrfScore) {
     this.rerankScore = rerankScore;
     this.vectorScore = vectorScore;
     this.vectorRank = vectorRank;
     this.bm25Rank = bm25Rank;
+    this.filterRank = filterRank;
     this.rrfScore = rrfScore;
   }
 
@@ -38,6 +42,7 @@ public class DocumentScores implements Comparable<DocumentScores> {
         Score.EMPTY_VECTOR_SCORE,
         Rank.EMPTY_VECTOR_RANK,
         Rank.bm25Rank(rank),
+        Rank.EMPTY_FILTER_RANK,
         Score.RRFScore.create(rank));
   }
 
@@ -47,6 +52,7 @@ public class DocumentScores implements Comparable<DocumentScores> {
         Score.vectorScore(similarity),
         Rank.vectorRank(rank),
         Rank.EMPTY_BM25_RANK,
+        Rank.EMPTY_FILTER_RANK,
         Score.RRFScore.create(rank));
   }
 
@@ -57,6 +63,22 @@ public class DocumentScores implements Comparable<DocumentScores> {
         Score.EMPTY_VECTOR_SCORE,
         Rank.vectorRank(rank),
         Rank.EMPTY_BM25_RANK,
+        Rank.EMPTY_FILTER_RANK,
+        Score.RRFScore.create(rank));
+  }
+
+  /**
+   * When we did a read with only a filter and optional field sorts. The document gets the filter
+   * rank, and an RRF score for that rank. The RRF score keeps documents with the same rerank score
+   * in the user's sort order, e.g. <code>{"age": -1}</code>.
+   */
+  static DocumentScores fromFilterRead(int rank) {
+    return new DocumentScores(
+        Score.EMPTY_RERANK_SCORE,
+        Score.EMPTY_VECTOR_SCORE,
+        Rank.EMPTY_VECTOR_RANK,
+        Rank.EMPTY_BM25_RANK,
+        Rank.filterRank(rank),
         Score.RRFScore.create(rank));
   }
 
@@ -66,6 +88,7 @@ public class DocumentScores implements Comparable<DocumentScores> {
         Score.EMPTY_VECTOR_SCORE,
         Rank.EMPTY_VECTOR_RANK,
         Rank.EMPTY_BM25_RANK,
+        Rank.EMPTY_FILTER_RANK,
         Score.RRFScore.EMPTY_RRF);
   }
 
@@ -77,19 +100,22 @@ public class DocumentScores implements Comparable<DocumentScores> {
         vectorScore.merge(other.vectorScore),
         vectorRank.merge(other.vectorRank),
         bm25Rank.merge(other.bm25Rank),
+        filterRank.merge(other.filterRank),
         rrfScore.merge(other.rrfScore));
   }
 
   /**
-   * Returns the {@link DocumentScoresDesc} to describe the scores in the response of an API call
+   * Returns the {@link DocumentScoresDesc} to describe the scores in the response of an API call. A
+   * score or rank that does not exist is null.
    */
   public DocumentScoresDesc scoresDesc() {
     return new DocumentScoresDesc(
-        rerankScore.score(),
-        vectorScore.score(),
+        rerankScore.exists() ? rerankScore.score() : null,
+        vectorScore.exists() ? vectorScore.score() : null,
         vectorRank.exists() ? vectorRank.rank() : null,
         bm25Rank.exists() ? bm25Rank.rank() : null,
-        rrfScore.score());
+        filterRank.exists() ? filterRank.rank() : null,
+        rrfScore.exists() ? rrfScore.score() : null);
   }
 
   Score rerank() {
@@ -106,6 +132,10 @@ public class DocumentScores implements Comparable<DocumentScores> {
 
   Rank bm25Rank() {
     return bm25Rank;
+  }
+
+  Rank filterRank() {
+    return filterRank;
   }
 
   Score.RRFScore rrf() {
@@ -143,6 +173,8 @@ public class DocumentScores implements Comparable<DocumentScores> {
         + vectorRank
         + ", bm25Rank="
         + bm25Rank
+        + ", filterRank="
+        + filterRank
         + '}';
   }
 }
