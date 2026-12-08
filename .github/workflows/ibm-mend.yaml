@@ -15,7 +15,7 @@
 # Needs the same settings as cloud-billing, set on the stargate org or on this repo.
 # * variables ASTRA_DB_MEND_EMAIL and ASTRA_DB_MEND_PRODUCTNAME (PSIRT_PRODxxxxxx)
 # * optional variables ASTRA_DB_MEND_PROJECTNAME (defaults to "Astra DB") and ASTRA_DB_MEND_URL
-# * secret ASTRA_DB_MEND_USER_KEY
+# * secret ASTRA_DB_MEND_USER_KEY still needed
 name: IBM Mend Scan
 
 # runs on
