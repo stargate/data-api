@@ -101,7 +101,7 @@ class McpSetupErrorsTest {
   void setUp() {
     // Supply only application configuration. MCP enablement still comes from real request headers.
     var commandConfig = mock(CommandConfig.class);
-    when(commandConfig.get(FeaturesConfig.class)).thenReturn(() -> Map.of());
+    when(commandConfig.get(FeaturesConfig.class)).thenReturn(Map::of);
     configPreLoader = mockStatic(ConfigPreLoader.class);
     configPreLoader.when(ConfigPreLoader::getPreLoadOrEmpty).thenReturn(commandConfig);
 
@@ -118,8 +118,9 @@ class McpSetupErrorsTest {
     var credentialsResolver = mock(EmbeddingCredentialsResolver.class);
     when(credentialsResolver.resolveEmbeddingCredentials(any(), any()))
         .thenReturn(TEST_CONSTANTS.EMBEDDING_CREDENTIALS);
+    var sessionCache = mock(CQLSessionCache.class);
     var sessionCacheSupplier = mock(CqlSessionCacheSupplier.class);
-    when(sessionCacheSupplier.get()).thenReturn(mock(CQLSessionCache.class));
+    when(sessionCacheSupplier.get()).thenReturn(sessionCache);
     var schemaCacheSupplier = mock(SchemaObjectCacheSupplier.class);
     when(schemaCacheSupplier.get()).thenReturn(schemaObjectCache);
 
@@ -147,7 +148,7 @@ class McpSetupErrorsTest {
 
   @ParameterizedTest
   @EnumSource(CommandScope.class)
-  void requestContextFailureIsDeferredAndReturnedAsAToolError(CommandScope scope) throws Exception {
+  void requestContextFailureIsDeferredAndReturnedAsAToolError(CommandScope scope) {
     var failure = SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing-keyspace");
     when(tenantResolver.resolve(any(), any())).thenThrow(failure);
 
@@ -159,7 +160,7 @@ class McpSetupErrorsTest {
   }
 
   @Test
-  void nullKeyspaceIdentifierBecomesADeferredToolError() throws Exception {
+  void nullKeyspaceIdentifierBecomesADeferredToolError() {
     var response =
         assertDoesNotThrow(
             () ->
@@ -172,7 +173,7 @@ class McpSetupErrorsTest {
   }
 
   @Test
-  void nullCollectionIdentifierBecomesADeferredToolError() throws Exception {
+  void nullCollectionIdentifierBecomesADeferredToolError() {
     // Collection names are validated inside the schema lookup before any cache or database access.
     doCallRealMethod().when(schemaObjectCache).getTableBased(any(), any(), any(), anyBoolean());
     var response =
@@ -187,7 +188,7 @@ class McpSetupErrorsTest {
   }
 
   @Test
-  void databaseSchemaSecurityFailureReturnsItsActionableError() throws Exception {
+  void databaseSchemaSecurityFailureReturnsItsActionableError() {
     // The database rejects the credentials after HTTP authentication has already admitted them.
     var failure = APISecurityException.Code.UNAUTHENTICATED_REQUEST.get();
     when(schemaObjectCache.getDatabase(any(), any(), any()))
@@ -197,7 +198,7 @@ class McpSetupErrorsTest {
   }
 
   @Test
-  void collectionSchemaSecurityFailureReturnsItsActionableError() throws Exception {
+  void collectionSchemaSecurityFailureReturnsItsActionableError() {
     var failure = APISecurityException.Code.UNAUTHENTICATED_REQUEST.get();
     when(schemaObjectCache.getTableBased(any(), any(), any(), anyBoolean()))
         .thenReturn(Uni.createFrom().failure(failure));
@@ -206,7 +207,7 @@ class McpSetupErrorsTest {
   }
 
   @Test
-  void keyspaceSchemaFailureReturnsItsActionableError() throws Exception {
+  void keyspaceSchemaFailureReturnsItsActionableError() {
     var failure = SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing-keyspace");
     when(schemaObjectCache.getKeyspace(any(), any(), any(), eq(true)))
         .thenReturn(Uni.createFrom().failure(failure));
@@ -215,7 +216,7 @@ class McpSetupErrorsTest {
   }
 
   @Test
-  void collectionSchemaFailureReturnsItsActionableError() throws Exception {
+  void collectionSchemaFailureReturnsItsActionableError() {
     var failure =
         SchemaException.Code.UNKNOWN_COLLECTION_OR_TABLE.get(
             "keyspace",
@@ -231,7 +232,7 @@ class McpSetupErrorsTest {
   }
 
   @Test
-  void providerConstructionFailureReturnsItsActionableError() throws Exception {
+  void providerConstructionFailureReturnsItsActionableError() {
     doReturn(Uni.createFrom().item(TEST_CONSTANTS.VECTORIZE_RERANK_COLLECTION_SCHEMA_OBJECT))
         .when(schemaObjectCache)
         .getTableBased(any(), any(), any(), anyBoolean());
@@ -250,7 +251,7 @@ class McpSetupErrorsTest {
   }
 
   @Test
-  void unknownSetupFailureDoesNotExposeExceptionDetails() throws Exception {
+  void unknownSetupFailureDoesNotExposeExceptionDetails() {
     when(schemaObjectCache.getTableBased(any(), any(), any(), anyBoolean()))
         .thenReturn(Uni.createFrom().failure(new IllegalStateException(SECRET)));
 
@@ -262,7 +263,7 @@ class McpSetupErrorsTest {
   }
 
   @Test
-  void completionWrappedSetupErrorRetainsItsActionableMessage() throws Exception {
+  void completionWrappedSetupErrorRetainsItsActionableMessage() {
     var failure = SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing-keyspace");
     // Cache reads can synchronously surface a failed future through CompletionException.
     doThrow(new CompletionException(failure))
@@ -329,7 +330,7 @@ class McpSetupErrorsTest {
   }
 
   @Test
-  void validCallSucceedsAfterASetupErrorOnTheSameResource() throws Exception {
+  void validCallSucceedsAfterASetupErrorOnTheSameResource() {
     var failure = SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing-keyspace");
     when(schemaObjectCache.getKeyspace(any(), any(), any(), eq(true)))
         .thenReturn(Uni.createFrom().failure(failure))
@@ -341,7 +342,7 @@ class McpSetupErrorsTest {
   }
 
   @Test
-  void validCallSucceedsAfterATransportDenialOnTheSameResource() throws Exception {
+  void validCallSucceedsAfterATransportDenialOnTheSameResource() {
     var failure = new UnauthorizedException("authentication required");
     when(schemaObjectCache.getKeyspace(any(), any(), any(), eq(true)))
         .thenReturn(Uni.createFrom().failure(failure))
