@@ -36,12 +36,7 @@ public class McpSchemaCustomizer implements SchemaGeneratorConfigCustomizer {
         .forFields()
         // Field descriptions come from @Schema, as they do for Swagger.
         .withDescriptionResolver(
-            field -> {
-              var schema = field.getAnnotationConsideringFieldAndGetter(Schema.class);
-              return schema != null && !schema.description().isBlank()
-                  ? schema.description()
-                  : null;
-            })
+            field -> description(field.getAnnotationConsideringFieldAndGetter(Schema.class)))
         // A field with @Schema(nullable) also accepts null, as it does for Swagger.
         .withNullableCheck(
             field -> {
@@ -76,12 +71,7 @@ public class McpSchemaCustomizer implements SchemaGeneratorConfigCustomizer {
         .forTypesInGeneral()
         // Type descriptions come from @Schema on the class.
         .withDescriptionResolver(
-            type -> {
-              var schema = type.getType().getErasedType().getAnnotation(Schema.class);
-              return schema != null && !schema.description().isBlank()
-                  ? schema.description()
-                  : null;
-            })
+            type -> description(type.getType().getErasedType().getAnnotation(Schema.class)))
         // A type with a named @Schema uses that OpenAPI component instead of its Java fields.
         .withCustomDefinitionProvider(
             (javaType, context) -> {
@@ -93,6 +83,12 @@ public class McpSchemaCustomizer implements SchemaGeneratorConfigCustomizer {
                       CustomDefinition.DefinitionType.INLINE,
                       CustomDefinition.AttributeInclusion.YES);
             });
+  }
+
+  private static String description(Schema annotation) {
+    return annotation != null && !annotation.description().isBlank()
+        ? annotation.description()
+        : null;
   }
 
   private static ObjectNode schemaNode(Schema annotation, boolean typeAnnotation) {
