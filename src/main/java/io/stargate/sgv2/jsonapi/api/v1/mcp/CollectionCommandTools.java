@@ -6,6 +6,8 @@ import io.quarkiverse.mcp.server.Tool;
 import io.quarkiverse.mcp.server.ToolArg;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.smallrye.mutiny.Uni;
+import io.stargate.sgv2.jsonapi.api.model.command.ResponseData.MultiResponseData;
+import io.stargate.sgv2.jsonapi.api.model.command.ResponseData.SingleResponseData;
 import io.stargate.sgv2.jsonapi.api.model.command.clause.filter.FilterDefinition;
 import io.stargate.sgv2.jsonapi.api.model.command.clause.filter.SortDefinition;
 import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.FindAndRerankSort;
@@ -25,6 +27,9 @@ import java.util.List;
  *
  * <p>The filter and sort arguments have no description here. A {@code @ToolArg} description would
  * replace the one on their classes, which Swagger also uses.
+ *
+ * <p>Only the tools that return documents have an output schema. The other tools return their
+ * result in {@code status}, which MCP sends in {@code _meta}.
  */
 public class CollectionCommandTools {
 
@@ -150,7 +155,9 @@ public class CollectionCommandTools {
     return mcpResource.processCollectionCommand(keyspace, collection, command);
   }
 
-  @Tool(description = "Finds documents using vector and lexical sorting, then reranks the results.")
+  @Tool(
+      description = "Finds documents using vector and lexical sorting, then reranks the results.",
+      outputSchema = @Tool.OutputSchema(from = MultiResponseData.class))
   public Uni<ToolResponse> findAndRerank(
       @ToolArg(description = "Name of the keyspace") String keyspace,
       @ToolArg(description = "Name of the collection") String collection,
@@ -168,7 +175,9 @@ public class CollectionCommandTools {
     return mcpResource.processCollectionCommand(keyspace, collection, command);
   }
 
-  @Tool(description = "Command that finds JSON documents from a collection.")
+  @Tool(
+      description = "Command that finds JSON documents from a collection.",
+      outputSchema = @Tool.OutputSchema(from = MultiResponseData.class))
   public Uni<ToolResponse> find(
       @ToolArg(description = "Name of the keyspace") String keyspace,
       @ToolArg(description = "Name of the collection or table") String collection,
@@ -188,7 +197,8 @@ public class CollectionCommandTools {
 
   @Tool(
       description =
-          "Command that finds a single JSON document from a collection and deletes it. The deleted document is returned")
+          "Command that finds a single JSON document from a collection and deletes it. The deleted document is returned",
+      outputSchema = @Tool.OutputSchema(from = SingleResponseData.class))
   public Uni<ToolResponse> findOneAndDelete(
       @ToolArg(description = "Name of the keyspace") String keyspace,
       @ToolArg(description = "Name of the collection") String collection,
@@ -206,7 +216,8 @@ public class CollectionCommandTools {
 
   @Tool(
       description =
-          "Command that finds a single JSON document from a collection and replaces it with the replacement document.")
+          "Command that finds a single JSON document from a collection and replaces it with the replacement document.",
+      outputSchema = @Tool.OutputSchema(from = SingleResponseData.class))
   public Uni<ToolResponse> findOneAndReplace(
       @ToolArg(description = "Name of the keyspace") String keyspace,
       @ToolArg(description = "Name of the collection") String collection,
@@ -227,7 +238,8 @@ public class CollectionCommandTools {
 
   @Tool(
       description =
-          "Command that finds a single JSON document from a collection and updates the values provided in the update clause.")
+          "Command that finds a single JSON document from a collection and updates the values provided in the update clause.",
+      outputSchema = @Tool.OutputSchema(from = SingleResponseData.class))
   public Uni<ToolResponse> findOneAndUpdate(
       @ToolArg(description = "Name of the keyspace") String keyspace,
       @ToolArg(description = "Name of the collection") String collection,
@@ -246,7 +258,9 @@ public class CollectionCommandTools {
     return mcpResource.processCollectionCommand(keyspace, collection, command);
   }
 
-  @Tool(description = "Command that finds a single JSON document from a collection.")
+  @Tool(
+      description = "Command that finds a single JSON document from a collection.",
+      outputSchema = @Tool.OutputSchema(from = SingleResponseData.class))
   public Uni<ToolResponse> findOne(
       @ToolArg(description = "Name of the keyspace") String keyspace,
       @ToolArg(description = "Name of the collection or table") String collection,
