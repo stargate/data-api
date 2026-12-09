@@ -93,6 +93,7 @@ jobs:
       # IBM SonarQube uses an internal CA; the truststore lives outside the workspace so it is never analyzed
       - name: Create IBM SonarQube truststore
         env:
+          # organization secret: the truststore file, base64 encoded
           TRUSTSTORE_BASE64: ${{ secrets.IBM_SONARQUBE_CERT_TRUSTSTORE_BASE64 }}
         run: |
           printf '%s' "$TRUSTSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ibm-sonarqube-truststore"
@@ -103,8 +104,13 @@ jobs:
       - name: Build, test & analyze
         env:
           SONAR_HOST_URL: https://sonarqube-prod.whitewater.ibm.com
+          # organization secret: IBM SonarQube token the scanner authenticates with
           SONAR_TOKEN: ${{ secrets.IBM_SONARQUBE_API_TOKEN }}
+          # repository variable (Settings > Secrets and variables > Actions > Variables).
+          # IBM SonarQube project key format: <IBM tenant number>-<github_repo_id>,
+          # where the repo id is the output of "gh api repos/stargate/data-api --jq .id"
           SONAR_PROJECT_KEY: ${{ vars.IBM_SONARQUBE_PROJECT_KEY }}
+          # organization secret: password of the truststore created in the previous step
           TRUSTSTORE_PASSWORD: ${{ secrets.IBM_SONARQUBE_CERT_PASSWORD }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BRANCH: ${{ github.head_ref }}
