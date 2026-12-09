@@ -61,6 +61,14 @@
       -->
     <surefire-plugin.version>3.5.3</surefire-plugin.version>
     <skipITs>false</skipITs>
+    <!-- IBM SonarQube analysis scope, read by sonar-maven-plugin.
+        Run-specific settings (host, token, truststore, project key, branch or PR keys)
+        are passed by .github/workflows/ibm-sonar.yaml
+      -->
+    <sonar.projectName>stargate/data-api</sonar.projectName>
+    <sonar.links.scm>https://github.com/stargate/data-api</sonar.links.scm>
+    <!-- Unit test coverage only; integration test coverage runs in separate CI jobs -->
+    <sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
   </properties>
   <dependencyManagement>
     <dependencies>
