@@ -9,6 +9,8 @@ import static org.mockito.Mockito.when;
 import io.quarkus.smallrye.jwt.runtime.auth.MpJwtValidator;
 import io.smallrye.jwt.auth.principal.JWTAuthContextInfo;
 import io.smallrye.jwt.config.JWTAuthContextInfoProvider;
+import io.stargate.sgv2.jsonapi.api.security.McpOAuthMetadata;
+import io.stargate.sgv2.jsonapi.api.security.challenge.impl.ErrorChallengeSender;
 import io.stargate.sgv2.jsonapi.config.AuthConfig;
 import jakarta.enterprise.inject.Instance;
 import java.util.Set;
@@ -26,9 +28,15 @@ class HeaderBasedSecurityConfigurationTest {
     Instance<MpJwtValidator> verifier = mock();
     when(verifier.isUnsatisfied()).thenReturn(true);
 
+    Instance<ErrorChallengeSender> challengeSender = mock();
+    McpOAuthMetadata metadata = mock();
+    var jwtConfig = jwtConfig();
+
     var startup = new HeaderBasedSecurityConfiguration();
     assertThatThrownBy(
-            () -> startup.httpAuthenticationMechanism(auth, mock(), mock(), jwtConfig(), verifier))
+            () ->
+                startup.httpAuthenticationMechanism(
+                    auth, challengeSender, metadata, jwtConfig, verifier))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("quarkus.smallrye-jwt.enabled=true");
   }

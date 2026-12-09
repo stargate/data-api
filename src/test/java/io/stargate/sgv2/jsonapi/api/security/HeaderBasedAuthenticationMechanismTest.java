@@ -61,7 +61,7 @@ class HeaderBasedAuthenticationMechanismTest {
     var context = context(Map.of("Authorization", authorization, "Token", "legacy-token"));
     var mechanism = mechanism(true, true);
 
-    assertThatThrownBy(() -> mechanism.authenticate(context, manager).await().indefinitely())
+    assertThatThrownBy(() -> authenticate(mechanism, context, manager))
         .isInstanceOf(AuthenticationFailedException.class);
     verify(context).put(HttpAuthenticationMechanism.class.getName(), mechanism);
     verifyNoInteractions(manager);
@@ -75,7 +75,7 @@ class HeaderBasedAuthenticationMechanismTest {
     var context = context(Map.of("Authorization", "Bearer invalid-jwt", "Token", "legacy-token"));
     var mechanism = mechanism(true, true);
 
-    assertThatThrownBy(() -> mechanism.authenticate(context, manager).await().indefinitely())
+    assertThatThrownBy(() -> authenticate(mechanism, context, manager))
         .isInstanceOf(AuthenticationFailedException.class);
     verify(context).put(HttpAuthenticationMechanism.class.getName(), mechanism);
     var request = ArgumentCaptor.forClass(AuthenticationRequest.class);
@@ -100,7 +100,7 @@ class HeaderBasedAuthenticationMechanismTest {
     var mechanism =
         new HeaderBasedAuthenticationMechanism(authConfig(true, true), instance(), metadata);
 
-    assertThatThrownBy(() -> mechanism.authenticate(context, manager).await().indefinitely())
+    assertThatThrownBy(() -> authenticate(mechanism, context, manager))
         .isInstanceOf(AuthenticationFailedException.class);
     verify(response).putHeader(HttpHeaders.WWW_AUTHENTICATE, challenge);
   }
@@ -124,7 +124,7 @@ class HeaderBasedAuthenticationMechanismTest {
     var mechanism =
         new HeaderBasedAuthenticationMechanism(authConfig(true, true), instance(), metadata);
 
-    assertThatThrownBy(() -> mechanism.authenticate(context, manager).await().indefinitely())
+    assertThatThrownBy(() -> authenticate(mechanism, context, manager))
         .isInstanceOf(AuthenticationFailedException.class);
     verify(metadata).acceptsAudience(context, audience);
     verify(response).putHeader(HttpHeaders.WWW_AUTHENTICATE, challenge);
@@ -181,9 +181,9 @@ class HeaderBasedAuthenticationMechanismTest {
   void disabledBearerAuthenticationStopsTheNativeJwtMechanism() {
     var manager = mock(IdentityProviderManager.class);
     var context = context(Map.of("Authorization", "Bearer encoded-jwt"));
+    var mechanism = mechanism(false, true);
 
-    assertThatThrownBy(
-            () -> mechanism(false, true).authenticate(context, manager).await().indefinitely())
+    assertThatThrownBy(() -> authenticate(mechanism, context, manager))
         .isInstanceOf(AuthenticationFailedException.class);
     verifyNoInteractions(manager);
   }
@@ -193,9 +193,9 @@ class HeaderBasedAuthenticationMechanismTest {
   void enabledMcpOAuthRejectsLegacyCredentials(String header) {
     var manager = mock(IdentityProviderManager.class);
     var context = context(Map.of(header, "legacy-token"));
+    var mechanism = mechanism(true, true);
 
-    assertThatThrownBy(
-            () -> mechanism(true, true).authenticate(context, manager).await().indefinitely())
+    assertThatThrownBy(() -> authenticate(mechanism, context, manager))
         .isInstanceOf(AuthenticationFailedException.class);
     verifyNoInteractions(manager);
   }
@@ -203,13 +203,10 @@ class HeaderBasedAuthenticationMechanismTest {
   @Test
   void enabledMcpOAuthRequiresBearerCredentials() {
     var manager = mock(IdentityProviderManager.class);
+    var context = context(Map.of());
+    var mechanism = mechanism(true, true);
 
-    assertThatThrownBy(
-            () ->
-                mechanism(true, true)
-                    .authenticate(context(Map.of()), manager)
-                    .await()
-                    .indefinitely())
+    assertThatThrownBy(() -> authenticate(mechanism, context, manager))
         .isInstanceOf(AuthenticationFailedException.class);
     verifyNoInteractions(manager);
   }
@@ -233,10 +230,9 @@ class HeaderBasedAuthenticationMechanismTest {
   void enabledMcpOAuthDoesNotEnableBearerAuthenticationOnRestPaths() {
     var manager = mock(IdentityProviderManager.class);
     var context = context(Map.of("Authorization", "Bearer encoded-jwt"));
+    var mechanism = mechanism(true, true, false);
 
-    assertThatThrownBy(
-            () ->
-                mechanism(true, true, false).authenticate(context, manager).await().indefinitely())
+    assertThatThrownBy(() -> authenticate(mechanism, context, manager))
         .isInstanceOf(AuthenticationFailedException.class);
     verifyNoInteractions(manager);
   }
@@ -276,6 +272,14 @@ class HeaderBasedAuthenticationMechanismTest {
     var result = mechanism.getChallenge(context).await().indefinitely();
     assertThat(result.status).isEqualTo(401);
     assertThat(result.getHeaders()).containsEntry(HttpHeaders.WWW_AUTHENTICATE, challenge);
+  }
+
+  /** Waits for the outcome, so a rejection surfaces from one call inside an assertion. */
+  private static SecurityIdentity authenticate(
+      HeaderBasedAuthenticationMechanism mechanism,
+      RoutingContext context,
+      IdentityProviderManager manager) {
+    return mechanism.authenticate(context, manager).await().indefinitely();
   }
 
   private static HeaderBasedAuthenticationMechanism mechanism(boolean bearer, boolean legacy) {

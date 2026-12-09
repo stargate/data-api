@@ -15,6 +15,7 @@ import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.net.URI;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -37,9 +38,7 @@ public class McpOAuthMetadata {
   private static final String PUBLIC_HOST_SUFFIX = "stargate.mcp.auth.public-host-suffix";
   private static final int HTTPS_PORT = 443;
 
-  private static final String DNS_LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
-  private static final Pattern HOST_LABEL = Pattern.compile(DNS_LABEL);
-  private static final Pattern HOST_SUFFIX = Pattern.compile("(?:\\." + DNS_LABEL + "){2,}");
+  private static final Pattern HOST_LABEL = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?");
 
   private final McpEndpointConfigSourceFactory.TransportPaths transportPaths;
   private final String endpointPath;
@@ -208,12 +207,23 @@ public class McpOAuthMetadata {
       throw new IllegalArgumentException(
           "Set only one of " + PUBLIC_BASE_URL + " and " + PUBLIC_HOST_SUFFIX);
     }
-    if (!HOST_SUFFIX.matcher(suffix.get()).matches()) {
+    if (!isHostSuffix(suffix.get())) {
       throw new IllegalArgumentException(
           PUBLIC_HOST_SUFFIX
               + " must be a lowercase DNS suffix that starts with a dot and has at least two labels");
     }
     return suffix.get();
+  }
+
+  /** True for a dot followed by at least two DNS labels, such as {@code .apps.example.com}. */
+  private static boolean isHostSuffix(String suffix) {
+    if (!suffix.startsWith(".")) {
+      return false;
+    }
+    // The limit of -1 keeps a trailing empty label, which then fails the label check.
+    String[] labels = suffix.substring(1).split("\\.", -1);
+    return labels.length >= 2
+        && Arrays.stream(labels).allMatch(label -> HOST_LABEL.matcher(label).matches());
   }
 
   private static void validateUrl(URI uri, String property, boolean originOnly) {
