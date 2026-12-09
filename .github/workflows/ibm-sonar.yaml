@@ -1,6 +1,6 @@
 # Static analysis and unit test coverage on IBM SonarQube.
-# Analysis scope (project key, exclusions, coverage report) lives in the "sonar.*" properties of pom.xml;
-# run-specific settings (host, token, truststore, branch or PR keys) are passed here.
+# Analysis scope (exclusions, coverage report) lives in the "sonar.*" properties of pom.xml;
+# run-specific settings (host, token, truststore, project key, branch or PR keys) are passed here.
 name: IBM SonarQube Scan
 
 # runs on
@@ -104,6 +104,7 @@ jobs:
         env:
           SONAR_HOST_URL: https://sonarqube-prod.whitewater.ibm.com
           SONAR_TOKEN: ${{ secrets.IBM_SONARQUBE_API_TOKEN }}
+          SONAR_PROJECT_KEY: ${{ vars.IBM_SONARQUBE_PROJECT_KEY }}
           TRUSTSTORE_PASSWORD: ${{ secrets.IBM_SONARQUBE_CERT_PASSWORD }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BRANCH: ${{ github.head_ref }}
@@ -112,6 +113,12 @@ jobs:
           # the password secret carries trailing whitespace, which makes the truststore unreadable; strip it
           truststore_password="${TRUSTSTORE_PASSWORD#"${TRUSTSTORE_PASSWORD%%[![:space:]]*}"}"
           truststore_password="${truststore_password%"${truststore_password##*[![:space:]]}"}"
+          # without a key the Maven scanner falls back to one built from the Maven coordinates
+          # and reports to the wrong project, so fail instead
+          if [ -z "$SONAR_PROJECT_KEY" ]; then
+            echo "::error::Repository variable IBM_SONARQUBE_PROJECT_KEY is not set."
+            exit 1
+          fi
           if [ "$GITHUB_EVENT_NAME" == "pull_request" ]; then
             scope_args=(-Dsonar.pullrequest.key="$PR_NUMBER" -Dsonar.pullrequest.branch="$PR_BRANCH" -Dsonar.pullrequest.base="$PR_BASE" -Dsonar.qualitygate.wait=true)
           else
@@ -121,4 +128,5 @@ jobs:
             org.sonarsource.scanner.maven:sonar-maven-plugin:5.8.0.7211:sonar \
             -Dsonar.scanner.truststorePath="$RUNNER_TEMP/ibm-sonarqube-truststore" \
             -Dsonar.scanner.truststorePassword="$truststore_password" \
+            -Dsonar.projectKey="$SONAR_PROJECT_KEY" \
             "${scope_args[@]}"
