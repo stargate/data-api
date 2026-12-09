@@ -57,9 +57,9 @@ class McpLoggingIntegrationTest extends McpIntegrationTestBase {
                             "MCP command completed requestId=([a-f0-9-]+) command=createCollection isError=false")
                         .matcher(logs);
                 assertThat(requestId.find()).as("The command has a generated request ID").isTrue();
-                assertThat(logs.contains("MCP request completed requestId=" + requestId.group(1)))
+                assertThat(logs)
                     .as("Command and HTTP completion share the request ID")
-                    .isTrue();
+                    .contains("MCP request completed requestId=" + requestId.group(1));
                 assertThat(
                         logs.lines()
                             .anyMatch(
@@ -68,13 +68,13 @@ class McpLoggingIntegrationTest extends McpIntegrationTestBase {
                                         && line.contains("MCP event details redacted")))
                     .as("Collection metadata logging is active and redacted")
                     .isTrue();
-                assertThat(logs.contains(PRIVATE_FIELD))
+                assertThat(logs)
                     .as("Private collection metadata stays out of logs")
-                    .isFalse();
-                assertThat(logs.contains("synthetic_private_user_agent"))
+                    .doesNotContain(PRIVATE_FIELD);
+                assertThat(logs)
                     .as("Request cache metadata stays out of logs")
-                    .isFalse();
-                assertThat(logs.contains("requestId=null")).isFalse();
+                    .doesNotContain("synthetic_private_user_agent");
+                assertThat(logs).doesNotContain("requestId=null");
               });
     } finally {
       dropKeyspace(keyspaceName);

@@ -59,21 +59,27 @@ public class McpRequestLogging {
   }
 
   static void commandCompleted(Command command, ToolResponse result) {
-    LOGGER.info(
-        "MCP command completed requestId={} command={} isError={}",
-        MDC.get(REQUEST_ID),
-        command.commandName().getApiName(),
-        result.isError());
+    if (LOGGER.isInfoEnabled()) {
+      LOGGER.info(
+          "MCP command completed requestId={} command={} isError={}",
+          MDC.get(REQUEST_ID),
+          command.commandName().getApiName(),
+          result.isError());
+    }
   }
 
   static void setupFailed() {
-    LOGGER.warn("MCP setup failed requestId={} category=unexpected", MDC.get(REQUEST_ID));
+    if (LOGGER.isWarnEnabled()) {
+      LOGGER.warn("MCP setup failed requestId={} category=unexpected", MDC.get(REQUEST_ID));
+    }
   }
 
   static void commandFailed(Command command) {
-    LOGGER.warn(
-        "MCP command failed requestId={} command={}",
-        MDC.get(REQUEST_ID),
-        command.commandName().getApiName());
+    if (LOGGER.isWarnEnabled()) {
+      LOGGER.warn(
+          "MCP command failed requestId={} command={}",
+          MDC.get(REQUEST_ID),
+          command.commandName().getApiName());
+    }
   }
 }

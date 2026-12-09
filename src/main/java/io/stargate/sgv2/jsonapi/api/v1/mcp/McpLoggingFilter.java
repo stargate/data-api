@@ -46,20 +46,20 @@ public final class McpLoggingFilter implements Filter {
   }
 
   @Override
-  public boolean isLoggable(LogRecord record) {
-    String logger = record.getLoggerName();
+  public boolean isLoggable(LogRecord logRecord) {
+    String logger = logRecord.getLoggerName();
     // Raw traffic logging must stay off even if an operator enables the framework setting.
     if ("io.quarkus.mcp.server.traffic".equals(logger)) {
       return false;
     }
-    var extended = record instanceof ExtLogRecord r ? r : null;
+    var extended = logRecord instanceof ExtLogRecord r ? r : null;
     String requestId = extended == null ? null : extended.getMdc(McpRequestLogging.REQUEST_ID);
     boolean framework = logger != null && logger.startsWith("io.quarkiverse.mcp.server.");
     if ((!framework && requestId == null) || "billing.events".equals(logger)) {
       return true;
     }
 
-    Throwable failure = record.getThrown();
+    Throwable failure = logRecord.getThrown();
     // A record can pass through this filter on multiple handlers. Preserve the original type
     // after the first handler has removed or replaced the throwable.
     String exceptionType = extended == null ? null : extended.getMdc(EXCEPTION_TYPE);
@@ -67,37 +67,44 @@ public final class McpLoggingFilter implements Filter {
       exceptionType = failure.getClass().getName();
     }
 
-    // MDC/NDC may include user-controlled tenant, collection and other input values.
     if (extended != null) {
-      var safeContext = new HashMap<String, String>();
-      if (requestId != null) {
-        safeContext.put(McpRequestLogging.REQUEST_ID, requestId);
-      }
-      if (exceptionType != null) {
-        safeContext.put(EXCEPTION_TYPE, exceptionType);
-      }
-      extended.setMdc(safeContext);
-      extended.setNdc("");
-      extended.setMarker(null);
+      keepSafeContext(extended, requestId, exceptionType);
     }
-    if (SAFE_LOGGER.equals(logger)) {
-      return true;
+    if (!SAFE_LOGGER.equals(logger)) {
+      redact(logRecord, failure, exceptionType);
     }
+    return true;
+  }
 
-    record.setMessage(
+  /** MDC/NDC may include user-controlled tenant, collection and other input values. */
+  private static void keepSafeContext(
+      ExtLogRecord extended, String requestId, String exceptionType) {
+    var safeContext = new HashMap<String, String>();
+    if (requestId != null) {
+      safeContext.put(McpRequestLogging.REQUEST_ID, requestId);
+    }
+    if (exceptionType != null) {
+      safeContext.put(EXCEPTION_TYPE, exceptionType);
+    }
+    extended.setMdc(safeContext);
+    extended.setNdc("");
+    extended.setMarker(null);
+  }
+
+  private void redact(LogRecord logRecord, Throwable failure, String exceptionType) {
+    logRecord.setMessage(
         "MCP event details redacted"
             + (exceptionType == null ? "" : "; exception=" + exceptionType));
-    record.setParameters(null);
-    record.setResourceBundle(null);
-    record.setResourceBundleName(null);
-    record.setThrown(null);
+    logRecord.setParameters(null);
+    logRecord.setResourceBundle(null);
+    logRecord.setResourceBundleName(null);
+    logRecord.setThrown(null);
     if (failure != null && clock.instant().isBefore(diagnosticsUntil)) {
       // Preserve stack locations without copying messages, causes or suppressed exceptions.
       Throwable safeFailure = new Throwable("MCP diagnostic stack (details redacted)");
       safeFailure.setStackTrace(
           Arrays.stream(failure.getStackTrace()).limit(32).toArray(StackTraceElement[]::new));
-      record.setThrown(safeFailure);
+      logRecord.setThrown(safeFailure);
     }
-    return true;
   }
 }

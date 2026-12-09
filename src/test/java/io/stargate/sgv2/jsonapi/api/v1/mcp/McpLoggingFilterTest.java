@@ -20,34 +20,34 @@ class McpLoggingFilterTest {
   @Test
   void removesPayloadsFromMessagesParametersExceptionsAndContext() {
     var filter = new McpLoggingFilter(Optional.empty());
-    var record = sensitiveRecord("io.stargate.sgv2.jsonapi.service.processor.CommandProcessor");
+    var logRecord = sensitiveRecord("io.stargate.sgv2.jsonapi.service.processor.CommandProcessor");
 
-    assertThat(filter.isLoggable(record)).isTrue();
-    assertThat(record.getFormattedMessage())
+    assertThat(filter.isLoggable(logRecord)).isTrue();
+    assertThat(logRecord.getFormattedMessage())
         .contains("exception=java.lang.IllegalArgumentException")
         .doesNotContain("synthetic-");
-    assertThat(record.getParameters()).isNull();
-    assertThat(record.getThrown()).isNull();
-    assertThat(record.getMdcCopy())
+    assertThat(logRecord.getParameters()).isNull();
+    assertThat(logRecord.getThrown()).isNull();
+    assertThat(logRecord.getMdcCopy())
         .containsExactlyInAnyOrderEntriesOf(
             Map.of(
                 McpRequestLogging.REQUEST_ID,
                 REQUEST_ID,
                 McpLoggingFilter.EXCEPTION_TYPE,
                 IllegalArgumentException.class.getName()));
-    assertThat(record.getNdc()).isEmpty();
-    assertThat(record.getMarker()).isNull();
-    assertThat(record.getLevel()).isEqualTo(Level.WARNING);
+    assertThat(logRecord.getNdc()).isEmpty();
+    assertThat(logRecord.getMarker()).isNull();
+    assertThat(logRecord.getLevel()).isEqualTo(Level.WARNING);
   }
 
   @Test
   void protectsFrameworkFailuresWithoutARequestContext() {
-    var record =
+    var logRecord =
         sensitiveRecord("io.quarkiverse.mcp.server.http.runtime.StreamableHttpMcpMessageHandler");
-    record.setMdc(Map.of());
-    assertThat(new McpLoggingFilter(Optional.empty()).isLoggable(record)).isTrue();
-    assertThat(record.getFormattedMessage()).doesNotContain("synthetic-");
-    assertThat(record.getThrown()).isNull();
+    logRecord.setMdc(Map.of());
+    assertThat(new McpLoggingFilter(Optional.empty()).isLoggable(logRecord)).isTrue();
+    assertThat(logRecord.getFormattedMessage()).doesNotContain("synthetic-");
+    assertThat(logRecord.getThrown()).isNull();
   }
 
   @Test
@@ -64,13 +64,13 @@ class McpLoggingFilterTest {
     when(clock.instant()).thenReturn(NOW);
     for (var deadline :
         java.util.List.of(Optional.<String>empty(), Optional.of(NOW.plusSeconds(60).toString()))) {
-      var record = sensitiveRecord("io.stargate.command");
+      var logRecord = sensitiveRecord("io.stargate.command");
       var firstHandler = new McpLoggingFilter(deadline, clock);
       var secondHandler = new McpLoggingFilter(deadline, clock);
 
-      assertThat(firstHandler.isLoggable(record)).isTrue();
-      assertThat(secondHandler.isLoggable(record)).isTrue();
-      assertThat(record.getFormattedMessage())
+      assertThat(firstHandler.isLoggable(logRecord)).isTrue();
+      assertThat(secondHandler.isLoggable(logRecord)).isTrue();
+      assertThat(logRecord.getFormattedMessage())
           .contains("exception=java.lang.IllegalArgumentException")
           .doesNotContain("synthetic-");
     }
@@ -81,17 +81,17 @@ class McpLoggingFilterTest {
     Clock clock = mock(Clock.class);
     when(clock.instant()).thenReturn(NOW);
     var filter = new McpLoggingFilter(Optional.of(NOW.plusSeconds(60).toString()), clock);
-    var record = sensitiveRecord("io.stargate.command");
+    var logRecord = sensitiveRecord("io.stargate.command");
     StackTraceElement frame = new StackTraceElement("example.Command", "run", "Command.java", 42);
-    record
+    logRecord
         .getThrown()
         .setStackTrace(java.util.Collections.nCopies(40, frame).toArray(StackTraceElement[]::new));
 
-    assertThat(filter.isLoggable(record)).isTrue();
-    assertThat(record.getThrown().getMessage()).doesNotContain("synthetic-");
-    assertThat(record.getThrown().getCause()).isNull();
-    assertThat(record.getThrown().getSuppressed()).isEmpty();
-    assertThat(record.getThrown().getStackTrace()).hasSize(32).containsOnly(frame);
+    assertThat(filter.isLoggable(logRecord)).isTrue();
+    assertThat(logRecord.getThrown().getMessage()).doesNotContain("synthetic-");
+    assertThat(logRecord.getThrown().getCause()).isNull();
+    assertThat(logRecord.getThrown().getSuppressed()).isEmpty();
+    assertThat(logRecord.getThrown().getStackTrace()).hasSize(32).containsOnly(frame);
 
     when(clock.instant()).thenReturn(NOW.plusSeconds(60));
     var expired = sensitiveRecord("io.stargate.command");
@@ -118,29 +118,29 @@ class McpLoggingFilterTest {
     var http = sensitiveRecord("io.stargate.http");
     http.setMdc(Map.of());
     var billing = sensitiveRecord("billing.events");
-    for (var record : java.util.List.of(http, billing)) {
-      String message = record.getMessage();
-      Throwable failure = record.getThrown();
-      assertThat(filter.isLoggable(record)).isTrue();
-      assertThat(record.getMessage()).isEqualTo(message);
-      assertThat(record.getThrown()).isSameAs(failure);
+    for (var logRecord : java.util.List.of(http, billing)) {
+      String message = logRecord.getMessage();
+      Throwable failure = logRecord.getThrown();
+      assertThat(filter.isLoggable(logRecord)).isTrue();
+      assertThat(logRecord.getMessage()).isEqualTo(message);
+      assertThat(logRecord.getThrown()).isSameAs(failure);
     }
   }
 
   private ExtLogRecord sensitiveRecord(String logger) {
-    var record =
+    var logRecord =
         new ExtLogRecord(Level.WARNING, "synthetic-message-secret %s", getClass().getName());
-    record.setLoggerName(logger);
-    record.setParameters(new Object[] {Map.of("access_token", "synthetic-parameter-secret")});
+    logRecord.setLoggerName(logger);
+    logRecord.setParameters(new Object[] {Map.of("access_token", "synthetic-parameter-secret")});
     var failure =
         new IllegalArgumentException(
             "synthetic-exception-secret", new RuntimeException("synthetic-cause-secret"));
     failure.addSuppressed(new IllegalStateException("synthetic-suppressed-secret"));
-    record.setThrown(failure);
-    record.setMdc(
+    logRecord.setThrown(failure);
+    logRecord.setMdc(
         Map.of(McpRequestLogging.REQUEST_ID, REQUEST_ID, "tenantId", "synthetic-tenant-secret"));
-    record.setNdc("synthetic-ndc-secret");
-    record.setMarker("synthetic-marker-secret");
-    return record;
+    logRecord.setNdc("synthetic-ndc-secret");
+    logRecord.setMarker("synthetic-marker-secret");
+    return logRecord;
   }
 }

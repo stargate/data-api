@@ -254,10 +254,10 @@ class McpLoggingTest {
       String logs = logsAfterRequestsComplete(start, 1);
       var requestId = Pattern.compile("MCP request completed requestId=([a-f0-9-]+)").matcher(logs);
       assertThat(requestId.find()).isTrue();
-      assertThat(logs.contains("MCP event details redacted")).isTrue();
-      assertThat(logs.contains("MCP command completed requestId=" + requestId.group(1))).isTrue();
-      assertThat(logs.contains("synthetic-")).as("Payloads stay out of logs").isFalse();
-      assertThat(logs.contains("requestId=null")).isFalse();
+      assertThat(logs).contains("MCP event details redacted");
+      assertThat(logs).contains("MCP command completed requestId=" + requestId.group(1));
+      assertThat(logs).as("Payloads stay out of logs").doesNotContain("synthetic-");
+      assertThat(logs).doesNotContain("requestId=null");
     }
   }
 

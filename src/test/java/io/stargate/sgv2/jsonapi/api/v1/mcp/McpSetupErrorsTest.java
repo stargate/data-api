@@ -279,7 +279,7 @@ class McpSetupErrorsTest {
   }
 
   @Test
-  void unexpectedSetupFailureRecordsASafeDiagnostic() throws Exception {
+  void unexpectedSetupFailureRecordsASafeDiagnostic() {
     when(schemaObjectCache.getTableBased(any(), any(), any(), anyBoolean()))
         .thenReturn(Uni.createFrom().failure(new IllegalStateException(SECRET)));
     var requestId = RequestContext.getOrCreateRequestId(routingContext);
@@ -288,15 +288,15 @@ class McpSetupErrorsTest {
       assertSetupError(
           call(CommandScope.COLLECTION), ServerException.Code.UNEXPECTED_SERVER_ERROR.name());
       assertThat(logs.logRecords())
-          .filteredOn(record -> record.getMessage().contains("MCP setup failed"))
+          .filteredOn(logRecord -> logRecord.getMessage().contains("MCP setup failed"))
           .singleElement()
           .satisfies(
-              record -> {
-                assertThat(record.getMessage())
+              logRecord -> {
+                assertThat(logRecord.getMessage())
                     .contains("category=unexpected")
                     .doesNotContain(SECRET);
-                assertThat(record.getParameters()).containsExactly(requestId);
-                assertThat(record.getThrown()).isNull();
+                assertThat(logRecord.getParameters()).containsExactly(requestId);
+                assertThat(logRecord.getThrown()).isNull();
               });
     }
   }
