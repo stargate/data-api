@@ -68,20 +68,9 @@ public class EmbeddingGatewayClient extends EmbeddingProvider {
     return "";
   }
 
-  /**
-   * Vectorize the given list of texts
-   *
-   * @param texts List of texts to be vectorized
-   * @param embeddingCredentials Credentials required for the provider
-   * @param embeddingRequestType Type of request (INDEX or SEARCH)
-   */
-  @Override
-  public Uni<BatchedEmbeddingResponse> vectorize(
-      int batchId,
-      List<String> texts,
-      EmbeddingCredentials embeddingCredentials,
-      EmbeddingRequestType embeddingRequestType) {
-
+  /** Converts the vectorize service parameters to the typed values the gateway accepts. */
+  private Map<String, EmbeddingGateway.ProviderEmbedRequest.EmbeddingRequest.ParameterValue>
+      gatewayRequestParams() {
     var gatewayRequestParams =
         new HashMap<
             String, EmbeddingGateway.ProviderEmbedRequest.EmbeddingRequest.ParameterValue>();
@@ -121,12 +110,29 @@ public class EmbeddingGatewayClient extends EmbeddingProvider {
           });
     }
 
+    return gatewayRequestParams;
+  }
+
+  /**
+   * Vectorize the given list of texts
+   *
+   * @param texts List of texts to be vectorized
+   * @param embeddingCredentials Credentials required for the provider
+   * @param embeddingRequestType Type of request (INDEX or SEARCH)
+   */
+  @Override
+  public Uni<BatchedEmbeddingResponse> vectorize(
+      int batchId,
+      List<String> texts,
+      EmbeddingCredentials embeddingCredentials,
+      EmbeddingRequestType embeddingRequestType) {
+
     var gatewayEmbedding =
         EmbeddingGateway.ProviderEmbedRequest.EmbeddingRequest.newBuilder()
             .setModelName(modelName())
             .setDimensions(dimension)
             .setCommandName(commandName)
-            .putAllParameters(gatewayRequestParams)
+            .putAllParameters(gatewayRequestParams())
             .setInputType(
                 embeddingRequestType == EmbeddingRequestType.INDEX
                     ? EmbeddingGateway.ProviderEmbedRequest.EmbeddingRequest.InputType.INDEX
