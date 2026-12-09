@@ -110,7 +110,7 @@ class McpProtocolTest {
   void listsEveryRegisteredToolInOrderAcrossPages() {
     var names = new ArrayList<String>();
     toolManager.forEach(tool -> names.add(tool.name()));
-    assertThat(names.size()).isGreaterThan(2 * TOOLS_PER_PAGE);
+    assertThat(names).hasSizeGreaterThan(2 * TOOLS_PER_PAGE);
 
     assertToolPages(names);
     // A new listing starts from the same first page and follows the same order.
