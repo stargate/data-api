@@ -176,8 +176,9 @@ class McpResourceTest {
 
   /** An {@link McpResource} with enough of an HTTP request to build a real request context. */
   private McpResource mcpResource() {
+    var headers = mock(MultiMap.class);
     var httpRequest = mock(HttpServerRequest.class);
-    when(httpRequest.headers()).thenReturn(mock(MultiMap.class));
+    when(httpRequest.headers()).thenReturn(headers);
     var routingContext = mock(RoutingContext.class);
     when(routingContext.request()).thenReturn(httpRequest);
 
@@ -189,8 +190,9 @@ class McpResourceTest {
     var tenantResolver = mock(RequestTenantResolver.class);
     when(tenantResolver.resolve(any(), any())).thenReturn(TEST_CONSTANTS.TENANT);
 
+    var sessionCache = mock(CQLSessionCache.class);
     var sessionCacheSupplier = mock(CqlSessionCacheSupplier.class);
-    when(sessionCacheSupplier.get()).thenReturn(mock(CQLSessionCache.class));
+    when(sessionCacheSupplier.get()).thenReturn(sessionCache);
     var schemaCacheSupplier = mock(SchemaObjectCacheSupplier.class);
     when(schemaCacheSupplier.get()).thenReturn(schemaObjectCache);
 
