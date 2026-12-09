@@ -11,7 +11,8 @@
     <!-- 14-oct-2025, aaron: Updated to latest Quarkus for security fixes in netty -->
     <!-- 10-Aug-2026, hazel: Updated to latest Quarkus -->
     <!-- 01-Dec-2026, eric: Updated to latest 3.40 platform release [data-api#2691] -->
-    <quarkus.platform.version>3.40.1.2</quarkus.platform.version>
+    <!-- 08-Dec-2026, eric: Updated to 3.40.2 for security fixes in managed dependencies -->
+    <quarkus.platform.version>3.40.2</quarkus.platform.version>
     <!-- miscellaneous -->
     <wiremock.version>3.4.2</wiremock.version>
     <!-- 17-Oct-2025, tatu: Although quarkus-bom provides for Mockito version,
@@ -75,6 +76,16 @@
       <!-- 14-Oct-2025, tatu: No more jackson-bom; we rely on Quarkus
            to select compatible and recent Jackson version
         -->
+      <!-- 08-Dec-2026, eric: Netty BOM first (highest precedence) for security fixes in 4.1.142,
+           Quarkus 3.40.2 manages 4.1.140. Remove once Quarkus manages 4.1.142 or later
+        -->
+      <dependency>
+        <groupId>io.netty</groupId>
+        <artifactId>netty-bom</artifactId>
+        <version>4.1.142.Final</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
       <!-- Use Quarkus BOM for version alignment -->
       <dependency>
         <groupId>${quarkus.platform.group-id}</groupId>
@@ -278,7 +289,7 @@
       <!-- for ObjectId handling -->
       <groupId>org.mongodb</groupId>
       <artifactId>bson</artifactId>
-      <version>5.0.0</version>
+      <version>5.17.0</version>
     </dependency>
     <!-- Provided annotations -->
     <dependency>
