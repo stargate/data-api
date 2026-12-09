@@ -91,9 +91,10 @@ class McpToolAnnotationsTest {
   void publishesReviewedBehaviorHints(
       String name, boolean readOnly, boolean destructive, boolean idempotent, boolean openWorld) {
     assertThat(tools).containsKey(name);
-    assertThat(tools.get(name).get("annotations"))
+    assertThat(tools.get(name))
         .as("Behavior hints for %s", name)
-        .isEqualTo(
+        .containsEntry(
+            "annotations",
             Map.of(
                 "readOnlyHint", readOnly,
                 "destructiveHint", destructive,
