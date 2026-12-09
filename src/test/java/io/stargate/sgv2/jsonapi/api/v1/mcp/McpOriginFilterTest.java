@@ -40,7 +40,8 @@ class McpOriginFilterTest {
         "not an origin"
       })
   void rejectsConfiguredValuesThatBrowsersNeverSend(String origin) {
-    assertThatThrownBy(() -> McpOriginFilter.approvedOrigins(List.of(origin)))
+    var configured = List.of(origin);
+    assertThatThrownBy(() -> McpOriginFilter.approvedOrigins(configured))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining(McpOriginFilter.ALLOWED_ORIGINS);
   }
