@@ -20,6 +20,8 @@ name: IBM Mend Scan
 
 # runs on
 # * pushes to "main" and release tags, where SCA also updates the project on the Mend platform
+# * schedule (three times a day, on "main"), where SCA also updates the project on the Mend platform.
+#   It picks up vulnerabilities published since the last push.
 # * pull requests against "main", where SCA only reports
 # * manual trigger, where SCA only reports
 # SAST updates the Mend platform on every run.
@@ -27,6 +29,10 @@ on:
   push:
     branches: [ "main" ]
     tags: [ "v*" ]
+
+  schedule:
+    # 01:23, 09:23 and 17:23 UTC. Off the hour, because GitHub delays runs queued at the top of the hour.
+    - cron: '23 1,9,17 * * *'
 
   pull_request:
     types: [ opened, synchronize, reopened ]
@@ -136,7 +142,8 @@ jobs:
             https://downloads.mend.io/cli/linux_amd64/mend -o "$RUNNER_TEMP/mend"
           chmod +x "$RUNNER_TEMP/mend"
 
-      # pushes to "main" and release tags update the Mend platform, and every other run only reports.
+      # pushes to "main", release tags and scheduled runs update the Mend platform, and every other run
+      # only reports. A scheduled run always scans "main".
       # the CLI output names every finding, so it stays in a temp file. If the CLI fails, only lines that
       # look like connection or credential errors reach the log, and never a findings table row.
       - name: Mend dependency scan
@@ -144,7 +151,8 @@ jobs:
           MEND_USER_KEY: ${{ secrets.ASTRA_DB_MEND_USER_KEY }}
         run: |
           update_args=()
-          if [[ "$GITHUB_EVENT_NAME" == "push" && ( "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/tags/* ) ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]] ||
+             [[ "$GITHUB_EVENT_NAME" == "push" && ( "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/tags/* ) ]]; then
             update_args=(--update)
           fi
           output="$RUNNER_TEMP/mend-sca-output.txt"
