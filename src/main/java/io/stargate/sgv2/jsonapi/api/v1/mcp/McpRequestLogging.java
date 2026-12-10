@@ -1,8 +1,8 @@
 package io.stargate.sgv2.jsonapi.api.v1.mcp;
 
-import io.quarkiverse.mcp.server.ToolResponse;
 import io.quarkus.vertx.http.runtime.filters.Filters;
 import io.stargate.sgv2.jsonapi.api.model.command.Command;
+import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
 import io.stargate.sgv2.jsonapi.api.request.RequestContext;
 import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -58,13 +58,13 @@ public class McpRequestLogging {
     MDC.put(REQUEST_ID, RequestContext.getOrCreateRequestId(context));
   }
 
-  static void commandCompleted(Command command, ToolResponse result) {
+  static void commandCompleted(Command command, CommandResult result) {
     if (LOGGER.isInfoEnabled()) {
       LOGGER.info(
           "MCP command completed requestId={} command={} isError={}",
           MDC.get(REQUEST_ID),
           command.commandName().getApiName(),
-          result.isError());
+          result.errors() != null && !result.errors().isEmpty());
     }
   }
 
