@@ -160,13 +160,15 @@ Memories are stored in a table named `agent_memory` in the requested keyspace. O
 
 The primary key is `((namespace), memory_id)` with `memory_id` sorted descending, so `list_memories` returns the newest memories first without sorting. The server generates each id as a UUIDv7, which sorts by creation time. It is stored in a `uuid` column because the Data API cannot create `timeuuid` columns.
 
-The table has three indexes: a vector index `agent_memory_content_vector` on `content_vector`, a text index `agent_memory_content_text` on `content`, and an index `agent_memory_metadata` on the entries of `metadata`. The text index is created for later keyword search. If the database does not have the lexical feature enabled, the server skips it.
+The table has three indexes, created in this order: a vector index `agent_memory_content_vector` on `content_vector`, an index `agent_memory_metadata` on the entries of `metadata`, and a text index `agent_memory_content_text` on `content`. The text index is for a later keyword search, and the tools do not use it yet. An error creating it, for example on a database without the lexical feature, does not stop setup.
+
+If `search_memory` finds the table without its vector index, for example because an earlier setup stopped part way, it creates any missing index in the same order and runs the search once more. A second failure is returned as is.
 
 ### Setup on first use
 
 There is no setup tool. The first `store_memory` call in a keyspace that finds no `agent_memory` table creates the table and its indexes, then stores the memory. The other tools never create the table. Before the first store, `search_memory` and `list_memories` return no memories, and `update_memory` and `delete_memory` return `MCP_MEMORY_NOT_FOUND`. Concurrent first calls are safe. The tools never create a keyspace, so the keyspace must already exist.
 
-Under OAuth, that first store needs a token with the `astra:db:admin` scope, because it creates a table. A token without it receives HTTP 403 with an `insufficient_scope` challenge. After setup, `astra:db:read` is enough for `search_memory` and `list_memories`, and `astra:db:write` for `store_memory`, `update_memory` and `delete_memory`. If the database denies the token permission to create the table, the call returns `MCP_MEMORY_SETUP_NOT_ALLOWED`. Call `store_memory` once with a token that can create tables, or create the table and its indexes yourself.
+Under OAuth, that first store needs a token with the `astra:db:admin` scope, because it creates a table. A token without it receives HTTP 403 with an `insufficient_scope` challenge. After setup, `astra:db:read` is enough for `search_memory` and `list_memories`, and `astra:db:write` for `store_memory`, `update_memory` and `delete_memory`. Repairing missing indexes from `search_memory` also needs `astra:db:admin`. If the database denies the token permission to create the table or an index, the call returns `MCP_MEMORY_SETUP_NOT_ALLOWED`. Repeat the call with a token that can create tables and indexes, or create the table and its indexes yourself.
 
 If the keyspace already has a table or collection named `agent_memory` that is not the memory table, the tools return `MCP_MEMORY_TABLE_INCOMPATIBLE` and leave it unchanged.
 
@@ -186,7 +188,7 @@ The server logs a warning at startup when a fixed public base URL is set and the
 |------|---------|
 | `MCP_MEMORY_FEATURE_NOT_ENABLED` | The `mcp-memory` flag is off |
 | `MCP_MEMORY_NOT_CONFIGURED` | The table must be created but provider, model name or dimension is not set |
-| `MCP_MEMORY_SETUP_NOT_ALLOWED` | The token cannot create the `agent_memory` table |
+| `MCP_MEMORY_SETUP_NOT_ALLOWED` | The token cannot create the `agent_memory` table or its indexes |
 | `MCP_MEMORY_TABLE_INCOMPATIBLE` | A table or collection named `agent_memory` exists but is not the memory table; it was not changed |
 | `MCP_MEMORY_NOT_FOUND` | No memory with that id in that namespace |
 | `MCP_MEMORY_INVALID_ARGUMENT` | An argument is blank, out of range or not a memory id |

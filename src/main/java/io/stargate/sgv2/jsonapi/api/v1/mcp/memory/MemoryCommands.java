@@ -69,12 +69,15 @@ public final class MemoryCommands {
     return wrap("createTable", body);
   }
 
-  /** Table-level index commands, in the order vector, text, metadata. All are idempotent. */
+  /**
+   * Table-level index commands, in the order vector, metadata, text: the indexes the tools use
+   * first, then the optional text index. All are idempotent.
+   */
   public static List<ObjectNode> createIndexes() {
     return List.of(
         indexCommand("createVectorIndex", VECTOR_INDEX, CONTENT_VECTOR),
-        indexCommand("createTextIndex", TEXT_INDEX, CONTENT),
-        indexCommand("createIndex", METADATA_INDEX, METADATA));
+        indexCommand("createIndex", METADATA_INDEX, METADATA),
+        indexCommand("createTextIndex", TEXT_INDEX, CONTENT));
   }
 
   public static ObjectNode insert(
