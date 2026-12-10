@@ -74,23 +74,6 @@ public class McpOAuthMetadata {
   private final List<URI> authorizationServers;
   private final List<String> scopesSupported;
 
-  public McpOAuthMetadata(
-      AuthConfig authConfig,
-      FeaturesConfig featuresConfig,
-      McpAuthConfig config,
-      String endpointPath,
-      String metadataPath,
-      JWTAuthContextInfo jwtConfig) {
-    this(
-        authConfig,
-        featuresConfig,
-        config,
-        endpointPath,
-        Optional.empty(),
-        metadataPath,
-        jwtConfig);
-  }
-
   @Inject
   public McpOAuthMetadata(
       AuthConfig authConfig,

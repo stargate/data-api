@@ -48,10 +48,6 @@ public class McpOriginFilter {
   private final List<McpEndpointConfigSourceFactory.TransportPaths> transportPaths;
   private final Set<String> allowedOrigins;
 
-  public McpOriginFilter(String endpointPath, Optional<List<String>> allowedOrigins) {
-    this(endpointPath, Optional.empty(), allowedOrigins);
-  }
-
   @Inject
   public McpOriginFilter(
       @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath,

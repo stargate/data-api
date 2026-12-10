@@ -36,7 +36,7 @@ class McpOriginFilterTest {
   private static final String APPROVED = "https://app.example.com";
 
   private final McpOriginFilter filter =
-      new McpOriginFilter(ENDPOINT, Optional.of(List.of(APPROVED)));
+      new McpOriginFilter(ENDPOINT, Optional.empty(), Optional.of(List.of(APPROVED)));
   private static final String MEMORY_ENDPOINT = "/v1/mcp/memory";
 
   private final McpOriginFilter memoryFilter =
