@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isA;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -189,6 +190,8 @@ class MemoryServiceTest {
             isA(InsertOneCommand.class),
             eq(ApiFeature.MCP_MEMORY),
             eq(true));
+    // Every command result is also passed to the runner for the OAuth denial check.
+    order.verify(runner, atLeastOnce()).challengeIfUnauthorized(any());
     order.verifyNoMoreInteractions();
   }
 
@@ -247,6 +250,34 @@ class MemoryServiceTest {
     verify(runner, never())
         .runTableCommand(
             anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean());
+  }
+
+  @Test
+  void unauthorizedSetupAlsoChallengesTheRequest() {
+    tableCommandsReturn(tableMissing());
+    var denied =
+        failing(
+            APISecurityException.Code.UNAUTHORIZED_ACCESS.get(
+                "keyspace", KS, "table", "agent_memory"));
+    keyspaceCommandsReturn(denied);
+
+    await(service.store(null, null, "hello", null));
+
+    verify(runner).challengeIfUnauthorized(denied);
+  }
+
+  @Test
+  void unauthorizedCommandChallengesTheRequest() {
+    var denied =
+        failing(
+            APISecurityException.Code.UNAUTHORIZED_ACCESS.get(
+                "keyspace", KS, "table", "agent_memory"));
+    tableCommandsReturn(denied);
+
+    ToolResponse response = await(service.search(null, null, "hello", 5, null));
+
+    assertThat(errorCode(response)).isEqualTo("UNAUTHORIZED_ACCESS");
+    verify(runner).challengeIfUnauthorized(denied);
   }
 
   @Test

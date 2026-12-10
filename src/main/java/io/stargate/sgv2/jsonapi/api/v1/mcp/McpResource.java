@@ -342,6 +342,16 @@ public class McpResource {
   }
 
   private ToolResponse toToolResponse(CommandResult result) {
+    challengeIfUnauthorized(result);
+    return result.toToolResponse();
+  }
+
+  /**
+   * Under bearer authentication, answers the HTTP request with 403 and the OAuth challenge when the
+   * database denied a command. Every tool that runs commands calls this for each result it
+   * receives, so a denial is reported the same way whether or not the tool maps the result itself.
+   */
+  public void challengeIfUnauthorized(CommandResult result) {
     if (oauthMetadata.bearerEnabled()
         && result.errors().stream()
             .anyMatch(
@@ -357,7 +367,6 @@ public class McpResource {
           .putHeader(
               HttpHeaders.WWW_AUTHENTICATE, oauthMetadata.challenge(context).orElse("Bearer"));
     }
-    return result.toToolResponse();
   }
 
   private void requireOAuthScope(RoutingContext context, Command command) {

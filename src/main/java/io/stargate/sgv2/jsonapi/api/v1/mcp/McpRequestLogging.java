@@ -7,6 +7,7 @@ import io.stargate.sgv2.jsonapi.api.request.RequestContext;
 import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
+import java.util.Optional;
 import java.util.Set;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.slf4j.Logger;
@@ -23,6 +24,9 @@ public class McpRequestLogging {
   @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH)
   String endpointPath;
 
+  @ConfigProperty(name = McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
+  Optional<String> memoryEndpointPath = Optional.empty();
+
   void register(@Observes Filters filters) {
     // Run before authentication and MCP parsing, so failures there are protected too.
     filters.register(this::handle, Integer.MAX_VALUE);
@@ -30,9 +34,8 @@ public class McpRequestLogging {
 
   void handle(RoutingContext context) {
     String path = context.normalizedPath();
-    if (!endpointPath.equals("/")
-        && !path.equals(endpointPath)
-        && !path.startsWith(endpointPath + "/")) {
+    if (!isUnder(path, endpointPath)
+        && !memoryEndpointPath.map(m -> isUnder(path, m)).orElse(false)) {
       context.next();
       return;
     }
@@ -50,6 +53,10 @@ public class McpRequestLogging {
           MDC.remove(REQUEST_ID);
         });
     context.next();
+  }
+
+  private static boolean isUnder(String path, String root) {
+    return root.equals("/") || path.equals(root) || path.startsWith(root + "/");
   }
 
   static void activate(RoutingContext context) {

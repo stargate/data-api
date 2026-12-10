@@ -8,8 +8,10 @@ import jakarta.inject.Provider;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
+import java.util.Optional;
 
 /** Publishes the authorization server for the MCP resource the request addressed. */
 @Path(ProtectedResourceMetadataResource.PATH)
@@ -32,7 +34,25 @@ public class ProtectedResourceMetadataResource {
   @Produces(MediaType.APPLICATION_JSON)
   public McpOAuthMetadata.ProtectedResourceMetadata get() {
     var context = routingContext.get();
-    var document = metadata.document(context).orElseThrow(NotFoundException::new);
+    return respond(context, metadata.document(context));
+  }
+
+  /** The path-specific metadata of the memory endpoint, whose resource is that endpoint's URL. */
+  @GET
+  @Path("{endpoint: .+}")
+  @Produces(MediaType.APPLICATION_JSON)
+  public McpOAuthMetadata.ProtectedResourceMetadata getForEndpoint(
+      @PathParam("endpoint") String endpoint) {
+    var context = routingContext.get();
+    if (!("/" + endpoint).equals(metadata.memoryMetadataSuffix())) {
+      throw new NotFoundException();
+    }
+    return respond(context, metadata.memoryDocument(context));
+  }
+
+  private McpOAuthMetadata.ProtectedResourceMetadata respond(
+      RoutingContext context, Optional<McpOAuthMetadata.ProtectedResourceMetadata> found) {
+    var document = found.orElseThrow(NotFoundException::new);
     var requestOrigins = context.request().headers().getAll(HttpHeaders.ORIGIN);
     context.response().headers().add(HttpHeaders.VARY, "Origin");
     if (origins.allowsOrigin(requestOrigins)) {

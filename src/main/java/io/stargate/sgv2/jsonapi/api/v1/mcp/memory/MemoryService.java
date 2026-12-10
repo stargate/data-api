@@ -219,8 +219,7 @@ public class MemoryService {
 
   /** Runs a table command, creating the table on first use and retrying once. */
   private Uni<Outcome> run(String keyspace, ObjectNode command) {
-    return runner
-        .runTableCommand(keyspace, MemoryCommands.TABLE, collectionCommand(command), FEATURE, false)
+    return tableCommand(keyspace, command, false)
         .flatMap(
             first -> {
               if (!TABLE_MISSING.equals(MemoryResults.firstErrorCode(first).orElse(null))) {
@@ -231,15 +230,18 @@ public class MemoryService {
                       setupFailure ->
                           setupFailure != null
                               ? Uni.createFrom().item(Outcome.failed(setupFailure))
-                              : runner
-                                  .runTableCommand(
-                                      keyspace,
-                                      MemoryCommands.TABLE,
-                                      collectionCommand(command),
-                                      FEATURE,
-                                      true)
+                              : tableCommand(keyspace, command, true)
                                   .map(retry -> classify(keyspace, retry)));
             });
+  }
+
+  /** Runs a command on the memory table; a database denial also challenges the HTTP request. */
+  private Uni<CommandResult> tableCommand(
+      String keyspace, ObjectNode command, boolean forceSchemaRefresh) {
+    return runner
+        .runTableCommand(
+            keyspace, MemoryCommands.TABLE, collectionCommand(command), FEATURE, forceSchemaRefresh)
+        .invoke(runner::challengeIfUnauthorized);
   }
 
   private Outcome classify(String keyspace, CommandResult result) {
@@ -275,6 +277,7 @@ public class MemoryService {
                 keyspaceCommand(
                     MemoryCommands.createTable(provider.get(), model.get(), dimension.get())),
                 FEATURE)
+            .invoke(runner::challengeIfUnauthorized)
             .map(r -> setupFailure(keyspace, r, false));
     for (ObjectNode index : MemoryCommands.createIndexes()) {
       boolean text = index.has("createTextIndex");
@@ -283,13 +286,7 @@ public class MemoryService {
               failure ->
                   failure != null
                       ? Uni.createFrom().item(failure)
-                      : runner
-                          .runTableCommand(
-                              keyspace,
-                              MemoryCommands.TABLE,
-                              collectionCommand(index),
-                              FEATURE,
-                              true)
+                      : tableCommand(keyspace, index, true)
                           .map(r -> setupFailure(keyspace, r, text)));
     }
     return chain;

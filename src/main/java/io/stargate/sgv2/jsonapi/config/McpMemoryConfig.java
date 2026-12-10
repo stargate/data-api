@@ -14,6 +14,13 @@ import java.util.Optional;
 public interface McpMemoryConfig {
   Vectorize vectorize();
 
+  /**
+   * The normalized path of the memory MCP endpoint, derived by {@code
+   * McpEndpointConfigSourceFactory} from the server's root path. Declared here only because the
+   * property lives under this prefix, where unmapped properties fail validation; do not set it.
+   */
+  Optional<String> endpointPath();
+
   interface Vectorize {
     Optional<String> provider();
 
