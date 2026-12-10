@@ -118,6 +118,11 @@ public class DseTestResource extends StargateTestResource {
     return "true";
   }
 
+  // By default, we enable the feature flag for MCP agent memory
+  public String getFeatureFlagMcpMemory() {
+    return "true";
+  }
+
   @Override
   public Map<String, String> start() {
     Map<String, String> env = super.start();
@@ -150,6 +155,17 @@ public class DseTestResource extends StargateTestResource {
     if (featureFlagMcp != null) {
       propsBuilder.put("stargate.feature.flags.mcp", featureFlagMcp);
     }
+
+    // MCP agent-memory feature flag:
+    String featureFlagMcpMemory = getFeatureFlagMcpMemory();
+    if (featureFlagMcpMemory != null) {
+      propsBuilder.put("stargate.feature.flags.mcp-memory", featureFlagMcpMemory);
+    }
+
+    // MCP agent-memory table embeds with the deterministic test provider (dimension 5)
+    propsBuilder.put("stargate.jsonapi.mcp.memory.vectorize.provider", "custom");
+    propsBuilder.put("stargate.jsonapi.mcp.memory.vectorize.model-name", "text-embedding-ada-002");
+    propsBuilder.put("stargate.jsonapi.mcp.memory.vectorize.dimension", "5");
 
     propsBuilder.put(
         "stargate.jsonapi.custom.embedding.clazz",

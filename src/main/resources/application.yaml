@@ -260,6 +260,30 @@ quarkus:
       traffic-logging:
         # Never log raw MCP messages, even for diagnostics.
         enabled: false
+      # Agent-memory tools (MemoryTools) are a named MCP server with its own endpoint and
+      # instructions. The settings below repeat the default server's, which named servers do
+      # not inherit.
+      memory:
+        http:
+          root-path: /v1/mcp/memory
+          dns-rebinding-check:
+            enabled: false
+        supported-protocol-versions: "2026-07-28"
+        server-info:
+          instructions: >-
+            Long-term memory for agents, stored in this database. Search before storing so you
+            do not save duplicates. Prefer update_memory over storing a near-copy. Store one
+            short, self-contained fact per memory, under about 300 words. update_memory and
+            delete_memory take the memory_id and namespace from a search_memory or list_memories
+            result. Namespaces are labels, not access control.
+        discover:
+          ttl-ms: 0
+          cache-scope: private
+        tools:
+          ttl-ms: 0
+          cache-scope: private
+        traffic-logging:
+          enabled: false
 
 "%dev":
    quarkus:
