@@ -96,3 +96,97 @@ Enabling distributed tracing and defining allowed baggage keys and size limits r
 ## Diagnostics
 
 Follow [MCP logging](../CONFIGURATION.md#mcp-logging) for request correlation, redaction, and temporary diagnostics. That section also covers custom endpoint paths and log handlers.
+
+## Agent memory
+
+The Data API can also serve long-term memory for agents. Memory is a separate MCP server at `/v1/mcp/memory` with only five tools. The 35 data tools stay on `/v1/mcp`. Add the memory endpoint to an MCP client as its own server. It uses the same authentication as `/v1/mcp`: the `Token` header, or `Authorization: Bearer` in OAuth mode. Like the default endpoint, its path follows the HTTP root, so a configured root such as `/service` gives `/service/v1/mcp/memory`.
+
+### Enable it
+
+Memory is off by default. Enable it with `stargate.feature.flags.mcp-memory=true`, or send `Feature-Flag-mcp-memory` with value `true` when the server has no configured override. This flag alone gates the memory tools. The `mcp` flag does not enable them, and the memory flag does not enable the `/v1/mcp` tools. With OAuth, the endpoint's metadata is still published only when `mcp` is enabled in server configuration (see the OAuth section above).
+
+Memory needs an embedding provider, because the server embeds text for you and clients never handle vectors. Set all three keys. For Astra, using the NVIDIA model that needs no API key:
+
+```yaml
+stargate:
+  jsonapi:
+    mcp:
+      memory:
+        vectorize:
+          provider: nvidia
+          model-name: NV-Embed-QA
+          dimension: 1024
+```
+
+The same keys can be set as `stargate.jsonapi.mcp.memory.vectorize.provider`, `.model-name` and `.dimension` or through environment variables. The server creates the table only when all three are set. With any of them missing, the first call that needs the table returns `MCP_MEMORY_NOT_CONFIGURED`. Changing these values later does not change a table that already exists. See the [configuration guide](../CONFIGURATION.md#mcp-agent-memory-configuration).
+
+### Tools
+
+Every tool takes an optional `keyspace`, which defaults to `default_keyspace`. Every result is returned as a JSON text block and as structured content.
+
+| Tool | Arguments | Result |
+|------|-----------|--------|
+| `store_memory` | `content` (required); `namespace` (default `default`); `metadata` (string to string map, optional) | `memory_id`, `namespace`, `created_at` |
+| `search_memory` | `query` (required); `namespace` (default `default`); `top_k` (default 5, 1 to 50); `metadata` (optional, a memory must contain every entry) | `memories`, most similar first |
+| `list_memories` | `namespace` (default `default`); `limit` (default 20, 1 to 100) | `memories`, newest first |
+| `update_memory` | `memory_id` (required); `namespace` (default `default`); `content` and/or `metadata`, at least one | `memory_id`, `namespace`, `updated_at` |
+| `delete_memory` | `memory_id` (required); `namespace` (default `default`) | `deleted`, `memory_id`, `namespace` |
+
+Each memory in `memories` has `memory_id`, `namespace`, `content`, `metadata`, `created_at` and `updated_at`. Changing `content` with `update_memory` embeds it again. The tool descriptions tell the agent to keep each memory to one short fact, under about 300 words, and to take `memory_id` and `namespace` for an update or delete from a search or list result.
+
+`search_memory` returns results most similar first but no `score` in this version. Data API tables drop `$similarity` when the sort is a text value that the server embeds, and a separate core fix will add it.
+
+`update_memory` and `delete_memory` read the row first and never create one. An unknown id, or an id in another namespace, returns `MCP_MEMORY_NOT_FOUND`.
+
+### Namespaces
+
+A namespace is a label that groups memories. It is not access control. Anyone who can call the endpoint for a keyspace can read and change every namespace in it. An application with many end users can put the user's id in the namespace to keep their memories apart, but it must enforce who may use which namespace itself.
+
+All memories of a namespace live in one partition. Plan for about 10,000 memories per namespace. Past that, a partition can grow beyond the usual guideline, so split large namespaces, for example by user and topic.
+
+### Table layout
+
+Memories are stored in a table named `agent_memory` in the requested keyspace. Other tools and SDKs can read it with ordinary `find` commands.
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `namespace` | `text` | Partition key |
+| `memory_id` | `uuid` | Clustering key, newest first |
+| `content` | `text` | |
+| `content_vector` | `vector<float, N>` | Filled from `content` by the configured embedding service |
+| `metadata` | `map<text, text>` | |
+| `created_at` | `timestamp` | |
+| `updated_at` | `timestamp` | |
+
+The primary key is `((namespace), memory_id)` with `memory_id` sorted descending, so `list_memories` returns the newest memories first without sorting. The server generates each id as a UUIDv7, which sorts by creation time. It is stored in a `uuid` column because the Data API cannot create `timeuuid` columns.
+
+The table has three indexes: a vector index `agent_memory_content_vector` on `content_vector`, a text index `agent_memory_content_text` on `content`, and an index `agent_memory_metadata` on the entries of `metadata`. The text index is created for later keyword search. If the database does not have the lexical feature enabled, the server skips it.
+
+### Setup on first use
+
+There is no setup tool. The first memory call in a keyspace that finds no `agent_memory` table creates the table and its indexes, then runs again. Concurrent first calls are safe. The tools never create a keyspace, so the keyspace must already exist.
+
+Under OAuth, that first call needs a token with the `astra:db:admin` scope, because it creates a table. A token without it receives HTTP 403 with an `insufficient_scope` challenge. After setup, `astra:db:read` is enough for `search_memory` and `list_memories`, and `astra:db:write` for `store_memory`, `update_memory` and `delete_memory`. If the database denies the token permission to create the table, the call returns `MCP_MEMORY_SETUP_NOT_ALLOWED`. Call any memory tool once with a token that can create tables, or create the table yourself.
+
+If the keyspace already has a table or collection named `agent_memory` that is not the memory table, the tools return `MCP_MEMORY_TABLE_INCOMPATIBLE` and leave it unchanged.
+
+### OAuth deployments
+
+The memory endpoint is its own protected resource, with its own challenge and metadata. Its resource URL is the public base URL plus the endpoint path, and its metadata is served at `/.well-known/oauth-protected-resource/v1/mcp/memory`. A memory token must carry exactly that URL as its sole audience. Add it to the allowed audiences next to the `/v1/mcp` one, or the server rejects every memory token with HTTP 401:
+
+```properties
+mp.jwt.verify.audiences=https://api.example.com/v1/mcp,https://api.example.com/v1/mcp/memory
+```
+
+The server logs a warning at startup when a fixed public base URL is set and the memory resource is missing from `mp.jwt.verify.audiences`. It still starts, so a deployment that serves only `/v1/mcp` keeps working. With `stargate.mcp.auth.public-host-suffix`, each request host is its own resource as described above, and the memory endpoint follows the same rule at its own path.
+
+### Memory error codes
+
+| Code | Meaning |
+|------|---------|
+| `MCP_MEMORY_FEATURE_NOT_ENABLED` | The `mcp-memory` flag is off |
+| `MCP_MEMORY_NOT_CONFIGURED` | The table must be created but provider, model name or dimension is not set |
+| `MCP_MEMORY_SETUP_NOT_ALLOWED` | The token cannot create the `agent_memory` table |
+| `MCP_MEMORY_TABLE_INCOMPATIBLE` | A table or collection named `agent_memory` exists but is not the memory table; it was not changed |
+| `MCP_MEMORY_NOT_FOUND` | No memory with that id in that namespace |
+| `MCP_MEMORY_INVALID_ARGUMENT` | An argument is blank, out of range or not a memory id |
