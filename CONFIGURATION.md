@@ -89,12 +89,14 @@ the command's diagnostic trace. Client headers and metadata cannot choose that I
 Raw framework traffic logging is disabled. The `mcp-safe-logging` filter also discards that category
 if `quarkus.mcp.server.traffic-logging.enabled` is overridden. It is attached to the standard console,
 file, syslog and socket handlers. Any added handler or log exporter must apply the same filter
-before publishing records. Keep these filters in deployment overrides. The MCP endpoint and its
-access-log exclusion are derived together from `quarkus.http.root-path` and
-`quarkus.mcp.server.http.root-path`. Changing either path requires no separate logging configuration.
-Keep the authentication path configuration aligned with the endpoint. Explicit
+before publishing records. Keep these filters in deployment overrides. Both MCP endpoints, `/v1/mcp`
+and the agent-memory endpoint `/v1/mcp/memory`, follow these rules. Each endpoint and its
+access-log exclusion are derived together from `quarkus.http.root-path` and the endpoint's own root
+path, `quarkus.mcp.server.http.root-path` for `/v1/mcp` and `quarkus.mcp.server.memory.http.root-path`
+for `/v1/mcp/memory`. Changing any of these paths requires no separate logging configuration.
+Keep the authentication path configuration aligned with the endpoints. Explicit
 `quarkus.http.access-log.exclude-pattern` overrides replace the generated exclusion and must also
-exclude the MCP endpoint and its descendants. Ordinary HTTP API logging is unaffected.
+exclude both MCP endpoints and their descendants. Ordinary HTTP API logging is unaffected.
 
 For a diagnostic session, set `stargate.jsonapi.mcp.diagnostics-until` (environment variable
 `STARGATE_JSONAPI_MCP_DIAGNOSTICS_UNTIL`) to an absolute ISO-8601 UTC timestamp no more than 15 minutes
@@ -115,13 +117,30 @@ that service is integrated.
 | Property                        | Type      | Default | Description                                                                                                         |
 |---------------------------------|-----------|---------|---------------------------------------------------------------------------------------------------------------------|
 | `stargate.feature.flags.tables` | `boolean` | `true` (enabled by default)   | Setting it to `true` enables Tables functionality; `false` disables; leaving as `null` uses the default (enabled).|
+| `stargate.feature.flags.mcp-memory` | `boolean` | `false` (disabled by default) | Setting it to `true` enables the MCP agent-memory tools at `/v1/mcp/memory`; leaving as `null` allows the `Feature-Flag-mcp-memory` request header to enable it. See [MCP agent memory configuration](#mcp-agent-memory-configuration). |
+
+## MCP agent memory configuration
+*Configuration for the MCP agent-memory tools served at `/v1/mcp/memory`, defined by [McpMemoryConfig.java](src/main/java/io/stargate/sgv2/jsonapi/config/McpMemoryConfig.java). The endpoint is enabled by the `stargate.feature.flags.mcp-memory` flag. See the [MCP guide](docs/mcp.md#agent-memory).*
+
+| Property                                         | Type     | Default | Description                                                                                                                                         |
+|--------------------------------------------------|----------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
+| `stargate.jsonapi.mcp.memory.vectorize.provider`   | `string` | unset   | Embedding provider of the `agent_memory` table, such as `nvidia`.                                                                                   |
+| `stargate.jsonapi.mcp.memory.vectorize.model-name` | `string` | unset   | Embedding model, such as `NV-Embed-QA`.                                                                                                             |
+| `stargate.jsonapi.mcp.memory.vectorize.dimension`  | `int`    | unset   | Vector dimension of the model, such as `1024`.                                                                                                      |
+| `quarkus.mcp.server.memory.http.root-path`         | `string` | `/v1/mcp/memory` | Path of the memory endpoint below `quarkus.http.root-path`. The `quarkus.mcp.server.memory.*` block in `application.yaml` repeats the settings of the default MCP server, which named servers do not inherit. |
+
+The server creates the table only when all three `vectorize` properties are set; otherwise memory
+calls that need the table return `MCP_MEMORY_NOT_CONFIGURED`. For Astra, `nvidia`, `NV-Embed-QA` and
+`1024` need no API key. The commented example in `application.yaml` shows the same values. Changing
+them later does not change a table that already exists. With OAuth, add the memory resource URL
+to `mp.jwt.verify.audiences`, as described in the MCP guide.
 
 ## MCP browser Origin configuration
-*Configuration for browser access to the MCP endpoint, enforced by [McpOriginFilter.java](src/main/java/io/stargate/sgv2/jsonapi/api/v1/mcp/McpOriginFilter.java).*
+*Configuration for browser access to the MCP endpoints, enforced by [McpOriginFilter.java](src/main/java/io/stargate/sgv2/jsonapi/api/v1/mcp/McpOriginFilter.java).*
 
 | Property                               | Type     | Default | Description                                                                                                                                                                         |
 |----------------------------------------|----------|---------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `stargate.jsonapi.mcp.allowed-origins` | `list`   | empty   | Comma separated browser Origins that may call the MCP endpoint, written exactly as browsers send them, such as `https://app.example.com`. Empty rejects every request that has an Origin header. |
+| `stargate.jsonapi.mcp.allowed-origins` | `list`   | empty   | Comma separated browser Origins that may call the MCP endpoints, `/v1/mcp` and `/v1/mcp/memory`, written exactly as browsers send them, such as `https://app.example.com`. Empty rejects every request that has an Origin header. |
 
 Requests without an `Origin` header come from native clients and are not affected. A request with
 any other `Origin`, including a malformed value or more than one `Origin` header, receives HTTP 403
