@@ -45,14 +45,21 @@ public class McpOriginFilter {
   private static final String REJECTION_BODY =
       "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Origin not allowed\"}}";
 
-  private final McpEndpointConfigSourceFactory.TransportPaths transportPaths;
+  private final List<McpEndpointConfigSourceFactory.TransportPaths> transportPaths;
   private final Set<String> allowedOrigins;
+
+  public McpOriginFilter(String endpointPath, Optional<List<String>> allowedOrigins) {
+    this(endpointPath, Optional.empty(), allowedOrigins);
+  }
 
   @Inject
   public McpOriginFilter(
       @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath,
+      @ConfigProperty(name = McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
+          Optional<String> memoryEndpointPath,
       @ConfigProperty(name = ALLOWED_ORIGINS) Optional<List<String>> allowedOrigins) {
-    this.transportPaths = McpEndpointConfigSourceFactory.transportPaths(endpointPath);
+    this.transportPaths =
+        McpEndpointConfigSourceFactory.allTransportPaths(endpointPath, memoryEndpointPath);
     this.allowedOrigins = approvedOrigins(allowedOrigins.orElse(List.of()));
   }
 
@@ -61,7 +68,7 @@ public class McpOriginFilter {
   }
 
   void filter(RoutingContext context) {
-    if (!transportPaths.matches(context.normalizedPath())) {
+    if (transportPaths.stream().noneMatch(paths -> paths.matches(context.normalizedPath()))) {
       context.next();
       return;
     }

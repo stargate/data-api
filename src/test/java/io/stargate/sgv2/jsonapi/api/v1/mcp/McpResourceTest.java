@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -35,6 +36,7 @@ import io.stargate.sgv2.jsonapi.api.security.McpOAuthMetadata;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeatures;
 import io.stargate.sgv2.jsonapi.config.feature.FeaturesConfig;
+import io.stargate.sgv2.jsonapi.exception.APISecurityException;
 import io.stargate.sgv2.jsonapi.metrics.JsonProcessingMetricsReporter;
 import io.stargate.sgv2.jsonapi.service.cqldriver.CQLSessionCache;
 import io.stargate.sgv2.jsonapi.service.cqldriver.CqlSessionCacheSupplier;
@@ -46,12 +48,14 @@ import io.stargate.sgv2.jsonapi.service.schema.SchemaObjectCacheSupplier;
 import io.stargate.sgv2.jsonapi.service.schema.collections.CollectionSchemaObject;
 import io.vertx.core.MultiMap;
 import io.vertx.core.http.HttpServerRequest;
+import io.vertx.core.http.HttpServerResponse;
 import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.inject.Instance;
 import jakarta.validation.Validator;
 import java.security.Principal;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -264,6 +268,44 @@ class McpResourceTest {
   }
 
   @Test
+  void databaseDenialUnderBearerAuthGetsForbiddenAndTheChallenge() {
+    var oauth = mock(McpOAuthMetadata.class);
+    var routingContext = mock(RoutingContext.class);
+    var response = mock(HttpServerResponse.class, RETURNS_SELF);
+    when(routingContext.response()).thenReturn(response);
+    when(oauth.bearerEnabled()).thenReturn(true);
+    when(oauth.challenge(routingContext)).thenReturn(Optional.of("Bearer resource_metadata=\"m\""));
+
+    mcpResource(oauth, routingContext).challengeIfUnauthorized(denied());
+
+    verify(response).setStatusCode(403);
+    verify(response).putHeader("WWW-Authenticate", "Bearer resource_metadata=\"m\"");
+  }
+
+  @Test
+  void otherResultsAndOtherAuthenticationLeaveTheResponseAlone() {
+    var oauth = mock(McpOAuthMetadata.class);
+    var routingContext = mock(RoutingContext.class);
+    var response = mock(HttpServerResponse.class, RETURNS_SELF);
+    when(routingContext.response()).thenReturn(response);
+    var resource = mcpResource(oauth, routingContext);
+
+    when(oauth.bearerEnabled()).thenReturn(false);
+    resource.challengeIfUnauthorized(denied());
+    when(oauth.bearerEnabled()).thenReturn(true);
+    resource.challengeIfUnauthorized(OK);
+
+    verifyNoInteractions(response);
+  }
+
+  private static CommandResult denied() {
+    return CommandResult.statusOnlyBuilder(RequestTracing.NO_OP)
+        .addThrowable(
+            APISecurityException.Code.UNAUTHORIZED_ACCESS.get("keyspace", "ks", "table", "t"))
+        .build();
+  }
+
+  @Test
   void runTableCommandRejectsCollection() {
     var result =
         runTableCommand(true, false, ApiFeature.MCP, TEST_CONSTANTS.COLLECTION_SCHEMA_OBJECT);
@@ -363,6 +405,10 @@ class McpResourceTest {
     when(httpRequest.headers()).thenReturn(headers);
     var routingContext = mock(RoutingContext.class);
     when(routingContext.request()).thenReturn(httpRequest);
+    return mcpResource(mock(McpOAuthMetadata.class), routingContext);
+  }
+
+  private McpResource mcpResource(McpOAuthMetadata oauthMetadata, RoutingContext routingContext) {
 
     var principal = mock(Principal.class);
     when(principal.getName()).thenReturn("test-token");
@@ -381,7 +427,7 @@ class McpResourceTest {
     return new McpResource(
         mock(ObjectMapper.class),
         mock(Validator.class),
-        mock(McpOAuthMetadata.class),
+        oauthMetadata,
         commandProcessor,
         mock(MeterRegistry.class),
         mock(JsonProcessingMetricsReporter.class),

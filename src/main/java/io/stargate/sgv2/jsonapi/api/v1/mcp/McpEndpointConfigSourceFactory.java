@@ -6,9 +6,13 @@ import io.smallrye.config.ConfigSourceFactory;
 import io.smallrye.config.PropertiesConfigSource;
 import io.stargate.sgv2.jsonapi.api.security.ProtectedResourceMetadataResource;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.eclipse.microprofile.config.spi.ConfigSource;
 
 /** Shares normalized MCP paths with request logging and HTTP authentication. */
@@ -16,6 +20,7 @@ import org.eclipse.microprofile.config.spi.ConfigSource;
 public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
   public static final String ENDPOINT_PATH = "stargate.jsonapi.mcp.endpoint-path";
   public static final String METADATA_PATH = "stargate.jsonapi.mcp.metadata-path";
+  public static final String MEMORY_ENDPOINT_PATH = "stargate.jsonapi.mcp.memory.endpoint-path";
 
   @Override
   public Iterable<ConfigSource> getConfigSources(ConfigSourceContext context) {
@@ -27,6 +32,45 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
     String httpRoot = context.getValue("quarkus.http.root-path").getValue();
     httpRoot = httpRoot == null ? "/" : httpRoot.replace("//", "/");
     httpRoot = httpRoot.endsWith("/") ? httpRoot : httpRoot + "/";
+    String endpointPath = endpointPath(httpRoot, mcpRoot);
+    // The memory server is a named server with its own root path, and may be absent.
+    String memoryRoot = context.getValue("quarkus.mcp.server.memory.http.root-path").getValue();
+    Optional<String> memoryEndpointPath =
+        memoryRoot == null ? Optional.empty() : Optional.of(endpointPath(httpRoot, memoryRoot));
+    String excludePattern = excludePattern(endpointPath);
+    if (memoryEndpointPath.isPresent()) {
+      excludePattern =
+          "(?:" + excludePattern + ")|(?:" + excludePattern(memoryEndpointPath.get()) + ")";
+    }
+    String metadataPath =
+        URI.create(httpRoot)
+            .resolve(ProtectedResourceMetadataResource.PATH.substring(1))
+            .normalize()
+            .getPath();
+    String metadataPaths = metadataPath;
+    if (memoryEndpointPath.isPresent()) {
+      // RFC 9728 path-specific metadata for the memory resource, below the same well-known path.
+      metadataPaths += "," + memoryMetadataPath(metadataPath, memoryEndpointPath.get());
+    }
+    Map<String, String> properties = new HashMap<>();
+    properties.put(ENDPOINT_PATH, endpointPath);
+    properties.put(METADATA_PATH, metadataPath);
+    memoryEndpointPath.ifPresent(path -> properties.put(MEMORY_ENDPOINT_PATH, path));
+    properties.put("quarkus.http.access-log.exclude-pattern", excludePattern);
+    properties.put(
+        "quarkus.http.auth.permission.mcp.paths",
+        allTransportPaths(endpointPath, memoryEndpointPath).stream()
+            .map(TransportPaths::permissionPaths)
+            .collect(Collectors.joining(",")));
+    properties.put("quarkus.http.auth.permission.mcp.policy", "authenticated");
+    properties.put("quarkus.http.auth.permission.mcp-metadata.paths", metadataPaths);
+    properties.put("quarkus.http.auth.permission.mcp-metadata.policy", "permit");
+    // A config source is needed because Quarkus creates its access logger before CDI startup.
+    // The default source ordinal leaves explicit operator exclusions at their normal precedence.
+    return List.of(new PropertiesConfigSource(properties, "MCP endpoint"));
+  }
+
+  private static String endpointPath(String httpRoot, String mcpRoot) {
     mcpRoot = mcpRoot.startsWith("/") ? mcpRoot.substring(1) : mcpRoot;
     // Match Quarkus route normalization, including its treatment of repeated leading slashes.
     URI mcpUri = URI.create(mcpRoot.replace("//", "/")).normalize();
@@ -37,33 +81,31 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
     if (endpointPath.endsWith("/") && endpointPath.length() > 1) {
       endpointPath = endpointPath.substring(0, endpointPath.length() - 1);
     }
-    String excludePattern =
-        Pattern.quote(endpointPath) + (endpointPath.equals("/") ? ".*" : "(/.*)?");
-    String metadataPath =
-        URI.create(httpRoot)
-            .resolve(ProtectedResourceMetadataResource.PATH.substring(1))
-            .normalize()
-            .getPath();
-    // A config source is needed because Quarkus creates its access logger before CDI startup.
-    // The default source ordinal leaves explicit operator exclusions at their normal precedence.
-    return List.of(
-        new PropertiesConfigSource(
-            Map.of(
-                ENDPOINT_PATH,
-                endpointPath,
-                METADATA_PATH,
-                metadataPath,
-                "quarkus.http.access-log.exclude-pattern",
-                excludePattern,
-                "quarkus.http.auth.permission.mcp.paths",
-                transportPaths(endpointPath).permissionPaths(),
-                "quarkus.http.auth.permission.mcp.policy",
-                "authenticated",
-                "quarkus.http.auth.permission.mcp-metadata.paths",
-                metadataPath,
-                "quarkus.http.auth.permission.mcp-metadata.policy",
-                "permit"),
-            "MCP endpoint"));
+    return endpointPath;
+  }
+
+  private static String excludePattern(String endpointPath) {
+    return Pattern.quote(endpointPath) + (endpointPath.equals("/") ? ".*" : "(/.*)?");
+  }
+
+  /**
+   * The path-specific protected resource metadata path for an endpoint: the well-known path
+   * followed by the endpoint path below the HTTP root.
+   */
+  public static String memoryMetadataPath(String metadataPath, String memoryEndpointPath) {
+    String httpRoot =
+        metadataPath.substring(
+            0, metadataPath.length() - ProtectedResourceMetadataResource.PATH.length());
+    return metadataPath + memoryEndpointPath.substring(httpRoot.length());
+  }
+
+  /** The transport paths of every MCP server: the default one and, when set, the memory one. */
+  public static List<TransportPaths> allTransportPaths(
+      String endpointPath, Optional<String> memoryEndpointPath) {
+    var paths = new ArrayList<TransportPaths>();
+    paths.add(transportPaths(endpointPath));
+    memoryEndpointPath.map(McpEndpointConfigSourceFactory::transportPaths).ifPresent(paths::add);
+    return List.copyOf(paths);
   }
 
   /** Mirrors the streamable HTTP, SSE, and message routes registered by MCP SDK 2.0.3. */

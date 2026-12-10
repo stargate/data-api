@@ -37,6 +37,10 @@ class McpOriginFilterTest {
 
   private final McpOriginFilter filter =
       new McpOriginFilter(ENDPOINT, Optional.of(List.of(APPROVED)));
+  private static final String MEMORY_ENDPOINT = "/v1/mcp/memory";
+
+  private final McpOriginFilter memoryFilter =
+      new McpOriginFilter(ENDPOINT, Optional.of(MEMORY_ENDPOINT), Optional.of(List.of(APPROVED)));
   private final HttpServerRequest request = mock(HttpServerRequest.class);
   private final HttpServerResponse response = mock(HttpServerResponse.class, RETURNS_SELF);
   private final MultiMap responseHeaders = MultiMap.caseInsensitiveMultiMap();
@@ -134,6 +138,37 @@ class McpOriginFilterTest {
     filter.filter(context);
 
     assertRejected();
+  }
+
+  @Test
+  void rejectsUnapprovedOriginOnMemoryPath() {
+    givenRequest(HttpMethod.POST, origins("https://evil.example"));
+    when(context.normalizedPath()).thenReturn(MEMORY_ENDPOINT);
+
+    memoryFilter.filter(context);
+
+    assertRejected();
+  }
+
+  @Test
+  void doesNotRejectApprovedOriginOnMemoryPath() {
+    givenRequest(HttpMethod.POST, origins(APPROVED));
+    when(context.normalizedPath()).thenReturn(MEMORY_ENDPOINT);
+
+    memoryFilter.filter(context);
+
+    verify(context).next();
+    verify(response, never()).setStatusCode(403);
+  }
+
+  @Test
+  void memoryPathIsLeftAloneWhenNoMemoryEndpointIsConfigured() {
+    when(context.normalizedPath()).thenReturn(MEMORY_ENDPOINT);
+
+    filter.filter(context);
+
+    verify(context).next();
+    verify(context, never()).request();
   }
 
   @Test

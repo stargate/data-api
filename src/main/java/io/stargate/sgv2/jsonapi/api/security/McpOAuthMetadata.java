@@ -44,6 +44,12 @@ public class McpOAuthMetadata {
   private final String endpointPath;
   private final String metadataPath;
 
+  /** Null when the deployment has no separate memory endpoint. */
+  private final McpEndpointConfigSourceFactory.TransportPaths memoryTransportPaths;
+
+  private final String memoryEndpointPath;
+  private final String memoryMetadataPath;
+
   private final boolean bearerEnabled;
 
   /** True when Bearer authentication and MCP are both enabled in server configuration. */
@@ -58,17 +64,43 @@ public class McpOAuthMetadata {
   private final List<URI> authorizationServers;
   private final List<String> scopesSupported;
 
+  public McpOAuthMetadata(
+      AuthConfig authConfig,
+      FeaturesConfig featuresConfig,
+      McpAuthConfig config,
+      String endpointPath,
+      String metadataPath,
+      JWTAuthContextInfo jwtConfig) {
+    this(
+        authConfig,
+        featuresConfig,
+        config,
+        endpointPath,
+        Optional.empty(),
+        metadataPath,
+        jwtConfig);
+  }
+
   @Inject
   public McpOAuthMetadata(
       AuthConfig authConfig,
       FeaturesConfig featuresConfig,
       McpAuthConfig config,
       @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath,
+      @ConfigProperty(name = McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
+          Optional<String> memoryEndpointPath,
       @ConfigProperty(name = McpEndpointConfigSourceFactory.METADATA_PATH) String metadataPath,
       JWTAuthContextInfo jwtConfig) {
     this.transportPaths = McpEndpointConfigSourceFactory.transportPaths(endpointPath);
     this.endpointPath = endpointPath;
     this.metadataPath = metadataPath;
+    this.memoryEndpointPath = memoryEndpointPath.orElse(null);
+    this.memoryTransportPaths =
+        memoryEndpointPath.map(McpEndpointConfigSourceFactory::transportPaths).orElse(null);
+    this.memoryMetadataPath =
+        memoryEndpointPath
+            .map(path -> McpEndpointConfigSourceFactory.memoryMetadataPath(metadataPath, path))
+            .orElse(null);
     this.bearerEnabled = authConfig.bearer().enabled();
     String httpRoot =
         metadataPath.substring(
@@ -79,6 +111,12 @@ public class McpOAuthMetadata {
       // SDK 2.0.3 registers root endpoints on a different router from their auth permissions.
       throw new IllegalArgumentException(
           "OAuth requires quarkus.mcp.server.http.root-path to use a dedicated path below the HTTP root");
+    }
+    if (bearerEnabled
+        && this.memoryEndpointPath != null
+        && !this.memoryEndpointPath.startsWith(httpRoot + "/")) {
+      throw new IllegalArgumentException(
+          "OAuth requires quarkus.mcp.server.memory.http.root-path to use a path below the HTTP root");
     }
     // The audience check must hold whenever a Bearer token can reach MCP, and a request header can
     // enable MCP when server configuration leaves the feature undefined.
@@ -122,26 +160,59 @@ public class McpOAuthMetadata {
 
   /** Empty when discovery is disabled or the request host is not one this deployment serves. */
   public Optional<ProtectedResourceMetadata> document(RoutingContext context) {
+    return document(context, endpointPath);
+  }
+
+  /**
+   * The metadata of the memory endpoint, empty when there is none. It is served at a path-specific
+   * location, see {@link #memoryMetadataSuffix()}.
+   */
+  public Optional<ProtectedResourceMetadata> memoryDocument(RoutingContext context) {
+    return memoryEndpointPath == null ? Optional.empty() : document(context, memoryEndpointPath);
+  }
+
+  private Optional<ProtectedResourceMetadata> document(RoutingContext context, String endpoint) {
     return publicBase(context)
         .map(
             base ->
                 new ProtectedResourceMetadata(
-                    base.resolve(endpointPath),
+                    base.resolve(endpoint),
                     authorizationServers,
                     List.of("header"),
                     scopesSupported));
   }
 
+  /**
+   * The part of the memory metadata URL that follows the well-known path, such as {@code
+   * /v1/mcp/memory}; null when there is no memory endpoint.
+   */
+  public String memoryMetadataSuffix() {
+    return memoryMetadataPath == null ? null : memoryMetadataPath.substring(metadataPath.length());
+  }
+
   public boolean isMcpRequest(RoutingContext context) {
-    return transportPaths.matches(context.normalizedPath());
+    return endpointFor(context) != null;
+  }
+
+  /** The endpoint path of the MCP server the request addresses, or null for any other request. */
+  private String endpointFor(RoutingContext context) {
+    String path = context.normalizedPath();
+    if (transportPaths.matches(path)) {
+      return endpointPath;
+    }
+    return memoryTransportPaths != null && memoryTransportPaths.matches(path)
+        ? memoryEndpointPath
+        : null;
   }
 
   public Optional<String> challenge(RoutingContext context) {
-    if (!published || !isMcpRequest(context)) {
+    String endpoint = endpointFor(context);
+    if (!published || endpoint == null) {
       return Optional.empty();
     }
+    String metadata = endpoint.equals(endpointPath) ? metadataPath : memoryMetadataPath;
     return publicBase(context)
-        .map(base -> "Bearer resource_metadata=\"" + base.resolve(metadataPath) + "\"");
+        .map(base -> "Bearer resource_metadata=\"" + base.resolve(metadata) + "\"");
   }
 
   public String insufficientScopeChallenge(RoutingContext context, String scope) {
@@ -157,10 +228,12 @@ public class McpOAuthMetadata {
 
   /** Requires a single audience matching the canonical MCP resource. */
   public boolean acceptsAudience(RoutingContext context, Set<String> audience) {
+    String addressed = endpointFor(context);
+    String endpoint = addressed != null ? addressed : endpointPath;
     return audience != null
         && audience.size() == 1
         && resourceBase(context)
-            .map(base -> base.resolve(endpointPath).toString())
+            .map(base -> base.resolve(endpoint).toString())
             .filter(audience::contains)
             .isPresent();
   }
