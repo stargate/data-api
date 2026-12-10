@@ -12,6 +12,7 @@ import io.stargate.sgv2.jsonapi.config.AuthConfig;
 import io.stargate.sgv2.jsonapi.config.McpAuthConfig;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
 import io.stargate.sgv2.jsonapi.config.feature.FeaturesConfig;
+import io.stargate.sgv2.jsonapi.util.LoggerTestWrapper;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.net.HostAndPort;
 import io.vertx.ext.web.RoutingContext;
@@ -364,9 +365,61 @@ class McpOAuthMetadataTest {
     return config;
   }
 
+  @Test
+  void warnsWhenTheMemoryResourceIsNotAnAcceptedAudience() {
+    try (var logs = new LoggerTestWrapper(McpOAuthMetadata.class)) {
+      metadata(
+          config(PUBLIC_BASE),
+          ENDPOINT,
+          Optional.of(ENDPOINT + "/memory"),
+          METADATA,
+          true,
+          true,
+          PUBLIC_BASE + ENDPOINT);
+
+      assertThat(logs.logRecords())
+          .filteredOn(r -> r.getLevel().intValue() >= java.util.logging.Level.WARNING.intValue())
+          .singleElement()
+          .satisfies(
+              r -> {
+                assertThat(r.getMessage()).contains("mp.jwt.verify.audiences");
+                assertThat(r.getParameters()).containsExactly(PUBLIC_BASE + ENDPOINT + "/memory");
+              });
+    }
+  }
+
+  @Test
+  void staysQuietWhenTheMemoryResourceIsAnAcceptedAudience() {
+    try (var logs = new LoggerTestWrapper(McpOAuthMetadata.class)) {
+      metadata(
+          config(PUBLIC_BASE),
+          ENDPOINT,
+          Optional.of(ENDPOINT + "/memory"),
+          METADATA,
+          true,
+          true,
+          PUBLIC_BASE + ENDPOINT,
+          PUBLIC_BASE + ENDPOINT + "/memory");
+
+      assertThat(logs.logRecords()).isEmpty();
+    }
+  }
+
   private McpOAuthMetadata metadata(
       McpAuthConfig config,
       String endpoint,
+      String metadataPath,
+      boolean bearerEnabled,
+      boolean mcpEnabled,
+      String... audiences) {
+    return metadata(
+        config, endpoint, Optional.empty(), metadataPath, bearerEnabled, mcpEnabled, audiences);
+  }
+
+  private McpOAuthMetadata metadata(
+      McpAuthConfig config,
+      String endpoint,
+      Optional<String> memoryEndpoint,
       String metadataPath,
       boolean bearerEnabled,
       boolean mcpEnabled,
@@ -379,7 +432,8 @@ class McpOAuthMetadataTest {
     when(features.flags()).thenReturn(Map.of(ApiFeature.MCP, Boolean.toString(mcpEnabled)));
     var jwtConfig = new JWTAuthContextInfo();
     jwtConfig.setExpectedAudience(Set.of(audiences));
-    return new McpOAuthMetadata(auth, features, config, endpoint, metadataPath, jwtConfig);
+    return new McpOAuthMetadata(
+        auth, features, config, endpoint, memoryEndpoint, metadataPath, jwtConfig);
   }
 
   private RoutingContext request(String path) {
