@@ -22,6 +22,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Keeps discovery, authentication challenges and audience checks on the same public resource.
@@ -34,6 +36,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 @Startup
 @ApplicationScoped
 public class McpOAuthMetadata {
+  private static final Logger LOGGER = LoggerFactory.getLogger(McpOAuthMetadata.class);
   private static final String PUBLIC_BASE_URL = "stargate.mcp.auth.public-base-url";
   private static final String PUBLIC_HOST_SUFFIX = "stargate.mcp.auth.public-host-suffix";
   private static final int HTTPS_PORT = 443;
@@ -154,8 +157,27 @@ public class McpOAuthMetadata {
       throw new IllegalArgumentException(
           "mp.jwt.verify.audiences must include the configured public MCP resource");
     }
+    if (fixedBase != null && this.memoryEndpointPath != null) {
+      // Not fatal: a deployment that only serves the default endpoint boots as before.
+      missingMemoryAudience(fixedBase, this.memoryEndpointPath, jwtConfig.getExpectedAudience())
+          .ifPresent(
+              resource ->
+                  LOGGER.warn(
+                      "mp.jwt.verify.audiences does not include the memory MCP resource {}; tokens"
+                          + " for the memory endpoint will be rejected until it is added",
+                      resource));
+    }
     this.authorizationServers = List.of(authorizationServer);
     this.scopesSupported = List.copyOf(config.scopesSupported().orElseGet(List::of));
+  }
+
+  /** The memory resource URL that {@code audiences} lacks, or empty when it is listed. */
+  static Optional<String> missingMemoryAudience(
+      URI fixedBase, String memoryEndpointPath, Set<String> audiences) {
+    String resource = fixedBase.resolve(memoryEndpointPath).toString();
+    return audiences != null && audiences.contains(resource)
+        ? Optional.empty()
+        : Optional.of(resource);
   }
 
   /** Empty when discovery is disabled or the request host is not one this deployment serves. */
