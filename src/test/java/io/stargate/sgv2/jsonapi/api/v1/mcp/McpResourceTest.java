@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -16,7 +18,10 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.quarkus.security.identity.SecurityIdentity;
 import io.smallrye.mutiny.Uni;
+import io.stargate.sgv2.jsonapi.ConfigPreLoader;
 import io.stargate.sgv2.jsonapi.TestConstants;
+import io.stargate.sgv2.jsonapi.api.model.command.CollectionCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.CommandConfig;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandContext;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandName;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
@@ -29,6 +34,7 @@ import io.stargate.sgv2.jsonapi.api.request.token.PrincipalTokenResolver;
 import io.stargate.sgv2.jsonapi.api.security.McpOAuthMetadata;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeatures;
+import io.stargate.sgv2.jsonapi.config.feature.FeaturesConfig;
 import io.stargate.sgv2.jsonapi.metrics.JsonProcessingMetricsReporter;
 import io.stargate.sgv2.jsonapi.service.cqldriver.CQLSessionCache;
 import io.stargate.sgv2.jsonapi.service.cqldriver.CqlSessionCacheSupplier;
@@ -50,6 +56,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 
 /**
  * Tests for the command context of an MCP tool call. Each call gets one context, and that context
@@ -206,6 +213,58 @@ class McpResourceTest {
     assertThat(keyspaceContext.requestContext()).isSameAs(lookupRequest.getValue());
   }
 
+  @Test
+  void runTableCommandReturnsCommandResultNotToolResponse() {
+    var result = runTableCommand(true, false);
+
+    assertThat(result.errors()).isEmpty();
+    verify(commandProcessor).processCommand(any(), any());
+  }
+
+  @Test
+  void runTableCommandReportsDisabledFeature() {
+    var result = runTableCommand(false, false);
+
+    assertThat(result.errors()).hasSize(1);
+    assertThat(result.errors().get(0).errorCode()).isEqualTo("MCP_FEATURE_NOT_ENABLED");
+    verifyNoInteractions(commandProcessor);
+  }
+
+  @Test
+  void runTableCommandForwardsForceRefresh() {
+    runTableCommand(true, true);
+
+    verify(schemaObjectCache).getTableBased(any(), any(), any(), eq(true));
+  }
+
+  /**
+   * Runs a table command through {@link McpResource#runTableCommand} with the MCP feature switched
+   * on or off by the request header, and waits for the result.
+   */
+  private CommandResult runTableCommand(boolean mcpEnabled, boolean forceSchemaRefresh) {
+    var commandConfig = mock(CommandConfig.class);
+    when(commandConfig.get(FeaturesConfig.class)).thenReturn(Map::of);
+    try (MockedStatic<ConfigPreLoader> configPreLoader = mockStatic(ConfigPreLoader.class)) {
+      configPreLoader.when(ConfigPreLoader::getPreLoadOrEmpty).thenReturn(commandConfig);
+      doReturn(Uni.createFrom().item(TEST_CONSTANTS.COLLECTION_SCHEMA_OBJECT))
+          .when(schemaObjectCache)
+          .getTableBased(any(), any(), any(), eq(forceSchemaRefresh));
+      when(commandProcessor.processCommand(any(), any())).thenReturn(Uni.createFrom().item(OK));
+      var tableCommand = mock(CollectionCommand.class);
+      when(tableCommand.commandName()).thenReturn(CommandName.FIND);
+
+      return mcpResource(mcpEnabled)
+          .runTableCommand(
+              TEST_CONSTANTS.KEYSPACE_NAME,
+              TEST_CONSTANTS.COLLECTION_NAME,
+              tableCommand,
+              ApiFeature.MCP,
+              forceSchemaRefresh)
+          .await()
+          .atMost(TIMEOUT);
+    }
+  }
+
   /** Runs one tool call with {@link #context} and {@link #command} and waits for the response. */
   private ToolResponse callTool() {
     return mcpResource()
@@ -231,7 +290,13 @@ class McpResourceTest {
 
   /** An {@link McpResource} with enough of an HTTP request to build a real request context. */
   private McpResource mcpResource() {
+    return mcpResource(false);
+  }
+
+  /** As {@link #mcpResource()}, with the MCP feature header set on the request. */
+  private McpResource mcpResource(boolean mcpEnabled) {
     var headers = mock(MultiMap.class);
+    when(headers.get(ApiFeature.MCP.httpHeaderName())).thenReturn(String.valueOf(mcpEnabled));
     var httpRequest = mock(HttpServerRequest.class);
     when(httpRequest.headers()).thenReturn(headers);
     var routingContext = mock(RoutingContext.class);
