@@ -132,8 +132,11 @@ that service is integrated.
 The server creates the table only when all three `vectorize` properties are set; otherwise memory
 calls that need the table return `MCP_MEMORY_NOT_CONFIGURED`. For Astra, `nvidia`, `NV-Embed-QA` and
 `1024` need no API key. The commented example in `application.yaml` shows the same values. Changing
-them later does not change a table that already exists. With OAuth, add the memory resource URL
-to `mp.jwt.verify.audiences`, as described in the MCP guide.
+them later does not change a table that already exists. With OAuth, the memory endpoint publishes
+its challenge and metadata only when `stargate.feature.flags.mcp-memory` is `true` in server
+configuration, independent of `stargate.feature.flags.mcp`. With a fixed public base URL, the server
+then refuses to start unless `mp.jwt.verify.audiences` lists the memory resource URL, as described
+in the MCP guide.
 
 ## MCP browser Origin configuration
 *Configuration for browser access to the MCP endpoints, enforced by [McpOriginFilter.java](src/main/java/io/stargate/sgv2/jsonapi/api/v1/mcp/McpOriginFilter.java).*

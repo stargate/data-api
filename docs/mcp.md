@@ -103,7 +103,7 @@ The Data API can also serve long-term memory for agents. Memory is a separate MC
 
 ### Enable it
 
-Memory is off by default. Enable it with `stargate.feature.flags.mcp-memory=true`, or send `Feature-Flag-mcp-memory` with value `true` when the server has no configured override. This flag alone gates the memory tools. The `mcp` flag does not enable them, and the memory flag does not enable the `/v1/mcp` tools. With OAuth, the endpoint's metadata is still published only when `mcp` is enabled in server configuration (see the OAuth section above).
+Memory is off by default. Enable it with `stargate.feature.flags.mcp-memory=true`, or send `Feature-Flag-mcp-memory` with value `true` when the server has no configured override. This flag alone gates the memory tools. The `mcp` flag does not enable them, and the memory flag does not enable the `/v1/mcp` tools. With OAuth, each endpoint publishes its challenge and metadata only when its own flag is enabled in server configuration: `mcp` for `/v1/mcp` and `mcp-memory` for `/v1/mcp/memory` (see [OAuth deployments](#oauth-deployments) below).
 
 Memory needs an embedding provider, because the server embeds text for you and clients never handle vectors. Set all three keys. For Astra, using the NVIDIA model that needs no API key:
 
@@ -174,13 +174,15 @@ If the keyspace already has a table or collection named `agent_memory` that is n
 
 ### OAuth deployments
 
-The memory endpoint is its own protected resource, with its own challenge and metadata. Its resource URL is the public base URL plus the endpoint path, and its metadata is served at `/.well-known/oauth-protected-resource/v1/mcp/memory`. A memory token must carry exactly that URL as its sole audience. Add it to the allowed audiences next to the `/v1/mcp` one, or the server rejects every memory token with HTTP 401:
+The memory endpoint is its own protected resource, with its own challenge and metadata. Its resource URL is the public base URL plus the endpoint path, and its metadata is served at `/.well-known/oauth-protected-resource/v1/mcp/memory`. A memory token must carry exactly that URL as its sole audience, and a token for one endpoint is rejected on the other with HTTP 401. List each published resource in the allowed audiences:
 
 ```properties
 mp.jwt.verify.audiences=https://api.example.com/v1/mcp,https://api.example.com/v1/mcp/memory
 ```
 
-The server logs a warning at startup when a fixed public base URL is set and the memory resource is missing from `mp.jwt.verify.audiences`. It still starts, so a deployment that serves only `/v1/mcp` keeps working. With `stargate.mcp.auth.public-host-suffix`, each request host is its own resource as described above, and the memory endpoint follows the same rule at its own path.
+Publication is decided per endpoint from server configuration. The memory endpoint publishes its challenge and metadata only when `stargate.feature.flags.mcp-memory=true`, whether or not `mcp` is enabled, and `/v1/mcp` only when `stargate.feature.flags.mcp=true`. An endpoint that is not published answers unauthenticated requests with HTTP 401 and no `resource_metadata`, and its metadata path returns 404. While either endpoint is published, the server URL and a public base URL or host suffix are required. With a fixed public base URL, the server refuses to start when a published endpoint's resource is missing from `mp.jwt.verify.audiences`, and the error names the missing resource. A deployment that serves only `/v1/mcp` leaves `mcp-memory` off and needs no memory audience. With `stargate.mcp.auth.public-host-suffix`, each request host is its own resource as described above, and the memory endpoint follows the same rule at its own path.
+
+OAuth also requires the memory endpoint to have a dedicated path below the HTTP root that differs from the `/v1/mcp` path. Outside OAuth, a memory path outside the HTTP root stops startup with an error naming `quarkus.mcp.server.memory.http.root-path`.
 
 ### Memory error codes
 
