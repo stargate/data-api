@@ -9,7 +9,11 @@ import com.datastax.oss.driver.internal.core.metadata.schema.DefaultIndexMetadat
 import com.datastax.oss.driver.internal.core.metadata.schema.DefaultTableMetadata;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import io.stargate.sgv2.jsonapi.config.constants.SchemaConstants;
+import io.stargate.sgv2.jsonapi.service.cqldriver.executor.TableExtensions;
 import io.stargate.sgv2.jsonapi.service.schema.tables.ApiIndexFunction;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.UUID;
 
@@ -68,6 +72,33 @@ public class TableMetadataTestData extends TestDataSuplier {
             Map.entry(names.COL_REGULAR_2, DataTypes.DURATION)),
         ImmutableMap.of(),
         ImmutableMap.of());
+  }
+
+  /** A key and an indexed vector column of dimension 3 that has a vectorize definition. */
+  public TableMetadata keyAndVectorizeVector() {
+    var vectorizeConfig =
+        "{\"%s\": {\"provider\": \"openai\", \"modelName\": \"text-embedding-3-small\"}}"
+            .formatted(names.CQL_VECTOR_COLUMN.asInternal());
+    var extensions =
+        ImmutableMap.of(
+            SchemaConstants.MetadataFieldsNames.VECTORIZE_CONFIG,
+            ByteBuffer.wrap(vectorizeConfig.getBytes(StandardCharsets.UTF_8)));
+
+    return new DefaultTableMetadata(
+        names.KEYSPACE_NAME,
+        names.TABLE_NAME,
+        UUID.randomUUID(),
+        false,
+        false,
+        ImmutableList.of(columnMetadata(names.COL_PARTITION_KEY_1, DataTypes.TEXT)),
+        ImmutableMap.of(),
+        columnMap(
+            Map.entry(names.COL_PARTITION_KEY_1, DataTypes.TEXT),
+            Map.entry(names.CQL_VECTOR_COLUMN, DataTypes.vectorOf(DataTypes.FLOAT, 3))),
+        ImmutableMap.of(TableExtensions.TABLE_OPTIONS_EXTENSION_KEY, extensions),
+        ImmutableMap.of(
+            names.CQL_VECTOR_COLUMN_INDEX,
+            indexMetadata(names.CQL_VECTOR_COLUMN_INDEX, names.CQL_VECTOR_COLUMN)));
   }
 
   public TableMetadata table2PK3Clustering1Index() {
