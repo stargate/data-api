@@ -56,6 +56,15 @@ class McpEndpointConfigSourceFactoryTest {
   }
 
   @Test
+  void derivedMemoryPathIsOutsideTheMemoryConfigPrefix() {
+    // A derived property under stargate.jsonapi.mcp.memory would have to be declared on
+    // McpMemoryConfig, which would then offer it as a setting.
+    assertThat(McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
+        .isEqualTo("stargate.jsonapi.mcp.memory-endpoint-path")
+        .doesNotStartWith("stargate.jsonapi.mcp.memory.");
+  }
+
+  @Test
   void memoryPathIsAuthenticated() {
     var config =
         config(
