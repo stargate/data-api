@@ -113,7 +113,10 @@ public class McpOAuthMetadata {
     }
     this.memoryMetadataPath =
         memoryEndpointPath
-            .map(path -> McpEndpointConfigSourceFactory.memoryMetadataPath(metadataPath, path))
+            .map(
+                path ->
+                    McpEndpointConfigSourceFactory.metadataPathFor(
+                        metadataPath, path, McpEndpointConfigSourceFactory.MEMORY_ROOT_PATH))
             .orElse(null);
     // The audience check must hold whenever a Bearer token can reach MCP, and a request header can
     // enable MCP when server configuration leaves the feature undefined.
