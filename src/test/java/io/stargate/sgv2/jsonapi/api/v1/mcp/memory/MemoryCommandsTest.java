@@ -125,6 +125,15 @@ class MemoryCommandsTest {
   }
 
   @Test
+  void listContinuesFromAPageState() throws Exception {
+    JsonNode body = MemoryCommands.list("n", 20, "page-2").get("find");
+
+    assertThat(body.get("options")).isEqualTo(json("{\"limit\":20,\"pageState\":\"page-2\"}"));
+    assertThat(body.get("filter")).isEqualTo(json("{\"namespace\":\"n\"}"));
+    assertThat(MemoryCommands.list("n", 20, null)).isEqualTo(MemoryCommands.list("n", 20));
+  }
+
+  @Test
   void findByKeyFiltersBothKeyColumns() throws Exception {
     JsonNode body = MemoryCommands.findByKey("n", ID).get("findOne");
 
@@ -174,6 +183,7 @@ class MemoryCommandsTest {
     tableCommands.add(MemoryCommands.search("n", "q", 5, Map.of("k", "v")));
     tableCommands.add(MemoryCommands.search("n", "q", 5, null));
     tableCommands.add(MemoryCommands.list("n", 20));
+    tableCommands.add(MemoryCommands.list("n", 20, "page-2"));
     tableCommands.add(MemoryCommands.findByKey("n", ID));
     tableCommands.add(MemoryCommands.update("n", ID, "c", null, NOW));
     tableCommands.add(MemoryCommands.update("n", ID, null, Map.of("a", "b"), NOW));

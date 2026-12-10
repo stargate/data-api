@@ -117,10 +117,22 @@ public final class MemoryCommands {
 
   /** Newest first, courtesy of the table's clustering order; no sort needed. */
   public static ObjectNode list(String namespace, int limit) {
+    return list(namespace, limit, null);
+  }
+
+  /**
+   * The same read as {@link #list(String, int)}, continuing from {@code pageState}, the {@code
+   * nextPageState} of the previous page; null reads the first page.
+   */
+  public static ObjectNode list(String namespace, int limit, @Nullable String pageState) {
     ObjectNode body = F.objectNode();
     body.set("filter", F.objectNode().put(NAMESPACE, namespace));
     body.set("projection", readProjection());
-    body.set("options", F.objectNode().put("limit", limit));
+    ObjectNode options = F.objectNode().put("limit", limit);
+    if (pageState != null) {
+      options.put("pageState", pageState);
+    }
+    body.set("options", options);
     return wrap("find", body);
   }
 

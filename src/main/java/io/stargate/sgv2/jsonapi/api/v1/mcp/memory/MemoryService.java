@@ -21,6 +21,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -126,7 +127,7 @@ public class MemoryService {
     if (limit < 1 || limit > MAX_LIMIT) {
       return invalid("limit must be between 1 and " + MAX_LIMIT);
     }
-    return read(ks, MemoryCommands.list(ns, limit));
+    return listPages(ks, ns, limit, null, new ArrayList<>());
   }
 
   public Uni<ToolResponse> update(
@@ -203,13 +204,35 @@ public class MemoryService {
   }
 
   /**
-   * Runs a search or list command and maps its rows to memories. It never creates the table: when
-   * the table does not exist there are no memories.
+   * Reads the newest {@code limit} memories of a namespace. One table read returns at most one
+   * database page, so this follows {@code nextPageState} until it has {@code limit} memories or
+   * there is no next page. It never creates the table: when the table does not exist there are no
+   * memories.
    */
-  private Uni<ToolResponse> read(String keyspace, ObjectNode command) {
-    return tableCommand(keyspace, command, false)
-        .map(
-            result -> isTableMissing(result) ? noMemories() : memories(classify(keyspace, result)));
+  private Uni<ToolResponse> listPages(
+      String keyspace,
+      String namespace,
+      int limit,
+      String pageState,
+      List<MemoryRecord> collected) {
+    return tableCommand(keyspace, MemoryCommands.list(namespace, limit, pageState), false)
+        .flatMap(
+            result -> {
+              if (isTableMissing(result)) {
+                return Uni.createFrom().item(memories(collected));
+              }
+              Outcome o = classify(keyspace, result);
+              if (o.failure() != null) {
+                return Uni.createFrom().item(o.failure());
+              }
+              collected.addAll(MemoryResults.records(result));
+              Optional<String> next = nextPageState(result);
+              if (collected.size() >= limit || next.isEmpty()) {
+                return Uni.createFrom()
+                    .item(memories(collected.subList(0, Math.min(limit, collected.size()))));
+              }
+              return listPages(keyspace, namespace, limit, next.get(), collected);
+            });
   }
 
   /**
@@ -375,7 +398,17 @@ public class MemoryService {
   }
 
   private static ToolResponse noMemories() {
-    return MemoryResults.success(Map.of("memories", List.of()));
+    return memories(List.of());
+  }
+
+  private static ToolResponse memories(List<MemoryRecord> records) {
+    return MemoryResults.success(Map.of("memories", records));
+  }
+
+  private static Optional<String> nextPageState(CommandResult result) {
+    return result.data() instanceof ResponseData.MultiResponseData multi
+        ? Optional.ofNullable(multi.nextPageState()).filter(state -> !state.isBlank())
+        : Optional.empty();
   }
 
   private static ToolResponse notFound(String namespace, UUID id) {

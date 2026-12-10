@@ -186,6 +186,28 @@ class McpMemoryToolsIntegrationTest extends McpMemoryTestSupport {
   }
 
   @Test
+  void listReadsPastOneDatabasePage() {
+    // The table read page holds 50 rows, so 55 memories span two pages.
+    String ns = randomName("ns_");
+    List<String> stored = new ArrayList<>();
+    for (int i = 0; i < 55; i++) {
+      stored.add(store(sharedKeyspace, ns, content(i % SAMPLE_VECTORIZE_CONTENTS.size())));
+    }
+    List<String> newestFirst = new ArrayList<>(stored);
+    java.util.Collections.reverse(newestFirst);
+
+    var all =
+        ok(call("list_memories", args("keyspace", sharedKeyspace, "namespace", ns, "limit", 55)))
+            .getJsonArray("memories");
+    assertThat(ids(all)).containsExactlyElementsOf(newestFirst);
+
+    var newest =
+        ok(call("list_memories", args("keyspace", sharedKeyspace, "namespace", ns, "limit", 20)))
+            .getJsonArray("memories");
+    assertThat(ids(newest)).containsExactlyElementsOf(newestFirst.subList(0, 20));
+  }
+
+  @Test
   void namespacesAreSeparate() {
     String nsA = randomName("a_");
     String nsB = randomName("b_");
