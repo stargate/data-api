@@ -411,6 +411,12 @@ request-errors:
       No memory ${memoryId} exists in namespace ${namespace}.
 
   - scope: DOCUMENT
+    code: MCP_MEMORY_ARGUMENT_NOT_SUPPORTED
+    title: MCP memory argument not supported
+    body: |-
+      The '${tool}' tool does not support the '${argument}' argument: ${detail}
+
+  - scope: DOCUMENT
     code: MCP_MEMORY_INVALID_ARGUMENT
     title: Invalid MCP memory argument
     body: |-
