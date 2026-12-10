@@ -231,6 +231,39 @@ class McpResourceTest {
   }
 
   @Test
+  void runTableCommandReportsDisabledMemoryFeature() {
+    // The request enables MCP but not MCP_MEMORY, so only the memory feature check fails.
+    var result = runTableCommand(true, false, ApiFeature.MCP_MEMORY);
+
+    assertThat(result.errors()).hasSize(1);
+    assertThat(result.errors().get(0).errorCode()).isEqualTo("MCP_MEMORY_FEATURE_NOT_ENABLED");
+    verifyNoInteractions(commandProcessor);
+  }
+
+  @Test
+  void runKeyspaceCommandReportsDisabledMemoryFeature() {
+    var commandConfig = mock(CommandConfig.class);
+    when(commandConfig.get(FeaturesConfig.class)).thenReturn(Map::of);
+    try (MockedStatic<ConfigPreLoader> configPreLoader = mockStatic(ConfigPreLoader.class)) {
+      configPreLoader.when(ConfigPreLoader::getPreLoadOrEmpty).thenReturn(commandConfig);
+      when(schemaObjectCache.getKeyspace(any(), any(), any(), eq(true)))
+          .thenReturn(Uni.createFrom().item(TEST_CONSTANTS.KEYSPACE_SCHEMA_OBJECT));
+
+      // The request enables MCP but not MCP_MEMORY, so only the memory feature check fails.
+      var result =
+          mcpResource(true)
+              .runKeyspaceCommand(
+                  TEST_CONSTANTS.KEYSPACE_NAME, keyspaceCommand(), ApiFeature.MCP_MEMORY)
+              .await()
+              .atMost(TIMEOUT);
+
+      assertThat(result.errors()).hasSize(1);
+      assertThat(result.errors().get(0).errorCode()).isEqualTo("MCP_MEMORY_FEATURE_NOT_ENABLED");
+      verifyNoInteractions(commandProcessor);
+    }
+  }
+
+  @Test
   void runTableCommandForwardsForceRefresh() {
     runTableCommand(true, true);
 
@@ -242,6 +275,11 @@ class McpResourceTest {
    * on or off by the request header, and waits for the result.
    */
   private CommandResult runTableCommand(boolean mcpEnabled, boolean forceSchemaRefresh) {
+    return runTableCommand(mcpEnabled, forceSchemaRefresh, ApiFeature.MCP);
+  }
+
+  private CommandResult runTableCommand(
+      boolean mcpEnabled, boolean forceSchemaRefresh, ApiFeature requiredFeature) {
     var commandConfig = mock(CommandConfig.class);
     when(commandConfig.get(FeaturesConfig.class)).thenReturn(Map::of);
     try (MockedStatic<ConfigPreLoader> configPreLoader = mockStatic(ConfigPreLoader.class)) {
@@ -258,7 +296,7 @@ class McpResourceTest {
               TEST_CONSTANTS.KEYSPACE_NAME,
               TEST_CONSTANTS.COLLECTION_NAME,
               tableCommand,
-              ApiFeature.MCP,
+              requiredFeature,
               forceSchemaRefresh)
           .await()
           .atMost(TIMEOUT);

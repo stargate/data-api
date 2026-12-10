@@ -20,6 +20,9 @@ public class DocumentException extends RequestException {
 
     LEXICAL_CONTENT_TOO_LONG,
 
+    MCP_MEMORY_INVALID_ARGUMENT,
+    MCP_MEMORY_NOT_FOUND,
+
     INVALID_COLUMN_VALUES,
     INVALID_VECTORIZE_VALUE_TYPE, // converted from ErrorCodeV1
     INVALID_VECTOR_LENGTH, // copy from V1 VECTOR_SIZE_MISMATCH("Length of vector parameter

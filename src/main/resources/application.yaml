@@ -29,6 +29,16 @@ stargate:
     flags:  # Ok to leave out features that have no default value (enabled or disabled)
       lexical:
 
+  # MCP agent-memory embedding settings, see io.stargate.sgv2.jsonapi.config.McpMemoryConfig.
+  # Example for Astra (leave unset elsewhere; memory setup then fails with MCP_MEMORY_NOT_CONFIGURED):
+  # jsonapi:
+  #   mcp:
+  #     memory:
+  #       vectorize:
+  #         provider: nvidia
+  #         model-name: NV-Embed-QA
+  #         dimension: 1024
+
   # custom grpc settings
   grpc:
 

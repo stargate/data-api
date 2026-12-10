@@ -386,6 +386,7 @@ public class McpResource {
   private static APIException featureNotEnabled(ApiFeature feature) {
     return switch (feature) {
       case MCP -> SchemaException.Code.MCP_FEATURE_NOT_ENABLED.get();
+      case MCP_MEMORY -> SchemaException.Code.MCP_MEMORY_FEATURE_NOT_ENABLED.get();
       default ->
           throw new IllegalArgumentException("No MCP feature-not-enabled error for " + feature);
     };
