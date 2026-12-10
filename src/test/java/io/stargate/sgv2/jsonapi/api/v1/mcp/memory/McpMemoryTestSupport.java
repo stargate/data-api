@@ -6,6 +6,7 @@ import io.quarkiverse.mcp.server.TextContent;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.quarkiverse.mcp.server.test.McpAssured;
 import io.quarkiverse.mcp.server.test.McpAssured.McpStreamableTestClient;
+import io.stargate.sgv2.jsonapi.api.model.command.CommandName;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.McpIntegrationTestBase;
 import io.stargate.sgv2.jsonapi.service.embedding.operation.test.CustomITEmbeddingProvider;
 import io.vertx.core.MultiMap;
@@ -97,6 +98,17 @@ abstract class McpMemoryTestSupport extends McpIntegrationTestBase {
   protected static JsonObject structured(ToolResponse response) {
     assertThat(response.structuredContent()).isNotNull();
     return (JsonObject) response.structuredContent();
+  }
+
+  /** Asserts, through the default MCP server, that the keyspace has no {@code agent_memory}. */
+  protected void assertNoMemoryTable(String keyspace) {
+    callToolAndAssert(
+        CommandName.Names.LIST_TABLES,
+        Map.of("keyspace", keyspace),
+        assertStatusOnlyWithJson(
+            status ->
+                assertThat(status.getJsonArray("tables").getList())
+                    .doesNotContain(MemoryCommands.TABLE)));
   }
 
   /** The one text content item parses to the structured content. */

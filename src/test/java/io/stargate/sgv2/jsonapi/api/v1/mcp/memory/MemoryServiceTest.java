@@ -17,6 +17,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.uuid.Generators;
+import io.quarkiverse.mcp.server.TextContent;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.smallrye.mutiny.Uni;
 import io.stargate.sgv2.jsonapi.api.model.command.CollectionCommand;
@@ -447,6 +448,75 @@ class MemoryServiceTest {
     assertThat(response.isError()).isFalse();
     assertThat(MAPPER.valueToTree(response.structuredContent()).at("/memories/0/content").asText())
         .isEqualTo("c");
+  }
+
+  /** Asserts the response is {@code {"memories": []}} in both its structured and text content. */
+  private static void assertNoMemories(ToolResponse response) {
+    assertThat(response.isError()).as("%s", response.structuredContent()).isFalse();
+    assertThat(MAPPER.<JsonNode>valueToTree(response.structuredContent()).toString())
+        .isEqualTo("{\"memories\":[]}");
+    assertThat(response.content()).hasSize(1);
+    assertThat(((TextContent) response.content().get(0)).text()).isEqualTo("{\"memories\":[]}");
+  }
+
+  private void verifyNoDdl() {
+    verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
+    verify(runner, never())
+        .runTableCommand(
+            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean());
+    verify(runner, never())
+        .runTableCommand(
+            anyString(), anyString(), isA(CreateTextIndexCommand.class), any(), anyBoolean());
+    verify(runner, never())
+        .runTableCommand(
+            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean());
+  }
+
+  @Test
+  void searchOnMissingTableReturnsNoMemoriesWithoutDdl() {
+    tableCommandsReturn(tableMissing());
+    keyspaceCommandsReturn(ok());
+
+    assertNoMemories(await(service.search(null, null, "hello", 5, null)));
+    verifyNoDdl();
+  }
+
+  @Test
+  void listOnMissingTableReturnsNoMemoriesWithoutDdl() {
+    tableCommandsReturn(tableMissing());
+    keyspaceCommandsReturn(ok());
+
+    assertNoMemories(await(service.list(null, null, 10)));
+    verifyNoDdl();
+  }
+
+  @Test
+  void updateOnMissingTableIsNotFoundWithoutDdl() {
+    tableCommandsReturn(tableMissing());
+    keyspaceCommandsReturn(ok());
+
+    ToolResponse response = await(service.update(null, "ns", newId(), "new", null));
+
+    assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_NOT_FOUND");
+    assertThat(errorMessage(response)).contains("ns");
+    verifyNoDdl();
+    verify(runner, never())
+        .runTableCommand(
+            anyString(), anyString(), isA(UpdateOneCommand.class), any(), anyBoolean());
+  }
+
+  @Test
+  void deleteOnMissingTableIsNotFoundWithoutDdl() {
+    tableCommandsReturn(tableMissing());
+    keyspaceCommandsReturn(ok());
+
+    ToolResponse response = await(service.delete(null, "ns", newId()));
+
+    assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_NOT_FOUND");
+    verifyNoDdl();
+    verify(runner, never())
+        .runTableCommand(
+            anyString(), anyString(), isA(DeleteOneCommand.class), any(), anyBoolean());
   }
 
   @Test

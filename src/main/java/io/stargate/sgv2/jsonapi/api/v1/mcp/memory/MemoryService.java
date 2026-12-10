@@ -29,10 +29,12 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
- * Runs the agent-memory operations against the server-managed {@code agent_memory} table. The table
- * is created on first use: when a command fails because the table does not exist, the service runs
- * the setup commands once and retries the original command once. Updates and deletes read the row
- * first, so they never upsert and an unknown id is reported as not found.
+ * Runs the agent-memory operations against the server-managed {@code agent_memory} table. Only
+ * {@code store_memory} creates the table: when its insert fails because the table does not exist,
+ * the service runs the setup commands once and retries the insert once. The other tools never run
+ * setup; on a missing table, searches and lists return no memories, and updates and deletes report
+ * the memory as not found. Updates and deletes read the row first, so they never upsert and an
+ * unknown id is reported as not found.
  *
  * <p>Only {@link CommandResult#errors()} is inspected. A failed {@link Uni} from the command runner
  * (for example an OAuth scope failure) is never recovered, so it reaches the MCP transport as is.
@@ -83,7 +85,7 @@ public class MemoryService {
     }
     UUID id = UUID_V7_GENERATOR.generate();
     Instant now = now();
-    return run(ks, MemoryCommands.insert(ns, id, content, metadata, now))
+    return runWithSetup(ks, MemoryCommands.insert(ns, id, content, metadata, now))
         .map(
             o ->
                 o.failure() != null
@@ -111,7 +113,7 @@ public class MemoryService {
     if (topK < 1 || topK > MAX_TOP_K) {
       return invalid("top_k must be between 1 and " + MAX_TOP_K);
     }
-    return run(ks, MemoryCommands.search(ns, query, topK, metadata)).map(this::memories);
+    return read(ks, MemoryCommands.search(ns, query, topK, metadata));
   }
 
   public Uni<ToolResponse> list(String keyspace, String namespace, int limit) {
@@ -123,7 +125,7 @@ public class MemoryService {
     if (limit < 1 || limit > MAX_LIMIT) {
       return invalid("limit must be between 1 and " + MAX_LIMIT);
     }
-    return run(ks, MemoryCommands.list(ns, limit)).map(this::memories);
+    return read(ks, MemoryCommands.list(ns, limit));
   }
 
   public Uni<ToolResponse> update(
@@ -153,7 +155,8 @@ public class MemoryService {
         ns,
         id.get(),
         () ->
-            run(ks, MemoryCommands.update(ns, id.get(), content, metadata, now))
+            tableCommand(ks, MemoryCommands.update(ns, id.get(), content, metadata, now), false)
+                .map(r -> classify(ks, r))
                 .map(
                     o ->
                         o.failure() != null
@@ -183,7 +186,8 @@ public class MemoryService {
         ns,
         id.get(),
         () ->
-            run(ks, MemoryCommands.delete(ns, id.get()))
+            tableCommand(ks, MemoryCommands.delete(ns, id.get()), false)
+                .map(r -> classify(ks, r))
                 .map(
                     o -> {
                       if (o.failure() != null) {
@@ -197,32 +201,45 @@ public class MemoryService {
                     }));
   }
 
-  /** Looks the row up first; runs {@code next} only when it exists. */
+  /**
+   * Runs a search or list command and maps its rows to memories. It never creates the table: when
+   * the table does not exist there are no memories.
+   */
+  private Uni<ToolResponse> read(String keyspace, ObjectNode command) {
+    return tableCommand(keyspace, command, false)
+        .map(
+            result -> isTableMissing(result) ? noMemories() : memories(classify(keyspace, result)));
+  }
+
+  /**
+   * Looks the row up first; runs {@code next} only when it exists. A missing table means the row
+   * does not exist, so it is reported as not found without creating the table.
+   */
   private Uni<ToolResponse> readThen(
       String keyspace, String namespace, UUID id, Supplier<Uni<ToolResponse>> next) {
-    return run(keyspace, MemoryCommands.findByKey(namespace, id))
+    return tableCommand(keyspace, MemoryCommands.findByKey(namespace, id), false)
         .flatMap(
-            o -> {
+            result -> {
+              if (isTableMissing(result)) {
+                return Uni.createFrom().item(notFound(namespace, id));
+              }
+              Outcome o = classify(keyspace, result);
               if (o.failure() != null) {
                 return Uni.createFrom().item(o.failure());
               }
               if (!found(o.result())) {
-                return Uni.createFrom()
-                    .item(
-                        MemoryResults.error(
-                            DocumentException.Code.MCP_MEMORY_NOT_FOUND.get(
-                                "memoryId", id.toString(), "namespace", namespace)));
+                return Uni.createFrom().item(notFound(namespace, id));
               }
               return next.get();
             });
   }
 
   /** Runs a table command, creating the table on first use and retrying once. */
-  private Uni<Outcome> run(String keyspace, ObjectNode command) {
+  private Uni<Outcome> runWithSetup(String keyspace, ObjectNode command) {
     return tableCommand(keyspace, command, false)
         .flatMap(
             first -> {
-              if (!TABLE_MISSING.equals(MemoryResults.firstErrorCode(first).orElse(null))) {
+              if (!isTableMissing(first)) {
                 return Uni.createFrom().item(classify(keyspace, first));
               }
               return setup(keyspace)
@@ -313,6 +330,20 @@ public class MemoryService {
       return outcome.failure();
     }
     return MemoryResults.success(Map.of("memories", MemoryResults.records(outcome.result())));
+  }
+
+  private static ToolResponse noMemories() {
+    return MemoryResults.success(Map.of("memories", List.of()));
+  }
+
+  private static ToolResponse notFound(String namespace, UUID id) {
+    return MemoryResults.error(
+        DocumentException.Code.MCP_MEMORY_NOT_FOUND.get(
+            "memoryId", id.toString(), "namespace", namespace));
+  }
+
+  private static boolean isTableMissing(CommandResult result) {
+    return TABLE_MISSING.equals(MemoryResults.firstErrorCode(result).orElse(null));
   }
 
   private static boolean found(CommandResult result) {
