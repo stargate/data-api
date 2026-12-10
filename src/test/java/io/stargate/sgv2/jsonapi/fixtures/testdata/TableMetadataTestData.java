@@ -14,6 +14,7 @@ import io.stargate.sgv2.jsonapi.service.cqldriver.executor.TableExtensions;
 import io.stargate.sgv2.jsonapi.service.schema.tables.ApiIndexFunction;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -90,7 +91,7 @@ public class TableMetadataTestData extends TestDataSuplier {
         UUID.randomUUID(),
         false,
         false,
-        ImmutableList.of(columnMetadata(names.COL_PARTITION_KEY_1, DataTypes.TEXT)),
+        List.of(columnMetadata(names.COL_PARTITION_KEY_1, DataTypes.TEXT)),
         ImmutableMap.of(),
         columnMap(
             Map.entry(names.COL_PARTITION_KEY_1, DataTypes.TEXT),

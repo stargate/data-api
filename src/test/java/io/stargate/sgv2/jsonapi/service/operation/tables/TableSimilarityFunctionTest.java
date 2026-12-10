@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.datastax.oss.driver.api.core.CqlIdentifier;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandContext;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.FindOneAndDeleteCommand;
@@ -22,14 +23,15 @@ class TableSimilarityFunctionTest {
 
   private static final float[] VECTOR = {0.1f, 0.2f, 0.3f};
 
+  private static final JsonNode TEXT_TO_EMBED = JsonNodeFactory.instance.textNode("text to embed");
+
   private final TableSchemaObject table = TEST_DATA.schemaObject().tableWithVectorizeVector();
   private final CommandContext<TableSchemaObject> ctx =
       TEST_DATA.commandContext().tableSchemaObjectCommandContext(table);
 
   @Test
   void vectorizeSortUsesVectorEmbeddedAfterResolve() {
-    var orderBy =
-        TEST_DATA.annSort().annOrderBy(table, JsonNodeFactory.instance.textNode("text to embed"));
+    var orderBy = TEST_DATA.annSort().annOrderBy(table, TEXT_TO_EMBED);
     assertThat(orderBy.sortVector().state()).isEqualTo(NamedValue.NamedValueState.DEFERRED);
 
     var similarityFunction = TableSimilarityFunction.from(ctx, findOne(true), orderBy);
@@ -54,8 +56,7 @@ class TableSimilarityFunctionTest {
 
   @Test
   void noSimilarityWhenNotRequested() {
-    var orderBy =
-        TEST_DATA.annSort().annOrderBy(table, JsonNodeFactory.instance.textNode("text to embed"));
+    var orderBy = TEST_DATA.annSort().annOrderBy(table, TEXT_TO_EMBED);
 
     var similarityFunction = TableSimilarityFunction.from(ctx, findOne(false), orderBy);
 
@@ -72,8 +73,7 @@ class TableSimilarityFunctionTest {
 
   @Test
   void noSimilarityForCommandWithoutVectorSort() {
-    var orderBy =
-        TEST_DATA.annSort().annOrderBy(table, JsonNodeFactory.instance.textNode("text to embed"));
+    var orderBy = TEST_DATA.annSort().annOrderBy(table, TEXT_TO_EMBED);
 
     var similarityFunction =
         TableSimilarityFunction.from(ctx, new FindOneAndDeleteCommand(null, null, null), orderBy);
@@ -83,15 +83,15 @@ class TableSimilarityFunctionTest {
 
   @Test
   void annSortOnColumnWithoutVectorDefinitionFails() {
-    var orderBy =
-        TEST_DATA.annSort().annOrderBy(table, JsonNodeFactory.instance.textNode("text to embed"));
+    var orderBy = TEST_DATA.annSort().annOrderBy(table, TEXT_TO_EMBED);
     // a table with no vector columns, the resolver never builds an ANN sort for it
     var keyValueCtx =
         TEST_DATA
             .commandContext()
             .tableSchemaObjectCommandContext(TEST_DATA.schemaObject().keyValue());
+    var command = findOne(true);
 
-    assertThatThrownBy(() -> TableSimilarityFunction.from(keyValueCtx, findOne(true), orderBy))
+    assertThatThrownBy(() -> TableSimilarityFunction.from(keyValueCtx, command, orderBy))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage(
             "No vector column definition for ANN sort column: "

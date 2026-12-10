@@ -218,8 +218,7 @@ public class VectorizeTableIntegrationTest extends AbstractTableIntegrationTestB
 
   @ParameterizedTest
   @MethodSource("findCommandNames")
-  public void vectorizeSortIncludeSimilarity(CommandName commandName)
-      throws JsonProcessingException {
+  void vectorizeSortIncludeSimilarity(CommandName commandName) throws JsonProcessingException {
     // The row's vector is the embedding of the sort text, so the best match has a cosine
     // similarity of 1.
     var rowId = "rowId" + System.currentTimeMillis();
