@@ -79,6 +79,9 @@ public class MemoryService {
       String keyspace, String namespace, String content, Map<String, String> metadata) {
     String ks = keyspace(keyspace);
     String ns = namespace(namespace);
+    if (isBlank(ks)) {
+      return invalid("keyspace must not be blank");
+    }
     if (isBlank(ns)) {
       return invalid("namespace must not be blank");
     }
@@ -106,6 +109,9 @@ public class MemoryService {
       String keyspace, String namespace, String query, int topK, Map<String, String> metadata) {
     String ks = keyspace(keyspace);
     String ns = namespace(namespace);
+    if (isBlank(ks)) {
+      return invalid("keyspace must not be blank");
+    }
     if (isBlank(ns)) {
       return invalid("namespace must not be blank");
     }
@@ -121,6 +127,9 @@ public class MemoryService {
   public Uni<ToolResponse> list(String keyspace, String namespace, int limit) {
     String ks = keyspace(keyspace);
     String ns = namespace(namespace);
+    if (isBlank(ks)) {
+      return invalid("keyspace must not be blank");
+    }
     if (isBlank(ns)) {
       return invalid("namespace must not be blank");
     }
@@ -138,6 +147,9 @@ public class MemoryService {
       Map<String, String> metadata) {
     String ks = keyspace(keyspace);
     String ns = namespace(namespace);
+    if (isBlank(ks)) {
+      return invalid("keyspace must not be blank");
+    }
     if (isBlank(ns)) {
       return invalid("namespace must not be blank");
     }
@@ -176,6 +188,9 @@ public class MemoryService {
   public Uni<ToolResponse> delete(String keyspace, String namespace, String memoryId) {
     String ks = keyspace(keyspace);
     String ns = namespace(namespace);
+    if (isBlank(ks)) {
+      return invalid("keyspace must not be blank");
+    }
     if (isBlank(ns)) {
       return invalid("namespace must not be blank");
     }
