@@ -88,7 +88,7 @@ public class ReadDBTaskPageTest {
     // the embedding task supplies the vector after the command is resolved
     ((EmbeddingDeferredAction) sortVector.deferredAction()).onSuccess(VECTOR);
 
-    assertThat(resultFrom(accumulator).status().get(CommandStatus.SORT_VECTOR)).isEqualTo(VECTOR);
+    assertThat(resultFrom(accumulator).status()).containsEntry(CommandStatus.SORT_VECTOR, VECTOR);
   }
 
   @Test
@@ -100,7 +100,7 @@ public class ReadDBTaskPageTest {
         ReadDBTaskPage.accumulator(ctx)
             .mayReturnVector(findOne(true), new TableOrderByANNCqlClause(sortVector, 100));
 
-    assertThat(resultFrom(accumulator).status().get(CommandStatus.SORT_VECTOR)).isEqualTo(VECTOR);
+    assertThat(resultFrom(accumulator).status()).containsEntry(CommandStatus.SORT_VECTOR, VECTOR);
   }
 
   @Test

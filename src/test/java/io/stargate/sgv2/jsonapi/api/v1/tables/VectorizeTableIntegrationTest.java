@@ -191,7 +191,7 @@ public class VectorizeTableIntegrationTest extends AbstractTableIntegrationTestB
 
   @ParameterizedTest
   @MethodSource("findCommandNames")
-  public void vectorizeSortIncludeSortVector(CommandName commandName) {
+  void vectorizeSortIncludeSortVector(CommandName commandName) {
     var sort =
         ImmutableMap.<String, Object>of(
             VectorizeTableScenario.fieldName(
