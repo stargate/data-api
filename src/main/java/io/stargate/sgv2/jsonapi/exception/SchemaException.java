@@ -56,6 +56,10 @@ public class SchemaException extends RequestException {
     MISSING_PARTITION_COLUMNS,
 
     MCP_FEATURE_NOT_ENABLED,
+    MCP_MEMORY_FEATURE_NOT_ENABLED,
+    MCP_MEMORY_NOT_CONFIGURED,
+    MCP_MEMORY_SETUP_NOT_ALLOWED,
+    MCP_MEMORY_TABLE_INCOMPATIBLE,
 
     RERANKING_FEATURE_NOT_ENABLED, // legacy: converted from ErrorCodeV1
     RERANKING_SERVICE_TYPE_UNAVAILABLE, // legacy: converted from ErrorCodeV1

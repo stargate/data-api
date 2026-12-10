@@ -61,6 +61,16 @@ public enum ApiFeature {
   MCP("mcp", false),
 
   /**
+   * MCP agent-memory feature flag: if enabled, the API will expose the MCP memory tools.
+   *
+   * <p>If disabled, processing MCP memory commands will fail with {@link
+   * SchemaException.Code#MCP_MEMORY_FEATURE_NOT_ENABLED}.
+   *
+   * <p>Disabled by default.
+   */
+  MCP_MEMORY("mcp-memory", false),
+
+  /**
    * The request will return a trace of the processing that includes a message of the steps taken,
    * but excludes the data of the message which can be large.
    */
