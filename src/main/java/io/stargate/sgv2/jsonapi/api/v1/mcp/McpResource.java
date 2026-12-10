@@ -176,18 +176,22 @@ public class McpResource {
    */
   public Uni<ToolResponse> processCollectionCommand(
       String keyspace, String collection, CollectionCommand command) {
-    return runTableCommand(
-            keyspace, collection, command, ApiFeature.MCP, command.isForceSchemaRefresh())
+    return runSchemaObjectCommand(
+            keyspace, collection, command, ApiFeature.MCP, command.isForceSchemaRefresh(), false)
         .map(this::toToolResponse);
   }
 
   /**
-   * Run a table or collection command and return its {@link CommandResult}, so that one MCP tool
-   * call can chain several commands. This is fully asynchronous as it needs to resolve the
-   * SchemaObject dynamically from the SchemaCache and configure Vector search context if
-   * applicable, before delegating execution to the command processor. It applies everything {@link
-   * #processCommand} applies: request logging, the OAuth scope check, command validation, setup
-   * failure handling and closing the command context.
+   * Run a command on a table and return its {@link CommandResult}, so that one MCP tool call can
+   * chain several commands. This is fully asynchronous as it needs to resolve the SchemaObject
+   * dynamically from the SchemaCache and configure Vector search context if applicable, before
+   * delegating execution to the command processor. It applies everything {@link #processCommand}
+   * applies: request logging, the OAuth scope check, command validation, setup failure handling and
+   * closing the command context.
+   *
+   * <p>Accepts tables only; it is called by {@code MemoryService}. When the name resolves to a
+   * collection, the result carries {@code MCP_MEMORY_TABLE_INCOMPATIBLE} and the command is not
+   * executed.
    *
    * @param requiredFeature The feature that must be enabled, otherwise the result carries the
    *     feature's "not enabled" error and the command is not executed
@@ -199,6 +203,18 @@ public class McpResource {
       CollectionCommand command,
       ApiFeature requiredFeature,
       boolean forceSchemaRefresh) {
+    return runSchemaObjectCommand(
+        keyspace, table, command, requiredFeature, forceSchemaRefresh, true);
+  }
+
+  /** Runs a command on a table or collection; {@code tableOnly} rejects collections. */
+  private Uni<CommandResult> runSchemaObjectCommand(
+      String keyspace,
+      String table,
+      CollectionCommand command,
+      ApiFeature requiredFeature,
+      boolean forceSchemaRefresh,
+      boolean tableOnly) {
     return runCommand(
         () -> {
           var requestContext = createRequestContext();
@@ -215,6 +231,16 @@ public class McpResource {
                   forceSchemaRefresh)
               .map(
                   schemaObject -> {
+                    if (tableOnly && schemaObject.type() != SchemaObjectType.TABLE) {
+                      // Thrown before any context exists, so there is nothing to close.
+                      throw SchemaException.Code.MCP_MEMORY_TABLE_INCOMPATIBLE.get(
+                          "keyspace",
+                          keyspace,
+                          "table",
+                          table,
+                          "detail",
+                          "It is a collection, not a table.");
+                    }
                     VectorColumnDefinition vectorColDef = null;
                     if (schemaObject.type() == SchemaObjectType.COLLECTION) {
                       vectorColDef =

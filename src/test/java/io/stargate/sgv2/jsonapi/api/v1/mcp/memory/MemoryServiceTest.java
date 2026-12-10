@@ -293,6 +293,25 @@ class MemoryServiceTest {
   }
 
   @Test
+  void collectionNamedAgentMemoryIsReported() {
+    tableCommandsReturn(
+        failing(
+            SchemaException.Code.MCP_MEMORY_TABLE_INCOMPATIBLE.get(
+                "keyspace",
+                KS,
+                "table",
+                "agent_memory",
+                "detail",
+                "It is a collection, not a table.")));
+
+    ToolResponse response = await(service.store(null, null, "hello", null));
+
+    assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_TABLE_INCOMPATIBLE");
+    verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
+    verify(runner).runTableCommand(anyString(), anyString(), any(), any(), anyBoolean());
+  }
+
+  @Test
   void deleteUnknownIdIsNotFound() {
     when(runner.runTableCommand(
             anyString(), anyString(), isA(FindOneCommand.class), any(), anyBoolean()))
