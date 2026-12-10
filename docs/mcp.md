@@ -164,9 +164,9 @@ The table has three indexes: a vector index `agent_memory_content_vector` on `co
 
 ### Setup on first use
 
-There is no setup tool. The first memory call in a keyspace that finds no `agent_memory` table creates the table and its indexes, then runs again. Concurrent first calls are safe. The tools never create a keyspace, so the keyspace must already exist.
+There is no setup tool. The first `store_memory` call in a keyspace that finds no `agent_memory` table creates the table and its indexes, then stores the memory. The other tools never create the table. Before the first store, `search_memory` and `list_memories` return no memories, and `update_memory` and `delete_memory` return `MCP_MEMORY_NOT_FOUND`. Concurrent first calls are safe. The tools never create a keyspace, so the keyspace must already exist.
 
-Under OAuth, that first call needs a token with the `astra:db:admin` scope, because it creates a table. A token without it receives HTTP 403 with an `insufficient_scope` challenge. After setup, `astra:db:read` is enough for `search_memory` and `list_memories`, and `astra:db:write` for `store_memory`, `update_memory` and `delete_memory`. If the database denies the token permission to create the table, the call returns `MCP_MEMORY_SETUP_NOT_ALLOWED`. Call any memory tool once with a token that can create tables, or create the table yourself.
+Under OAuth, that first store needs a token with the `astra:db:admin` scope, because it creates a table. A token without it receives HTTP 403 with an `insufficient_scope` challenge. After setup, `astra:db:read` is enough for `search_memory` and `list_memories`, and `astra:db:write` for `store_memory`, `update_memory` and `delete_memory`. If the database denies the token permission to create the table, the call returns `MCP_MEMORY_SETUP_NOT_ALLOWED`. Call `store_memory` once with a token that can create tables, or create the table and its indexes yourself.
 
 If the keyspace already has a table or collection named `agent_memory` that is not the memory table, the tools return `MCP_MEMORY_TABLE_INCOMPATIBLE` and leave it unchanged.
 

@@ -133,6 +133,25 @@ class McpMemoryToolsIntegrationTest extends McpMemoryTestSupport {
   }
 
   @Test
+  void readsOnAFreshKeyspaceCreateNothing() {
+    String keyspace = newKeyspace();
+    String unknown = com.fasterxml.uuid.Generators.timeBasedEpochGenerator().generate().toString();
+
+    var searched = ok(call("search_memory", args("keyspace", keyspace, "query", content(0))));
+    assertThat(searched.getJsonArray("memories")).isEmpty();
+    var listed = ok(call("list_memories", args("keyspace", keyspace)));
+    assertThat(listed.getJsonArray("memories")).isEmpty();
+    assertErrorCode(
+        call("update_memory", args("keyspace", keyspace, "memory_id", unknown, "content", "x")),
+        "MCP_MEMORY_NOT_FOUND");
+    assertErrorCode(
+        call("delete_memory", args("keyspace", keyspace, "memory_id", unknown)),
+        "MCP_MEMORY_NOT_FOUND");
+
+    assertNoMemoryTable(keyspace);
+  }
+
+  @Test
   void storeThenSearchReturnsId() {
     String ns = randomName("ns_");
     String id = store(sharedKeyspace, ns, content(0));
