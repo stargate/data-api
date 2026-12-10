@@ -1,6 +1,7 @@
 package io.stargate.sgv2.jsonapi.api.v1.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.smallrye.config.PropertiesConfigSource;
 import io.smallrye.config.SmallRyeConfig;
@@ -12,6 +13,7 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class McpEndpointConfigSourceFactoryTest {
   @ParameterizedTest
@@ -101,6 +103,21 @@ class McpEndpointConfigSourceFactoryTest {
     assertThat(excluded.matcher("/service/memory").matches()).isTrue();
     assertThat(excluded.matcher("/service/tools/sse").matches()).isTrue();
     assertThat(excluded.matcher("/service/other").matches()).isFalse();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"//memory", "//servicex"})
+  void memoryRootOutsideTheHttpRootFailsWithAClearError(String memoryRoot) {
+    assertThatThrownBy(
+            () ->
+                config(
+                    Map.of(
+                        "quarkus.http.root-path", "/service",
+                        "quarkus.mcp.server.http.root-path", "/tools",
+                        "quarkus.mcp.server.memory.http.root-path", memoryRoot)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("quarkus.mcp.server.memory.http.root-path")
+        .hasMessageContaining("quarkus.http.root-path");
   }
 
   @Test
