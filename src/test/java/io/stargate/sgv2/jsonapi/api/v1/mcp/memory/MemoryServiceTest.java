@@ -703,6 +703,91 @@ class MemoryServiceTest {
         .runTableCommand(anyString(), anyString(), isA(FindCommand.class), any(), anyBoolean());
   }
 
+  private static CommandResult page(String nextPageState, String... ids) throws Exception {
+    List<JsonNode> docs = new java.util.ArrayList<>();
+    for (String id : ids) {
+      docs.add(MAPPER.readTree("{\"memory_id\":\"" + id + "\",\"namespace\":\"default\"}"));
+    }
+    return new CommandResult(new ResponseData.MultiResponseData(docs, nextPageState), null, null);
+  }
+
+  private static List<String> memoryIds(ToolResponse response) {
+    assertThat(response.isError()).as("%s", response.structuredContent()).isFalse();
+    List<String> ids = new java.util.ArrayList<>();
+    MAPPER
+        .<JsonNode>valueToTree(response.structuredContent())
+        .get("memories")
+        .forEach(m -> ids.add(m.get("memory_id").asText()));
+    return ids;
+  }
+
+  /** Serves pages keyed by the request's page state: none, then "p1", then "p2". */
+  private void listPagesReturn(CommandResult first, CommandResult second, CommandResult third) {
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(FindCommand.class), any(), anyBoolean()))
+        .thenAnswer(
+            invocation -> {
+              FindCommand find = invocation.getArgument(2);
+              String pageState = find.options() == null ? null : find.options().pageState();
+              CommandResult result =
+                  pageState == null ? first : "p1".equals(pageState) ? second : third;
+              return Uni.createFrom().item(result);
+            });
+  }
+
+  @Test
+  void listFollowsPagesUntilTheLimit() throws Exception {
+    listPagesReturn(page("p1", "m1", "m2"), page("p2", "m3", "m4"), page(null, "m5"));
+
+    ToolResponse response = await(service.list(null, null, 3));
+
+    assertThat(memoryIds(response)).containsExactly("m1", "m2", "m3");
+    var commands = org.mockito.ArgumentCaptor.forClass(CollectionCommand.class);
+    verify(runner, times(2))
+        .runTableCommand(anyString(), anyString(), commands.capture(), any(), anyBoolean());
+    FindCommand second = (FindCommand) commands.getAllValues().get(1);
+    assertThat(second.options().pageState()).isEqualTo("p1");
+    assertThat(second.options().limit()).isEqualTo(3);
+    // Each page is checked for an OAuth denial.
+    verify(runner, times(2)).challengeIfUnauthorized(any());
+  }
+
+  @Test
+  void listReadsEveryPageWhenTheLimitIsNotReached() throws Exception {
+    listPagesReturn(page("p1", "m1", "m2"), page("p2", "m3", "m4"), page(null, "m5"));
+
+    ToolResponse response = await(service.list(null, null, 10));
+
+    assertThat(memoryIds(response)).containsExactly("m1", "m2", "m3", "m4", "m5");
+    verify(runner, times(3))
+        .runTableCommand(anyString(), anyString(), isA(FindCommand.class), any(), anyBoolean());
+  }
+
+  @Test
+  void listStopsWhenThereIsNoNextPage() throws Exception {
+    listPagesReturn(page(null, "m1", "m2"), page(null, "never"), page(null, "never"));
+
+    ToolResponse response = await(service.list(null, null, 10));
+
+    assertThat(memoryIds(response)).containsExactly("m1", "m2");
+    verify(runner, times(1))
+        .runTableCommand(anyString(), anyString(), isA(FindCommand.class), any(), anyBoolean());
+  }
+
+  @Test
+  void listPageErrorIsReturned() throws Exception {
+    var denied =
+        failing(
+            APISecurityException.Code.UNAUTHORIZED_ACCESS.get(
+                "keyspace", KS, "table", "agent_memory"));
+    listPagesReturn(page("p1", "m1"), denied, denied);
+
+    ToolResponse response = await(service.list(null, null, 10));
+
+    assertThat(errorCode(response)).isEqualTo("UNAUTHORIZED_ACCESS");
+    verify(runner).challengeIfUnauthorized(denied);
+  }
+
   @Test
   void runnerFailurePropagates() {
     when(runner.runTableCommand(anyString(), anyString(), any(), any(), anyBoolean()))
