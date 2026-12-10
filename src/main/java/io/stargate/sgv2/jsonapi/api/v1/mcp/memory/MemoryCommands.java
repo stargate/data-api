@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import javax.annotation.Nullable;
 
@@ -33,6 +34,15 @@ public final class MemoryCommands {
   public static final String METADATA_INDEX = "agent_memory_metadata";
 
   private static final JsonNodeFactory F = JsonNodeFactory.instance;
+
+  /**
+   * The table behind {@code /v1/mcp/memory}. The memory tools do not use the text index yet; it is
+   * there for a later keyword search, so a failure creating it, such as a database without the
+   * lexical feature, is not fatal. This table never creates its keyspace.
+   */
+  public static final MemoryTableSpec AGENT_MEMORY =
+      new MemoryTableSpec(
+          TABLE, MemoryCommands::createTable, createIndexes(), Set.of("createTextIndex"), false);
 
   private MemoryCommands() {}
 
