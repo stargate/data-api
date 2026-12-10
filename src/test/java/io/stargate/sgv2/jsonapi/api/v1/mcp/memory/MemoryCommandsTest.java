@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.uuid.Generators;
 import io.quarkus.test.junit.QuarkusTest;
 import io.stargate.sgv2.jsonapi.api.model.command.CollectionCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.KeyspaceCommand;
@@ -17,7 +18,7 @@ import org.junit.jupiter.api.Test;
 
 @QuarkusTest
 class MemoryCommandsTest {
-  private static final UUID ID = UUID.fromString("5b6962dd-3f90-11e8-8000-000000000000");
+  private static final UUID ID = Generators.timeBasedEpochGenerator().generate();
   private static final Instant NOW = Instant.parse("2026-12-10T10:15:30Z");
 
   @Inject ObjectMapper objectMapper;
@@ -40,7 +41,7 @@ class MemoryCommandsTest {
             json(
                 "{\"type\":\"vector\",\"dimension\":1024,\"service\":{\"provider\":\"nvidia\",\"modelName\":\"NV-Embed-QA\"}}"));
     assertThat(columns.get("namespace")).isEqualTo(json("{\"type\":\"text\"}"));
-    assertThat(columns.get("memory_id")).isEqualTo(json("{\"type\":\"timeuuid\"}"));
+    assertThat(columns.get("memory_id")).isEqualTo(json("{\"type\":\"uuid\"}"));
     assertThat(columns.get("content")).isEqualTo(json("{\"type\":\"text\"}"));
     assertThat(columns.get("metadata"))
         .isEqualTo(json("{\"type\":\"map\",\"keyType\":\"text\",\"valueType\":\"text\"}"));

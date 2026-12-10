@@ -36,11 +36,15 @@ public final class MemoryCommands {
 
   private MemoryCommands() {}
 
-  /** Keyspace-level command that creates the memory table if it does not exist. */
+  /**
+   * Keyspace-level command that creates the memory table if it does not exist. {@code memory_id} is
+   * a {@code uuid} column filled with UUIDv7 values, which sort by creation time, so the descending
+   * clustering order lists newest first.
+   */
   public static ObjectNode createTable(String provider, String modelName, int dimension) {
     ObjectNode columns = F.objectNode();
     columns.set(NAMESPACE, F.objectNode().put("type", "text"));
-    columns.set(MEMORY_ID, F.objectNode().put("type", "timeuuid"));
+    columns.set(MEMORY_ID, F.objectNode().put("type", "uuid"));
     columns.set(CONTENT, F.objectNode().put("type", "text"));
     ObjectNode vector = F.objectNode().put("type", "vector").put("dimension", dimension);
     vector.set("service", F.objectNode().put("provider", provider).put("modelName", modelName));
