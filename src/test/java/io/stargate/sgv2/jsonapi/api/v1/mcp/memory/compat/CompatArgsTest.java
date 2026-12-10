@@ -68,7 +68,11 @@ public class CompatArgsTest {
     assertThat(CompatArgs.parseUuid("not-a-uuid")).isEmpty();
     assertThat(CompatArgs.parseUuid(null)).isEmpty();
     assertThat(CompatArgs.parseUuid(" ")).isEmpty();
+    assertThat(CompatArgs.parseUuid("1-1-1-1-1")).isEmpty();
+    assertThat(CompatArgs.parseUuid("1-1-1-1-1-1")).isEmpty();
     UUID id = UUID.randomUUID();
+    assertThat(CompatArgs.parseUuid(" " + id + " ")).contains(id);
+    assertThat(CompatArgs.parseUuid(id.toString().toUpperCase())).contains(id);
     assertThat(CompatArgs.parseUuid(id.toString())).contains(id);
   }
 }
