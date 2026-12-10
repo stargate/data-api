@@ -34,12 +34,19 @@ public final class CompatArgs {
     return Optional.empty();
   }
 
+  /**
+   * Parses a plain UUID string. Surrounding whitespace is trimmed, matching the {@code
+   * /v1/mcp/memory} tools. Only the canonical 36-character form is accepted (case-insensitive),
+   * because {@link UUID#fromString} alone also accepts short groups such as {@code 1-1-1-1-1}.
+   */
   public static Optional<UUID> parseUuid(String value) {
     if (value == null) {
       return Optional.empty();
     }
+    String trimmed = value.trim();
     try {
-      return Optional.of(UUID.fromString(value.trim()));
+      UUID id = UUID.fromString(trimmed);
+      return id.toString().equalsIgnoreCase(trimmed) ? Optional.of(id) : Optional.empty();
     } catch (IllegalArgumentException e) {
       return Optional.empty();
     }
