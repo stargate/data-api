@@ -118,7 +118,9 @@ stargate:
           dimension: 1024
 ```
 
-The same keys can be set as `stargate.jsonapi.mcp.memory.vectorize.provider`, `.model-name` and `.dimension` or through environment variables. The server creates the table only when all three are set. With any of them missing, the first call that needs the table returns `MCP_MEMORY_NOT_CONFIGURED`. Changing these values later does not change a table that already exists. See the [configuration guide](../CONFIGURATION.md#mcp-agent-memory-configuration).
+The same keys can be set as `stargate.jsonapi.mcp.memory.vectorize.provider`, `.model-name` and `.dimension` or through environment variables. The server creates the table only when all three are set. With any of them missing, the first `store_memory` in a keyspace without the table returns `MCP_MEMORY_NOT_CONFIGURED`. Changing these values later does not change a table that already exists. See the [configuration guide](../CONFIGURATION.md#mcp-agent-memory-configuration).
+
+With OAuth, memory with a provider that needs no API key, such as the NVIDIA model above, has not been verified yet. If your provider needs a key, send it in the `x-embedding-api-key` header.
 
 ### Tools
 
@@ -136,7 +138,7 @@ Each memory in `memories` has `memory_id`, `namespace`, `content`, `metadata`, `
 
 `search_memory` returns results most similar first but no `score` in this version. Data API tables drop `$similarity` when the sort is a text value that the server embeds, and a separate core fix will add it.
 
-`update_memory` and `delete_memory` read the row first and never create one. An unknown id, or an id in another namespace, returns `MCP_MEMORY_NOT_FOUND`.
+`update_memory` and `delete_memory` read the row first, so an unknown id never creates a row. An unknown id, or an id in another namespace, returns `MCP_MEMORY_NOT_FOUND`. One narrow race remains: if another client deletes the row between that read and the write, the update's upsert can recreate it with only the updated columns.
 
 ### Namespaces
 
@@ -166,11 +168,11 @@ If `search_memory` finds the table without its vector index, for example because
 
 ### Setup on first use
 
-There is no setup tool. The first `store_memory` call in a keyspace that finds no `agent_memory` table creates the table and its indexes, then stores the memory. The other tools never create the table. Before the first store, `search_memory` and `list_memories` return no memories, and `update_memory` and `delete_memory` return `MCP_MEMORY_NOT_FOUND`. Concurrent first calls are safe. The tools never create a keyspace, so the keyspace must already exist.
+There is no setup tool. The first `store_memory` call in a keyspace that finds no `agent_memory` table creates the table and its indexes, then stores the memory. The other tools never create the table. Before the first store, `search_memory` and `list_memories` return no memories, and `update_memory` and `delete_memory` return `MCP_MEMORY_NOT_FOUND`. Concurrent first calls are safe on a single database node. On a multi-node cluster, schema agreement between concurrent first calls has not been verified yet. The tools never create a keyspace, so the keyspace must already exist.
 
 Under OAuth, that first store needs a token with the `astra:db:admin` scope, because it creates a table. A token without it receives HTTP 403 with an `insufficient_scope` challenge. After setup, `astra:db:read` is enough for `search_memory` and `list_memories`, and `astra:db:write` for `store_memory`, `update_memory` and `delete_memory`. Repairing missing indexes from `search_memory` also needs `astra:db:admin`. If the database denies the token permission to create the table or an index, the call returns `MCP_MEMORY_SETUP_NOT_ALLOWED`. Repeat the call with a token that can create tables and indexes, or create the table and its indexes yourself.
 
-If the keyspace already has a table or collection named `agent_memory` that is not the memory table, the tools return `MCP_MEMORY_TABLE_INCOMPATIBLE` and leave it unchanged.
+If the keyspace already has a collection named `agent_memory`, or a table by that name that lacks a memory column, the tools return `MCP_MEMORY_TABLE_INCOMPATIBLE` and leave it unchanged. The check goes by column names only. A table that has the memory column names but a different primary key or column types is not detected, and the tools may fail on it with other errors.
 
 ### OAuth deployments
 
