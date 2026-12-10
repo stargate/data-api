@@ -21,6 +21,7 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
   public static final String ENDPOINT_PATH = "stargate.jsonapi.mcp.endpoint-path";
   public static final String METADATA_PATH = "stargate.jsonapi.mcp.metadata-path";
   public static final String MEMORY_ENDPOINT_PATH = "stargate.jsonapi.mcp.memory.endpoint-path";
+  public static final String MEMORY_ROOT_PATH = "quarkus.mcp.server.memory.http.root-path";
 
   @Override
   public Iterable<ConfigSource> getConfigSources(ConfigSourceContext context) {
@@ -34,7 +35,7 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
     httpRoot = httpRoot.endsWith("/") ? httpRoot : httpRoot + "/";
     String endpointPath = endpointPath(httpRoot, mcpRoot);
     // The memory server is a named server with its own root path, and may be absent.
-    String memoryRoot = context.getValue("quarkus.mcp.server.memory.http.root-path").getValue();
+    String memoryRoot = context.getValue(MEMORY_ROOT_PATH).getValue();
     Optional<String> memoryEndpointPath =
         memoryRoot == null ? Optional.empty() : Optional.of(endpointPath(httpRoot, memoryRoot));
     String excludePattern = excludePattern(endpointPath);
@@ -91,11 +92,19 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
   /**
    * The path-specific protected resource metadata path for an endpoint: the well-known path
    * followed by the endpoint path below the HTTP root.
+   *
+   * @throws IllegalArgumentException when the memory endpoint is outside the HTTP root, so it has
+   *     no path below the HTTP root to append
    */
   public static String memoryMetadataPath(String metadataPath, String memoryEndpointPath) {
     String httpRoot =
         metadataPath.substring(
             0, metadataPath.length() - ProtectedResourceMetadataResource.PATH.length());
+    if (!memoryEndpointPath.equals(httpRoot.isEmpty() ? "/" : httpRoot)
+        && !memoryEndpointPath.startsWith(httpRoot + "/")) {
+      throw new IllegalArgumentException(
+          MEMORY_ROOT_PATH + " must resolve to a path within quarkus.http.root-path");
+    }
     return metadataPath + memoryEndpointPath.substring(httpRoot.length());
   }
 
