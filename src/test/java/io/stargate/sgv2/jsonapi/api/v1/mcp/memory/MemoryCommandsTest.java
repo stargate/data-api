@@ -51,14 +51,15 @@ class MemoryCommandsTest {
   }
 
   @Test
-  void createIndexesAreIdempotent() {
+  void createIndexesAreIdempotentAndOrdered() {
     List<com.fasterxml.jackson.databind.node.ObjectNode> commands = MemoryCommands.createIndexes();
 
     assertThat(commands).hasSize(3);
-    String[] names = {"createVectorIndex", "createTextIndex", "createIndex"};
-    String[] columns = {"content_vector", "content", "metadata"};
+    // Vector, then metadata, then the optional text index last.
+    String[] names = {"createVectorIndex", "createIndex", "createTextIndex"};
+    String[] columns = {"content_vector", "metadata", "content"};
     String[] indexNames = {
-      "agent_memory_content_vector", "agent_memory_content_text", "agent_memory_metadata"
+      "agent_memory_content_vector", "agent_memory_metadata", "agent_memory_content_text"
     };
     for (int i = 0; i < 3; i++) {
       JsonNode command = commands.get(i);

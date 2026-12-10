@@ -44,7 +44,8 @@ public class MemoryService {
   private static final NoArgGenerator UUID_V7_GENERATOR = Generators.timeBasedEpochGenerator();
   private static final ApiFeature FEATURE = ApiFeature.MCP_MEMORY;
   private static final String TABLE_MISSING = "UNKNOWN_COLLECTION_OR_TABLE";
-  private static final String LEXICAL_DISABLED = "LEXICAL_FEATURE_NOT_ENABLED";
+  // Returned when the vector index is missing, for example after a setup that stopped part way.
+  private static final String VECTOR_NOT_INDEXED = "CANNOT_VECTOR_SORT_NON_INDEXED_VECTOR_COLUMNS";
   private static final String UNAUTHORIZED = "UNAUTHORIZED_ACCESS";
   // Codes returned when the existing table lacks a column the memory commands use.
   private static final List<String> INCOMPATIBLE_CODES = List.of("UNKNOWN_TABLE_COLUMNS");
@@ -113,7 +114,7 @@ public class MemoryService {
     if (topK < 1 || topK > MAX_TOP_K) {
       return invalid("top_k must be between 1 and " + MAX_TOP_K);
     }
-    return read(ks, MemoryCommands.search(ns, query, topK, metadata));
+    return searchWithRepair(ks, MemoryCommands.search(ns, query, topK, metadata));
   }
 
   public Uni<ToolResponse> list(String keyspace, String namespace, int limit) {
@@ -234,6 +235,31 @@ public class MemoryService {
             });
   }
 
+  /**
+   * Runs a search. When the table exists but its vector index does not, for example because an
+   * earlier setup stopped part way, it creates the missing indexes and retries the search once. The
+   * table itself is never created here.
+   */
+  private Uni<ToolResponse> searchWithRepair(String keyspace, ObjectNode command) {
+    return tableCommand(keyspace, command, false)
+        .flatMap(
+            first -> {
+              if (isTableMissing(first)) {
+                return Uni.createFrom().item(noMemories());
+              }
+              if (!VECTOR_NOT_INDEXED.equals(MemoryResults.firstErrorCode(first).orElse(null))) {
+                return Uni.createFrom().item(memories(classify(keyspace, first)));
+              }
+              return createIndexes(keyspace)
+                  .flatMap(
+                      failure ->
+                          failure.isPresent()
+                              ? Uni.createFrom().item(failure.get())
+                              : tableCommand(keyspace, command, true)
+                                  .map(retry -> memories(classify(keyspace, retry))));
+            });
+  }
+
   /** Runs a table command, creating the table on first use and retrying once. */
   private Uni<Outcome> runWithSetup(String keyspace, ObjectNode command) {
     return tableCommand(keyspace, command, false)
@@ -244,9 +270,9 @@ public class MemoryService {
               }
               return setup(keyspace)
                   .flatMap(
-                      setupFailure ->
-                          setupFailure != null
-                              ? Uni.createFrom().item(Outcome.failed(setupFailure))
+                      failure ->
+                          failure.isPresent()
+                              ? Uni.createFrom().item(Outcome.failed(failure.get()))
                               : tableCommand(keyspace, command, true)
                                   .map(retry -> classify(keyspace, retry)));
             });
@@ -275,54 +301,70 @@ public class MemoryService {
     return Outcome.failed(MemoryResults.error(result));
   }
 
-  /** Creates the table and its indexes in order; the item is null on success, else the failure. */
-  private Uni<ToolResponse> setup(String keyspace) {
+  /**
+   * Creates the table, then its indexes. The item is the tool response that ends the operation, or
+   * empty when setup succeeded.
+   */
+  private Uni<Optional<ToolResponse>> setup(String keyspace) {
     Optional<String> provider = config.vectorize().provider();
     Optional<String> model = config.vectorize().modelName();
     Optional<Integer> dimension = config.vectorize().dimension();
     if (provider.isEmpty() || model.isEmpty() || dimension.isEmpty()) {
       return Uni.createFrom()
           .item(
-              MemoryResults.error(
-                  SchemaException.Code.MCP_MEMORY_NOT_CONFIGURED.get(
-                      "table", MemoryCommands.TABLE)));
+              Optional.of(
+                  MemoryResults.error(
+                      SchemaException.Code.MCP_MEMORY_NOT_CONFIGURED.get(
+                          "table", MemoryCommands.TABLE))));
     }
-    Uni<ToolResponse> chain =
-        runner
-            .runKeyspaceCommand(
-                keyspace,
-                keyspaceCommand(
-                    MemoryCommands.createTable(provider.get(), model.get(), dimension.get())),
-                FEATURE)
-            .invoke(runner::challengeIfUnauthorized)
-            .map(r -> setupFailure(keyspace, r, false));
+    return runner
+        .runKeyspaceCommand(
+            keyspace,
+            keyspaceCommand(
+                MemoryCommands.createTable(provider.get(), model.get(), dimension.get())),
+            FEATURE)
+        .invoke(runner::challengeIfUnauthorized)
+        .map(result -> setupFailure(keyspace, result))
+        .flatMap(
+            failure ->
+                failure.isPresent() ? Uni.createFrom().item(failure) : createIndexes(keyspace));
+  }
+
+  /**
+   * Creates the indexes in the order of {@link MemoryCommands#createIndexes()}, stopping at the
+   * first failure. Every command uses {@code ifNotExists}, so indexes that already exist are kept.
+   * The item is the tool response that ends the operation, or empty when the indexes exist.
+   */
+  private Uni<Optional<ToolResponse>> createIndexes(String keyspace) {
+    Uni<Optional<ToolResponse>> chain = Uni.createFrom().item(Optional.empty());
     for (ObjectNode index : MemoryCommands.createIndexes()) {
-      boolean text = index.has("createTextIndex");
+      // The memory tools do not use the text index yet; it is there for a later keyword search.
+      // Any error creating it, such as a database without the lexical feature, is not fatal.
+      boolean optional = index.has("createTextIndex");
       chain =
           chain.flatMap(
               failure ->
-                  failure != null
+                  failure.isPresent()
                       ? Uni.createFrom().item(failure)
                       : tableCommand(keyspace, index, true)
-                          .map(r -> setupFailure(keyspace, r, text)));
+                          .map(
+                              result ->
+                                  optional ? Optional.empty() : setupFailure(keyspace, result)));
     }
     return chain;
   }
 
-  private ToolResponse setupFailure(String keyspace, CommandResult result, boolean isTextIndex) {
+  private Optional<ToolResponse> setupFailure(String keyspace, CommandResult result) {
     if (result.errors().isEmpty()) {
-      return null;
+      return Optional.empty();
     }
-    String code = MemoryResults.firstErrorCode(result).orElse("");
-    if (isTextIndex && LEXICAL_DISABLED.equals(code)) {
-      return null;
+    if (UNAUTHORIZED.equals(MemoryResults.firstErrorCode(result).orElse(""))) {
+      return Optional.of(
+          MemoryResults.error(
+              SchemaException.Code.MCP_MEMORY_SETUP_NOT_ALLOWED.get(
+                  "keyspace", keyspace, "table", MemoryCommands.TABLE)));
     }
-    if (UNAUTHORIZED.equals(code)) {
-      return MemoryResults.error(
-          SchemaException.Code.MCP_MEMORY_SETUP_NOT_ALLOWED.get(
-              "keyspace", keyspace, "table", MemoryCommands.TABLE));
-    }
-    return MemoryResults.error(result);
+    return Optional.of(MemoryResults.error(result));
   }
 
   private ToolResponse memories(Outcome outcome) {

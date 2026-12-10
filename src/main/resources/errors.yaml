@@ -1550,7 +1550,7 @@ request-errors:
     code: MCP_MEMORY_SETUP_NOT_ALLOWED
     title: MCP memory setup not allowed for this token
     body: |-
-      This token cannot create the ${keyspace}.${table} table that MCP memory needs. Call any memory tool once with a token that can create tables, or create the table and its indexes yourself.
+      This token cannot create the ${keyspace}.${table} table or its indexes that MCP memory needs. Repeat the call with a token that can create tables and indexes, or create the table and its indexes yourself.
 
   - scope: SCHEMA
     code: RERANKING_FEATURE_NOT_ENABLED
