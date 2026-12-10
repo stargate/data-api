@@ -264,6 +264,17 @@ class McpResourceTest {
   }
 
   @Test
+  void runTableCommandRejectsCollection() {
+    var result =
+        runTableCommand(true, false, ApiFeature.MCP, TEST_CONSTANTS.COLLECTION_SCHEMA_OBJECT);
+
+    assertThat(result.errors()).hasSize(1);
+    assertThat(result.errors().get(0).errorCode()).isEqualTo("MCP_MEMORY_TABLE_INCOMPATIBLE");
+    assertThat(result.errors().get(0).message()).contains("It is a collection, not a table.");
+    verifyNoInteractions(commandProcessor);
+  }
+
+  @Test
   void runTableCommandForwardsForceRefresh() {
     runTableCommand(true, true);
 
@@ -280,11 +291,24 @@ class McpResourceTest {
 
   private CommandResult runTableCommand(
       boolean mcpEnabled, boolean forceSchemaRefresh, ApiFeature requiredFeature) {
+    // The test table has no table metadata, so give the spy the vector config a real table has.
+    var table = org.mockito.Mockito.spy(TEST_CONSTANTS.TABLE_SCHEMA_OBJECT);
+    doReturn(io.stargate.sgv2.jsonapi.service.cqldriver.executor.VectorConfig.NOT_ENABLED_CONFIG)
+        .when(table)
+        .vectorConfig();
+    return runTableCommand(mcpEnabled, forceSchemaRefresh, requiredFeature, table);
+  }
+
+  private CommandResult runTableCommand(
+      boolean mcpEnabled,
+      boolean forceSchemaRefresh,
+      ApiFeature requiredFeature,
+      io.stargate.sgv2.jsonapi.service.schema.SchemaObject schemaObject) {
     var commandConfig = mock(CommandConfig.class);
     when(commandConfig.get(FeaturesConfig.class)).thenReturn(Map::of);
     try (MockedStatic<ConfigPreLoader> configPreLoader = mockStatic(ConfigPreLoader.class)) {
       configPreLoader.when(ConfigPreLoader::getPreLoadOrEmpty).thenReturn(commandConfig);
-      doReturn(Uni.createFrom().item(TEST_CONSTANTS.COLLECTION_SCHEMA_OBJECT))
+      doReturn(Uni.createFrom().item(schemaObject))
           .when(schemaObjectCache)
           .getTableBased(any(), any(), any(), eq(forceSchemaRefresh));
       when(commandProcessor.processCommand(any(), any())).thenReturn(Uni.createFrom().item(OK));
