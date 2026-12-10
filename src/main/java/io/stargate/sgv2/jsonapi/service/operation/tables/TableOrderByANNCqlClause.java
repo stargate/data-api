@@ -33,6 +33,11 @@ public class TableOrderByANNCqlClause implements OrderByCqlClause {
     }
   }
 
+  /** The vector to sort by, for a vectorize sort it is deferred until the embedding task runs. */
+  public CqlVectorNamedValue sortVector() {
+    return sortVector;
+  }
+
   @Override
   public Select apply(Select select) {
     return select.orderByAnnOf(sortVector.name(), sortVector.cqlVector());
