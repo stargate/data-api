@@ -490,6 +490,23 @@ class MemoryServiceTest {
     verifyNoInteractions(runner);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"", "  "})
+  void blankKeyspaceIsInvalidArgument(String keyspace) {
+    String id = newId();
+    for (ToolResponse response :
+        List.of(
+            await(service.store(keyspace, null, "c", null)),
+            await(service.search(keyspace, null, "q", 5, null)),
+            await(service.list(keyspace, null, 10)),
+            await(service.update(keyspace, null, id, "c", null)),
+            await(service.delete(keyspace, null, id)))) {
+      assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+      assertThat(errorMessage(response)).contains("keyspace must not be blank");
+    }
+    verifyNoInteractions(runner);
+  }
+
   @Test
   void listReturnsMemories() throws Exception {
     JsonNode doc =
