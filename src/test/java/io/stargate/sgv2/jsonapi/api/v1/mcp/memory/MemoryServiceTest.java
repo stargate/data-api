@@ -1,0 +1,415 @@
+package io.stargate.sgv2.jsonapi.api.v1.mcp.memory;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isA;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.uuid.Generators;
+import io.quarkiverse.mcp.server.ToolResponse;
+import io.smallrye.mutiny.Uni;
+import io.stargate.sgv2.jsonapi.api.model.command.CollectionCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
+import io.stargate.sgv2.jsonapi.api.model.command.KeyspaceCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.ResponseData;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.CreateIndexCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.CreateTableCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.CreateTextIndexCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.CreateVectorIndexCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.DeleteOneCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.FindOneCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.InsertOneCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.UpdateOneCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.McpResource;
+import io.stargate.sgv2.jsonapi.config.McpMemoryConfig;
+import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
+import io.stargate.sgv2.jsonapi.exception.APIException;
+import io.stargate.sgv2.jsonapi.exception.APISecurityException;
+import io.stargate.sgv2.jsonapi.exception.FilterException;
+import io.stargate.sgv2.jsonapi.exception.SchemaException;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+
+class MemoryServiceTest {
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String KS = "default_keyspace";
+
+  private McpResource runner;
+  private McpMemoryConfig config;
+  private McpMemoryConfig.Vectorize vectorize;
+  private MemoryService service;
+
+  @BeforeEach
+  void setUp() {
+    runner = mock(McpResource.class);
+    config = mock(McpMemoryConfig.class);
+    vectorize = mock(McpMemoryConfig.Vectorize.class);
+    when(config.vectorize()).thenReturn(vectorize);
+    when(vectorize.provider()).thenReturn(Optional.of("openai"));
+    when(vectorize.modelName()).thenReturn(Optional.of("text-embedding-3-small"));
+    when(vectorize.dimension()).thenReturn(Optional.of(1536));
+    service = new MemoryService(runner, config, MAPPER);
+  }
+
+  private static CommandResult ok() {
+    return new CommandResult(null, null, null);
+  }
+
+  private static CommandResult failing(APIException e) {
+    return CommandResult.statusOnlyBuilder(RequestTracing.NO_OP).addThrowable(e).build();
+  }
+
+  private static CommandResult tableMissing() {
+    return failing(
+        SchemaException.Code.UNKNOWN_COLLECTION_OR_TABLE.get(
+            "keyspace", KS, "table", "agent_memory", "allTables", "none"));
+  }
+
+  private static CommandResult row() throws Exception {
+    JsonNode doc = MAPPER.readTree("{\"memory_id\":\"x\",\"namespace\":\"default\"}");
+    return new CommandResult(new ResponseData.SingleResponseData(doc), null, null);
+  }
+
+  private static CommandResult noRow() {
+    return new CommandResult(new ResponseData.SingleResponseData(null), null, null);
+  }
+
+  private void tableCommandsReturn(CommandResult result) {
+    when(runner.runTableCommand(
+            anyString(), anyString(), any(CollectionCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(result));
+  }
+
+  private void keyspaceCommandsReturn(CommandResult result) {
+    when(runner.runKeyspaceCommand(anyString(), any(KeyspaceCommand.class), any()))
+        .thenReturn(Uni.createFrom().item(result));
+  }
+
+  private static ToolResponse await(Uni<ToolResponse> uni) {
+    return uni.await().indefinitely();
+  }
+
+  private static String errorCode(ToolResponse response) {
+    assertThat(response.isError()).isTrue();
+    JsonNode tree = MAPPER.valueToTree(response.structuredContent());
+    return tree.at("/errors/0/errorCode").asText();
+  }
+
+  private static String errorMessage(ToolResponse response) {
+    return MAPPER.valueToTree(response.structuredContent()).at("/errors/0/message").asText();
+  }
+
+  private static String newId() {
+    return Generators.timeBasedEpochGenerator().generate().toString();
+  }
+
+  @Test
+  void storeOnMissingTableCreatesThenRetries() {
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(false)))
+        .thenReturn(Uni.createFrom().item(tableMissing()));
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(true)))
+        .thenReturn(Uni.createFrom().item(ok()));
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(ok()));
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(CreateTextIndexCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(ok()));
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(ok()));
+    keyspaceCommandsReturn(ok());
+
+    ToolResponse response = await(service.store(null, null, "hello", Map.of("k", "v")));
+
+    assertThat(response.isError()).isFalse();
+    JsonNode body = MAPPER.valueToTree(response.structuredContent());
+    assertThat(body.get("namespace").asText()).isEqualTo("default");
+    assertThat(UUID.fromString(body.get("memory_id").asText()).version()).isEqualTo(7);
+    assertThat(body.get("created_at").asText()).isNotBlank();
+
+    InOrder order = inOrder(runner);
+    order
+        .verify(runner)
+        .runTableCommand(
+            eq(KS),
+            eq("agent_memory"),
+            isA(InsertOneCommand.class),
+            eq(ApiFeature.MCP_MEMORY),
+            eq(false));
+    order
+        .verify(runner)
+        .runKeyspaceCommand(eq(KS), isA(CreateTableCommand.class), eq(ApiFeature.MCP_MEMORY));
+    order
+        .verify(runner)
+        .runTableCommand(
+            eq(KS),
+            eq("agent_memory"),
+            isA(CreateVectorIndexCommand.class),
+            eq(ApiFeature.MCP_MEMORY),
+            anyBoolean());
+    order
+        .verify(runner)
+        .runTableCommand(
+            eq(KS),
+            eq("agent_memory"),
+            isA(CreateTextIndexCommand.class),
+            eq(ApiFeature.MCP_MEMORY),
+            anyBoolean());
+    order
+        .verify(runner)
+        .runTableCommand(
+            eq(KS),
+            eq("agent_memory"),
+            isA(CreateIndexCommand.class),
+            eq(ApiFeature.MCP_MEMORY),
+            anyBoolean());
+    order
+        .verify(runner)
+        .runTableCommand(
+            eq(KS),
+            eq("agent_memory"),
+            isA(InsertOneCommand.class),
+            eq(ApiFeature.MCP_MEMORY),
+            eq(true));
+    order.verifyNoMoreInteractions();
+  }
+
+  @Test
+  void missingProviderStopsBeforeDdl() {
+    when(vectorize.provider()).thenReturn(Optional.empty());
+    tableCommandsReturn(tableMissing());
+
+    ToolResponse response = await(service.store(null, null, "hello", null));
+
+    assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_NOT_CONFIGURED");
+    verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
+    verify(runner).runTableCommand(anyString(), anyString(), any(), any(), anyBoolean());
+  }
+
+  @Test
+  void lexicalUnavailableDoesNotBlockSetup() {
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(false)))
+        .thenReturn(Uni.createFrom().item(tableMissing()));
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(true)))
+        .thenReturn(Uni.createFrom().item(ok()));
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(CreateTextIndexCommand.class), any(), anyBoolean()))
+        .thenReturn(
+            Uni.createFrom().item(failing(SchemaException.Code.LEXICAL_FEATURE_NOT_ENABLED.get())));
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(ok()));
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(ok()));
+    keyspaceCommandsReturn(ok());
+
+    ToolResponse response = await(service.store(null, null, "hello", null));
+
+    assertThat(response.isError()).isFalse();
+    verify(runner)
+        .runTableCommand(
+            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean());
+  }
+
+  @Test
+  void unauthorizedSetupNamesTheTable() {
+    tableCommandsReturn(tableMissing());
+    keyspaceCommandsReturn(
+        failing(
+            APISecurityException.Code.UNAUTHORIZED_ACCESS.get(
+                "keyspace", KS, "table", "agent_memory")));
+
+    ToolResponse response = await(service.store(null, null, "hello", null));
+
+    assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_SETUP_NOT_ALLOWED");
+    assertThat(errorMessage(response)).contains("agent_memory");
+    verify(runner, never())
+        .runTableCommand(
+            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean());
+  }
+
+  @Test
+  void otherSetupErrorIsReturnedAsIs() {
+    tableCommandsReturn(tableMissing());
+    keyspaceCommandsReturn(failing(SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", KS)));
+
+    ToolResponse response = await(service.store(null, null, "hello", null));
+
+    assertThat(errorCode(response)).isEqualTo("UNKNOWN_KEYSPACE");
+  }
+
+  @Test
+  void retryThatStillFailsIsReturnedWithoutSecondSetup() {
+    tableCommandsReturn(tableMissing());
+    keyspaceCommandsReturn(ok());
+
+    ToolResponse response = await(service.store(null, null, "hello", null));
+
+    assertThat(errorCode(response)).isEqualTo("UNKNOWN_COLLECTION_OR_TABLE");
+    verify(runner, org.mockito.Mockito.times(1))
+        .runKeyspaceCommand(anyString(), any(KeyspaceCommand.class), any());
+  }
+
+  @Test
+  void incompatibleTableIsReportedNotChanged() {
+    tableCommandsReturn(
+        failing(
+            FilterException.Code.UNKNOWN_TABLE_COLUMNS.get(
+                "keyspace",
+                KS,
+                "table",
+                "agent_memory",
+                "allColumns",
+                "a",
+                "unknownColumns",
+                "content_vector")));
+
+    ToolResponse response = await(service.store(null, null, "hello", null));
+
+    assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_TABLE_INCOMPATIBLE");
+    verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
+    verify(runner).runTableCommand(anyString(), anyString(), any(), any(), anyBoolean());
+  }
+
+  @Test
+  void deleteUnknownIdIsNotFound() {
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(FindOneCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(noRow()));
+
+    ToolResponse response = await(service.delete(null, null, newId()));
+
+    assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_NOT_FOUND");
+    verify(runner, never())
+        .runTableCommand(
+            anyString(), anyString(), isA(DeleteOneCommand.class), any(), anyBoolean());
+  }
+
+  @Test
+  void updateNeverUpserts() {
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(FindOneCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(noRow()));
+
+    ToolResponse response = await(service.update(null, null, newId(), "new", null));
+
+    assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_NOT_FOUND");
+    verify(runner, never())
+        .runTableCommand(
+            anyString(), anyString(), isA(UpdateOneCommand.class), any(), anyBoolean());
+  }
+
+  @Test
+  void deleteAndUpdateRunAfterTheRowIsFound() throws Exception {
+    String id = newId();
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(FindOneCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(row()));
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(DeleteOneCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(ok()));
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(UpdateOneCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(ok()));
+
+    JsonNode deleted =
+        MAPPER.valueToTree(await(service.delete("ks", "ns", id)).structuredContent());
+    assertThat(deleted.get("deleted").asBoolean()).isTrue();
+    assertThat(deleted.get("memory_id").asText()).isEqualTo(id);
+    assertThat(deleted.get("namespace").asText()).isEqualTo("ns");
+
+    JsonNode updated =
+        MAPPER.valueToTree(await(service.update("ks", "ns", id, "c", null)).structuredContent());
+    assertThat(updated.get("memory_id").asText()).isEqualTo(id);
+    assertThat(updated.get("updated_at").asText()).isNotBlank();
+  }
+
+  @Test
+  void malformedIdIsInvalidArgument() {
+    String v4 = UUID.randomUUID().toString();
+    for (String bad : new String[] {"not-a-uuid", v4}) {
+      assertThat(errorCode(await(service.delete(null, null, bad))))
+          .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+      assertThat(errorCode(await(service.update(null, null, bad, "c", null))))
+          .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+    }
+    verifyNoInteractions(runner);
+  }
+
+  @Test
+  void searchOutOfRangeTopKIsInvalidArgument() {
+    assertThat(errorCode(await(service.search(null, null, "q", 0, null))))
+        .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+    assertThat(errorCode(await(service.search(null, null, "q", 51, null))))
+        .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+    verifyNoInteractions(runner);
+  }
+
+  @Test
+  void otherArgumentChecksRunNoCommands() {
+    assertThat(errorCode(await(service.store(null, null, "  ", null))))
+        .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+    assertThat(errorCode(await(service.store(null, " ", "c", null))))
+        .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+    assertThat(errorCode(await(service.search(null, null, "", 5, null))))
+        .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+    assertThat(errorCode(await(service.list(null, null, 0))))
+        .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+    assertThat(errorCode(await(service.list(null, null, 101))))
+        .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+    assertThat(errorCode(await(service.update(null, null, newId(), null, null))))
+        .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+    verifyNoInteractions(runner);
+  }
+
+  @Test
+  void listReturnsMemories() throws Exception {
+    JsonNode doc =
+        MAPPER.readTree(
+            "{\"memory_id\":\"a\",\"namespace\":\"default\",\"content\":\"c\",\"metadata\":{}}");
+    tableCommandsReturn(
+        new CommandResult(
+            new ResponseData.MultiResponseData(java.util.List.of(doc), null), null, null));
+
+    ToolResponse response = await(service.list(null, null, 10));
+
+    assertThat(response.isError()).isFalse();
+    assertThat(MAPPER.valueToTree(response.structuredContent()).at("/memories/0/content").asText())
+        .isEqualTo("c");
+  }
+
+  @Test
+  void runnerFailurePropagates() {
+    when(runner.runTableCommand(anyString(), anyString(), any(), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().failure(new IllegalStateException("scope")));
+
+    var failure =
+        service
+            .store(null, null, "hello", null)
+            .subscribe()
+            .withSubscriber(io.smallrye.mutiny.helpers.test.UniAssertSubscriber.create());
+
+    failure.awaitFailure().assertFailedWith(IllegalStateException.class, "scope");
+  }
+}

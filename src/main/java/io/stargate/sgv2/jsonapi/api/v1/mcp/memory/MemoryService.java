@@ -1,0 +1,397 @@
+package io.stargate.sgv2.jsonapi.api.v1.mcp.memory;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.uuid.Generators;
+import com.fasterxml.uuid.NoArgGenerator;
+import io.quarkiverse.mcp.server.ToolResponse;
+import io.smallrye.mutiny.Uni;
+import io.stargate.sgv2.jsonapi.api.model.command.CollectionCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
+import io.stargate.sgv2.jsonapi.api.model.command.KeyspaceCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.ResponseData;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.McpResource;
+import io.stargate.sgv2.jsonapi.config.McpMemoryConfig;
+import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
+import io.stargate.sgv2.jsonapi.exception.DocumentException;
+import io.stargate.sgv2.jsonapi.exception.SchemaException;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+/**
+ * Runs the agent-memory operations against the server-managed {@code agent_memory} table. The table
+ * is created on first use: when a command fails because the table does not exist, the service runs
+ * the setup commands once and retries the original command once. Updates and deletes read the row
+ * first, so they never upsert and an unknown id is reported as not found.
+ *
+ * <p>Only {@link CommandResult#errors()} is inspected. A failed {@link Uni} from the command runner
+ * (for example an OAuth scope failure) is never recovered, so it reaches the MCP transport as is.
+ */
+@ApplicationScoped
+public class MemoryService {
+  private static final NoArgGenerator UUID_V7_GENERATOR = Generators.timeBasedEpochGenerator();
+  private static final ApiFeature FEATURE = ApiFeature.MCP_MEMORY;
+  private static final String TABLE_MISSING = "UNKNOWN_COLLECTION_OR_TABLE";
+  private static final String LEXICAL_DISABLED = "LEXICAL_FEATURE_NOT_ENABLED";
+  private static final String UNAUTHORIZED = "UNAUTHORIZED_ACCESS";
+  // Codes returned when the existing table lacks a column the memory commands use.
+  private static final List<String> INCOMPATIBLE_CODES = List.of("UNKNOWN_TABLE_COLUMNS");
+  private static final int MAX_TOP_K = 50;
+  private static final int MAX_LIMIT = 100;
+
+  private final McpResource runner;
+  private final McpMemoryConfig config;
+  private final ObjectMapper objectMapper;
+
+  @Inject
+  public MemoryService(McpResource runner, McpMemoryConfig config, ObjectMapper objectMapper) {
+    this.runner = runner;
+    this.config = config;
+    this.objectMapper = objectMapper;
+  }
+
+  /** Either a successful command result or the tool response that ends the operation. */
+  private record Outcome(CommandResult result, ToolResponse failure) {
+    static Outcome ok(CommandResult result) {
+      return new Outcome(result, null);
+    }
+
+    static Outcome failed(ToolResponse failure) {
+      return new Outcome(null, failure);
+    }
+  }
+
+  public Uni<ToolResponse> store(
+      String keyspace, String namespace, String content, Map<String, String> metadata) {
+    String ks = keyspace(keyspace);
+    String ns = namespace(namespace);
+    if (isBlank(ns)) {
+      return invalid("namespace must not be blank");
+    }
+    if (isBlank(content)) {
+      return invalid("content must not be blank");
+    }
+    UUID id = UUID_V7_GENERATOR.generate();
+    Instant now = now();
+    return run(ks, MemoryCommands.insert(ns, id, content, metadata, now))
+        .map(
+            o ->
+                o.failure() != null
+                    ? o.failure()
+                    : MemoryResults.success(
+                        fields(
+                            "memory_id",
+                            id.toString(),
+                            "namespace",
+                            ns,
+                            "created_at",
+                            now.toString())));
+  }
+
+  public Uni<ToolResponse> search(
+      String keyspace, String namespace, String query, int topK, Map<String, String> metadata) {
+    String ks = keyspace(keyspace);
+    String ns = namespace(namespace);
+    if (isBlank(ns)) {
+      return invalid("namespace must not be blank");
+    }
+    if (isBlank(query)) {
+      return invalid("query must not be blank");
+    }
+    if (topK < 1 || topK > MAX_TOP_K) {
+      return invalid("top_k must be between 1 and " + MAX_TOP_K);
+    }
+    return run(ks, MemoryCommands.search(ns, query, topK, metadata)).map(this::memories);
+  }
+
+  public Uni<ToolResponse> list(String keyspace, String namespace, int limit) {
+    String ks = keyspace(keyspace);
+    String ns = namespace(namespace);
+    if (isBlank(ns)) {
+      return invalid("namespace must not be blank");
+    }
+    if (limit < 1 || limit > MAX_LIMIT) {
+      return invalid("limit must be between 1 and " + MAX_LIMIT);
+    }
+    return run(ks, MemoryCommands.list(ns, limit)).map(this::memories);
+  }
+
+  public Uni<ToolResponse> update(
+      String keyspace,
+      String namespace,
+      String memoryId,
+      String content,
+      Map<String, String> metadata) {
+    String ks = keyspace(keyspace);
+    String ns = namespace(namespace);
+    if (isBlank(ns)) {
+      return invalid("namespace must not be blank");
+    }
+    if (content == null && metadata == null) {
+      return invalid("update needs content, metadata or both");
+    }
+    if (content != null && content.isBlank()) {
+      return invalid("content must not be blank");
+    }
+    Optional<UUID> id = parseId(memoryId);
+    if (id.isEmpty()) {
+      return invalid(invalidIdDetail(memoryId));
+    }
+    Instant now = now();
+    return readThen(
+        ks,
+        ns,
+        id.get(),
+        () ->
+            run(ks, MemoryCommands.update(ns, id.get(), content, metadata, now))
+                .map(
+                    o ->
+                        o.failure() != null
+                            ? o.failure()
+                            : MemoryResults.success(
+                                fields(
+                                    "memory_id",
+                                    id.get().toString(),
+                                    "namespace",
+                                    ns,
+                                    "updated_at",
+                                    now.toString()))));
+  }
+
+  public Uni<ToolResponse> delete(String keyspace, String namespace, String memoryId) {
+    String ks = keyspace(keyspace);
+    String ns = namespace(namespace);
+    if (isBlank(ns)) {
+      return invalid("namespace must not be blank");
+    }
+    Optional<UUID> id = parseId(memoryId);
+    if (id.isEmpty()) {
+      return invalid(invalidIdDetail(memoryId));
+    }
+    return readThen(
+        ks,
+        ns,
+        id.get(),
+        () ->
+            run(ks, MemoryCommands.delete(ns, id.get()))
+                .map(
+                    o -> {
+                      if (o.failure() != null) {
+                        return o.failure();
+                      }
+                      Map<String, Object> payload = new LinkedHashMap<>();
+                      payload.put("deleted", true);
+                      payload.put("memory_id", id.get().toString());
+                      payload.put("namespace", ns);
+                      return MemoryResults.success(payload);
+                    }));
+  }
+
+  /** Looks the row up first; runs {@code next} only when it exists. */
+  private Uni<ToolResponse> readThen(
+      String keyspace, String namespace, UUID id, Supplier<Uni<ToolResponse>> next) {
+    return run(keyspace, MemoryCommands.findByKey(namespace, id))
+        .flatMap(
+            o -> {
+              if (o.failure() != null) {
+                return Uni.createFrom().item(o.failure());
+              }
+              if (!found(o.result())) {
+                return Uni.createFrom()
+                    .item(
+                        MemoryResults.error(
+                            DocumentException.Code.MCP_MEMORY_NOT_FOUND.get(
+                                "memoryId", id.toString(), "namespace", namespace)));
+              }
+              return next.get();
+            });
+  }
+
+  /** Runs a table command, creating the table on first use and retrying once. */
+  private Uni<Outcome> run(String keyspace, ObjectNode command) {
+    return runner
+        .runTableCommand(keyspace, MemoryCommands.TABLE, collectionCommand(command), FEATURE, false)
+        .flatMap(
+            first -> {
+              if (!TABLE_MISSING.equals(MemoryResults.firstErrorCode(first).orElse(null))) {
+                return Uni.createFrom().item(classify(keyspace, first));
+              }
+              return setup(keyspace)
+                  .flatMap(
+                      setupFailure ->
+                          setupFailure != null
+                              ? Uni.createFrom().item(Outcome.failed(setupFailure))
+                              : runner
+                                  .runTableCommand(
+                                      keyspace,
+                                      MemoryCommands.TABLE,
+                                      collectionCommand(command),
+                                      FEATURE,
+                                      true)
+                                  .map(retry -> classify(keyspace, retry)));
+            });
+  }
+
+  private Outcome classify(String keyspace, CommandResult result) {
+    if (result.errors().isEmpty()) {
+      return Outcome.ok(result);
+    }
+    var first = result.errors().get(0);
+    if (INCOMPATIBLE_CODES.contains(first.errorCode())) {
+      return Outcome.failed(
+          MemoryResults.error(
+              SchemaException.Code.MCP_MEMORY_TABLE_INCOMPATIBLE.get(
+                  "keyspace", keyspace, "table", MemoryCommands.TABLE, "detail", first.message())));
+    }
+    return Outcome.failed(MemoryResults.error(result));
+  }
+
+  /** Creates the table and its indexes in order; the item is null on success, else the failure. */
+  private Uni<ToolResponse> setup(String keyspace) {
+    Optional<String> provider = config.vectorize().provider();
+    Optional<String> model = config.vectorize().modelName();
+    Optional<Integer> dimension = config.vectorize().dimension();
+    if (provider.isEmpty() || model.isEmpty() || dimension.isEmpty()) {
+      return Uni.createFrom()
+          .item(
+              MemoryResults.error(
+                  SchemaException.Code.MCP_MEMORY_NOT_CONFIGURED.get(
+                      "table", MemoryCommands.TABLE)));
+    }
+    Uni<ToolResponse> chain =
+        runner
+            .runKeyspaceCommand(
+                keyspace,
+                keyspaceCommand(
+                    MemoryCommands.createTable(provider.get(), model.get(), dimension.get())),
+                FEATURE)
+            .map(r -> setupFailure(keyspace, r, false));
+    for (ObjectNode index : MemoryCommands.createIndexes()) {
+      boolean text = index.has("createTextIndex");
+      chain =
+          chain.flatMap(
+              failure ->
+                  failure != null
+                      ? Uni.createFrom().item(failure)
+                      : runner
+                          .runTableCommand(
+                              keyspace,
+                              MemoryCommands.TABLE,
+                              collectionCommand(index),
+                              FEATURE,
+                              true)
+                          .map(r -> setupFailure(keyspace, r, text)));
+    }
+    return chain;
+  }
+
+  private ToolResponse setupFailure(String keyspace, CommandResult result, boolean isTextIndex) {
+    if (result.errors().isEmpty()) {
+      return null;
+    }
+    String code = MemoryResults.firstErrorCode(result).orElse("");
+    if (isTextIndex && LEXICAL_DISABLED.equals(code)) {
+      return null;
+    }
+    if (UNAUTHORIZED.equals(code)) {
+      return MemoryResults.error(
+          SchemaException.Code.MCP_MEMORY_SETUP_NOT_ALLOWED.get(
+              "keyspace", keyspace, "table", MemoryCommands.TABLE));
+    }
+    return MemoryResults.error(result);
+  }
+
+  private ToolResponse memories(Outcome outcome) {
+    if (outcome.failure() != null) {
+      return outcome.failure();
+    }
+    return MemoryResults.success(Map.of("memories", MemoryResults.records(outcome.result())));
+  }
+
+  private static boolean found(CommandResult result) {
+    ResponseData data = result.data();
+    if (data == null) {
+      return false;
+    }
+    // A findOne without a match carries a null document; getResponseDocuments() cannot hold it.
+    if (data instanceof ResponseData.SingleResponseData single) {
+      JsonNode doc = single.document();
+      return doc != null && !doc.isNull();
+    }
+    return !data.getResponseDocuments().isEmpty();
+  }
+
+  private CollectionCommand collectionCommand(ObjectNode node) {
+    try {
+      return objectMapper.treeToValue(node, CollectionCommand.class);
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException("Could not build memory command " + node, e);
+    }
+  }
+
+  private KeyspaceCommand keyspaceCommand(ObjectNode node) {
+    try {
+      return objectMapper.treeToValue(node, KeyspaceCommand.class);
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException("Could not build memory command " + node, e);
+    }
+  }
+
+  private static Optional<UUID> parseId(String memoryId) {
+    if (memoryId == null) {
+      return Optional.empty();
+    }
+    try {
+      UUID id = UUID.fromString(memoryId.trim());
+      return id.version() == 7 ? Optional.of(id) : Optional.empty();
+    } catch (IllegalArgumentException e) {
+      return Optional.empty();
+    }
+  }
+
+  private static String invalidIdDetail(String memoryId) {
+    return "memory_id '" + memoryId + "' is not a memory id returned by this server";
+  }
+
+  private static Uni<ToolResponse> invalid(String detail) {
+    return Uni.createFrom()
+        .item(
+            MemoryResults.error(
+                DocumentException.Code.MCP_MEMORY_INVALID_ARGUMENT.get("detail", detail)));
+  }
+
+  private static String keyspace(String keyspace) {
+    return keyspace == null ? MemoryCommands.DEFAULT_KEYSPACE : keyspace;
+  }
+
+  private static String namespace(String namespace) {
+    return namespace == null ? MemoryCommands.DEFAULT_NAMESPACE : namespace;
+  }
+
+  private static boolean isBlank(String value) {
+    return value == null || value.isBlank();
+  }
+
+  // The database stores milliseconds, so return exactly what is written.
+  private static Instant now() {
+    return Instant.now().truncatedTo(ChronoUnit.MILLIS);
+  }
+
+  private static Map<String, Object> fields(String... keyValues) {
+    Map<String, Object> map = new LinkedHashMap<>();
+    for (int i = 0; i < keyValues.length; i += 2) {
+      map.put(keyValues[i], keyValues[i + 1]);
+    }
+    return map;
+  }
+}
