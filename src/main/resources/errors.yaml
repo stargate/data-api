@@ -1544,7 +1544,7 @@ request-errors:
     code: MCP_MEMORY_TABLE_INCOMPATIBLE
     title: MCP memory table is incompatible
     body: |-
-      The table ${keyspace}.${table} exists but does not have the memory columns. MCP memory did not change it. ${detail}
+      ${keyspace}.${table} exists but is not the MCP memory table. MCP memory did not change it. ${detail}
 
   - scope: SCHEMA
     code: MCP_MEMORY_SETUP_NOT_ALLOWED

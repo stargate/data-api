@@ -376,6 +376,11 @@ class MemoryServiceTest {
     ToolResponse response = await(service.store(null, null, "hello", null));
 
     assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_TABLE_INCOMPATIBLE");
+    assertThat(errorMessage(response))
+        .contains(
+            KS
+                + ".agent_memory exists but is not the MCP memory table. MCP memory did not"
+                + " change it.");
     verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
     verify(runner).runTableCommand(anyString(), anyString(), any(), any(), anyBoolean());
   }
