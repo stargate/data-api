@@ -165,9 +165,8 @@ class McpMemoryToolsIntegrationTest extends McpMemoryTestSupport {
     assertEquals(id, first.getString("memory_id"));
     assertEquals(ns, first.getString("namespace"));
     assertEquals(content(0), first.getString("content"));
-    // No score assertion: the Data API only projects $similarity for a table vector sort when the
-    // query vector is known while the command is resolved, which is not the case for a vectorize
-    // (text) sort. The score is therefore absent here; see the task report.
+    // No score assertion: Data API tables drop $similarity when the sort is a text value that the
+    // server embeds (a vectorize sort), so search_memory returns no score in this version.
   }
 
   @Test
@@ -357,18 +356,22 @@ class McpMemoryToolsIntegrationTest extends McpMemoryTestSupport {
                   call(
                       clientA,
                       "store_memory",
-                      args("keyspace", keyspace, "namespace", "a", "content", content(0))));
+                      args("keyspace", keyspace, "namespace", "race", "content", content(0))));
       var futureB =
           CompletableFuture.supplyAsync(
               () ->
                   call(
                       clientB,
                       "store_memory",
-                      args("keyspace", keyspace, "namespace", "b", "content", content(1))));
+                      args("keyspace", keyspace, "namespace", "race", "content", content(1))));
       var a = futureA.get(120, TimeUnit.SECONDS);
       var b = futureB.get(120, TimeUnit.SECONDS);
       assertThat(a.isError()).as("first call: %s", a.structuredContent()).isFalse();
       assertThat(b.isError()).as("second call: %s", b.structuredContent()).isFalse();
+      // Both memories were stored, not only reported as stored.
+      assertThat(ids(list(keyspace, "race")))
+          .containsExactlyInAnyOrder(
+              structured(a).getString("memory_id"), structured(b).getString("memory_id"));
     } finally {
       clientA.disconnect();
       clientB.disconnect();
