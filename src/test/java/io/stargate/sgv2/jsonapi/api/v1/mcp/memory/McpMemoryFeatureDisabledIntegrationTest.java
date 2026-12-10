@@ -48,11 +48,19 @@ class McpMemoryFeatureDisabledIntegrationTest extends McpMemoryTestSupport {
 
   @Test
   void storeFailsWhenMemoryDisabled() {
-    assertErrorCode(
-        call(
-            "store_memory",
-            Map.of("keyspace", keyspaceName, "content", SAMPLE_VECTORIZE_CONTENTS.get(0))),
-        "MCP_MEMORY_FEATURE_NOT_ENABLED");
+    // A keyspace of its own: storeSucceedsWithHeaderEnable creates the table in the shared one.
+    String keyspace = randomName("mcp_mem_off_");
+    createKeyspace(keyspace);
+    try {
+      assertErrorCode(
+          call(
+              "store_memory",
+              Map.of("keyspace", keyspace, "content", SAMPLE_VECTORIZE_CONTENTS.get(0))),
+          "MCP_MEMORY_FEATURE_NOT_ENABLED");
+      assertNoMemoryTable(keyspace);
+    } finally {
+      dropKeyspace(keyspace);
+    }
   }
 
   @Test
