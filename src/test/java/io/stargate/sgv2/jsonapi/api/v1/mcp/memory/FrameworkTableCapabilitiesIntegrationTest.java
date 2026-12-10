@@ -3,18 +3,13 @@ package io.stargate.sgv2.jsonapi.api.v1.mcp.memory;
 import static io.stargate.sgv2.jsonapi.service.embedding.operation.test.CustomITEmbeddingProvider.SAMPLE_VECTORIZE_CONTENTS;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.quarkiverse.mcp.server.MetaKey;
 import io.quarkiverse.mcp.server.ToolResponse;
-import io.quarkiverse.mcp.server.test.McpAssured;
 import io.quarkiverse.mcp.server.test.McpAssured.McpStreamableTestClient;
 import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusIntegrationTest;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandName;
-import io.stargate.sgv2.jsonapi.service.embedding.operation.test.CustomITEmbeddingProvider;
 import io.stargate.sgv2.jsonapi.testresource.DseTestResource;
-import io.vertx.core.MultiMap;
 import io.vertx.core.json.JsonObject;
-import java.net.URI;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -54,14 +49,6 @@ class FrameworkTableCapabilitiesIntegrationTest extends McpMemoryTestSupport {
   private String middleMnemoId;
   private final Map<String, ToolResponse> mem0IndexResults = new LinkedHashMap<>();
   private final Map<String, ToolResponse> mnemoIndexResults = new LinkedHashMap<>();
-
-  private static Map<String, Object> args(Object... keyValues) {
-    Map<String, Object> map = new LinkedHashMap<>();
-    for (int i = 0; i < keyValues.length; i += 2) {
-      map.put((String) keyValues[i], keyValues[i + 1]);
-    }
-    return map;
-  }
 
   private static String uuid(int i) {
     return String.format("00000000-0000-7000-8000-%012d", i);
@@ -122,7 +109,7 @@ class FrameworkTableCapabilitiesIntegrationTest extends McpMemoryTestSupport {
       String text = SAMPLE_VECTORIZE_CONTENTS.get(i % SAMPLE_VECTORIZE_CONTENTS.size());
       String createdAt = base.plus(i * 60L, ChronoUnit.SECONDS).toString();
       mem0Rows.add(
-          args(
+          toolArgs(
               "memory_id",
               uuid(i),
               "memory",
@@ -144,7 +131,7 @@ class FrameworkTableCapabilitiesIntegrationTest extends McpMemoryTestSupport {
               "updated_at",
               createdAt));
       mnemoRows.add(
-          args(
+          toolArgs(
               "domain", "d" + (i % 3 + 1),
               "memory_id", uuid(i),
               "content", text,
@@ -163,7 +150,7 @@ class FrameworkTableCapabilitiesIntegrationTest extends McpMemoryTestSupport {
     return call(
         mcpClient,
         command,
-        args(
+        toolArgs(
             "keyspace",
             keyspace,
             "table",
@@ -179,7 +166,7 @@ class FrameworkTableCapabilitiesIntegrationTest extends McpMemoryTestSupport {
         call(
             embeddingClient(),
             CommandName.Names.INSERT_MANY,
-            args("keyspace", keyspace, "collection", table, "documents", rows));
+            toolArgs("keyspace", keyspace, "collection", table, "documents", rows));
     assertThat(response.isError())
         .as("insertMany into %s: %s", table, response.content())
         .isFalse();
@@ -190,18 +177,7 @@ class FrameworkTableCapabilitiesIntegrationTest extends McpMemoryTestSupport {
   /** A client of the default MCP server that also sends the embedding key. */
   private McpStreamableTestClient embeddingClient() {
     if (embedding == null) {
-      embedding =
-          McpAssured.newStreamableClient()
-              .setStateless()
-              .setBaseUri(URI.create(MCP_HOSTNAME + getTestPort()))
-              .setMcpPath(MCP_PATH)
-              .setAdditionalHeaders(
-                  msg ->
-                      MultiMap.caseInsensitiveMultiMap()
-                          .addAll(authHeaders())
-                          .add("x-embedding-api-key", CustomITEmbeddingProvider.TEST_API_KEY))
-              .build()
-              .connect();
+      embedding = newEmbeddingClient();
     }
     return embedding;
   }
@@ -221,21 +197,11 @@ class FrameworkTableCapabilitiesIntegrationTest extends McpMemoryTestSupport {
       Map<String, Object> filter,
       Map<String, Object> sort,
       Map<String, Object> options) {
-    Map<String, Object> a = args("keyspace", keyspace, "collection", table);
+    Map<String, Object> a = toolArgs("keyspace", keyspace, "collection", table);
     if (filter != null) a.put("filter", filter);
     if (sort != null) a.put("sort", sort);
     if (options != null) a.put("options", options);
     return call(embeddingClient(), CommandName.Names.FIND, a);
-  }
-
-  private static List<String> warningCodes(ToolResponse response) {
-    var status = (JsonObject) response._meta().get(MetaKey.of("status"));
-    if (status == null || !status.containsKey("warnings")) {
-      return List.of();
-    }
-    return status.getJsonArray("warnings").stream()
-        .map(o -> ((JsonObject) o).getString("errorCode"))
-        .toList();
   }
 
   private static List<JsonObject> documents(ToolResponse response) {
@@ -276,7 +242,7 @@ class FrameworkTableCapabilitiesIntegrationTest extends McpMemoryTestSupport {
         call(
             embeddingClient(),
             CommandName.Names.FIND,
-            args("keyspace", randomName("no_such_ks_"), "collection", "memories"));
+            toolArgs("keyspace", randomName("no_such_ks_"), "collection", "memories"));
     assertErrorCode(response, "UNKNOWN_KEYSPACE");
   }
 
@@ -360,7 +326,7 @@ class FrameworkTableCapabilitiesIntegrationTest extends McpMemoryTestSupport {
         find(
             MEM0,
             Map.of("user_id", "u1"),
-            args("created_at", -1, "memory_id", -1),
+            toolArgs("created_at", -1, "memory_id", -1),
             Map.of("skip", 2, "limit", 3));
     assertThat(column(response, "memory_id")).containsExactly(uuid(3), uuid(0));
     assertThat(warningCodes(response)).containsExactly("IN_MEMORY_SORTING_DUE_SKIP_OPTIONS");

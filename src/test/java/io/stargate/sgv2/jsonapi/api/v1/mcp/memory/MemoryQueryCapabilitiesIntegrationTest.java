@@ -3,21 +3,15 @@ package io.stargate.sgv2.jsonapi.api.v1.mcp.memory;
 import static io.stargate.sgv2.jsonapi.service.embedding.operation.test.CustomITEmbeddingProvider.SAMPLE_VECTORIZE_CONTENTS;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.quarkiverse.mcp.server.MetaKey;
 import io.quarkiverse.mcp.server.ToolResponse;
-import io.quarkiverse.mcp.server.test.McpAssured;
 import io.quarkiverse.mcp.server.test.McpAssured.McpStreamableTestClient;
 import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusIntegrationTest;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandName;
-import io.stargate.sgv2.jsonapi.service.embedding.operation.test.CustomITEmbeddingProvider;
 import io.stargate.sgv2.jsonapi.testresource.DseTestResource;
-import io.vertx.core.MultiMap;
 import io.vertx.core.json.JsonObject;
-import java.net.URI;
 import java.time.Instant;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
@@ -31,30 +25,11 @@ class MemoryQueryCapabilitiesIntegrationTest extends McpMemoryTestSupport {
   private String between;
   private McpStreamableTestClient findClient;
 
-  private static Map<String, Object> args(Object... keyValues) {
-    Map<String, Object> map = new LinkedHashMap<>();
-    for (int i = 0; i < keyValues.length; i += 2) {
-      map.put((String) keyValues[i], keyValues[i + 1]);
-    }
-    return map;
-  }
-
   @BeforeAll
   void seed() throws Exception {
     keyspace = randomName("mcp_cap_");
     createKeyspace(keyspace);
-    findClient =
-        McpAssured.newStreamableClient()
-            .setStateless()
-            .setBaseUri(URI.create(MCP_HOSTNAME + getTestPort()))
-            .setMcpPath(MCP_PATH)
-            .setAdditionalHeaders(
-                msg ->
-                    MultiMap.caseInsensitiveMultiMap()
-                        .addAll(authHeaders())
-                        .add("x-embedding-api-key", CustomITEmbeddingProvider.TEST_API_KEY))
-            .build()
-            .connect();
+    findClient = newEmbeddingClient();
     String[] namespaces = {"a", "b", "c"};
     for (int i = 0; i < 6; i++) {
       store(namespaces[i % 3], i, i % 2 == 0);
@@ -69,7 +44,7 @@ class MemoryQueryCapabilitiesIntegrationTest extends McpMemoryTestSupport {
 
   private void store(String ns, int i, boolean withMeta) {
     Map<String, Object> a =
-        args(
+        toolArgs(
             "keyspace",
             keyspace,
             "namespace",
@@ -93,7 +68,7 @@ class MemoryQueryCapabilitiesIntegrationTest extends McpMemoryTestSupport {
   }
 
   private ToolResponse find(Map<String, Object> filter, Map<String, Object> sort, int limit) {
-    Map<String, Object> a = args("keyspace", keyspace, "collection", MemoryCommands.TABLE);
+    Map<String, Object> a = toolArgs("keyspace", keyspace, "collection", MemoryCommands.TABLE);
     if (filter != null) a.put("filter", filter);
     if (sort != null) a.put("sort", sort);
     a.put("options", Map.of("limit", limit));
@@ -102,16 +77,6 @@ class MemoryQueryCapabilitiesIntegrationTest extends McpMemoryTestSupport {
 
   private static List<String> errorCodes(ToolResponse response) {
     return structured(response).getJsonArray("errors").stream()
-        .map(o -> ((JsonObject) o).getString("errorCode"))
-        .toList();
-  }
-
-  private static List<String> warningCodes(ToolResponse response) {
-    var status = (JsonObject) response._meta().get(MetaKey.of("status"));
-    if (status == null || !status.containsKey("warnings")) {
-      return List.of();
-    }
-    return status.getJsonArray("warnings").stream()
         .map(o -> ((JsonObject) o).getString("errorCode"))
         .toList();
   }
@@ -125,7 +90,8 @@ class MemoryQueryCapabilitiesIntegrationTest extends McpMemoryTestSupport {
   private static final Map<String, Object> VSORT =
       Map.of("content_vector", SAMPLE_VECTORIZE_CONTENTS.get(0));
 
-  private static final Map<String, Object> NEWEST_FIRST = args("created_at", -1, "memory_id", -1);
+  private static final Map<String, Object> NEWEST_FIRST =
+      toolArgs("created_at", -1, "memory_id", -1);
 
   /** The database rejects ANN with an IN on the partition key. */
   @Test
@@ -194,9 +160,9 @@ class MemoryQueryCapabilitiesIntegrationTest extends McpMemoryTestSupport {
   /** An argument the tool does not declare is dropped; the call succeeds as without it. */
   @Test
   void capabilityUndeclaredArgument() {
-    var plain = ok(call("list_memories", args("keyspace", keyspace, "namespace", "a")));
+    var plain = ok(call("list_memories", toolArgs("keyspace", keyspace, "namespace", "a")));
     var withExtra =
-        ok(call("list_memories", args("keyspace", keyspace, "namespace", "a", "bogus", 1)));
+        ok(call("list_memories", toolArgs("keyspace", keyspace, "namespace", "a", "bogus", 1)));
     assertThat(withExtra.getJsonArray("memories")).hasSize(4);
     assertThat(withExtra).isEqualTo(plain);
   }
