@@ -109,7 +109,13 @@ class McpProtocolTest {
   @Test
   void listsEveryRegisteredToolInOrderAcrossPages() {
     var names = new ArrayList<String>();
-    toolManager.forEach(tool -> names.add(tool.name()));
+    // The memory server's tools are listed at /v1/mcp/memory, not here.
+    toolManager.forEach(
+        tool -> {
+          if (!tool.serverNames().contains("memory")) {
+            names.add(tool.name());
+          }
+        });
     assertThat(names).hasSizeGreaterThan(2 * TOOLS_PER_PAGE);
 
     assertToolPages(names);
