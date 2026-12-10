@@ -4,8 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.RETURNS_SELF;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -16,7 +19,10 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.quarkus.security.identity.SecurityIdentity;
 import io.smallrye.mutiny.Uni;
+import io.stargate.sgv2.jsonapi.ConfigPreLoader;
 import io.stargate.sgv2.jsonapi.TestConstants;
+import io.stargate.sgv2.jsonapi.api.model.command.CollectionCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.CommandConfig;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandContext;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandName;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
@@ -29,6 +35,8 @@ import io.stargate.sgv2.jsonapi.api.request.token.PrincipalTokenResolver;
 import io.stargate.sgv2.jsonapi.api.security.McpOAuthMetadata;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeatures;
+import io.stargate.sgv2.jsonapi.config.feature.FeaturesConfig;
+import io.stargate.sgv2.jsonapi.exception.APISecurityException;
 import io.stargate.sgv2.jsonapi.metrics.JsonProcessingMetricsReporter;
 import io.stargate.sgv2.jsonapi.service.cqldriver.CQLSessionCache;
 import io.stargate.sgv2.jsonapi.service.cqldriver.CqlSessionCacheSupplier;
@@ -40,16 +48,19 @@ import io.stargate.sgv2.jsonapi.service.schema.SchemaObjectCacheSupplier;
 import io.stargate.sgv2.jsonapi.service.schema.collections.CollectionSchemaObject;
 import io.vertx.core.MultiMap;
 import io.vertx.core.http.HttpServerRequest;
+import io.vertx.core.http.HttpServerResponse;
 import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.inject.Instance;
 import jakarta.validation.Validator;
 import java.security.Principal;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 
 /**
  * Tests for the command context of an MCP tool call. Each call gets one context, and that context
@@ -206,6 +217,158 @@ class McpResourceTest {
     assertThat(keyspaceContext.requestContext()).isSameAs(lookupRequest.getValue());
   }
 
+  @Test
+  void runTableCommandReturnsCommandResultNotToolResponse() {
+    var result = runTableCommand(true, false);
+
+    assertThat(result.errors()).isEmpty();
+    verify(commandProcessor).processCommand(any(), any());
+  }
+
+  @Test
+  void runTableCommandReportsDisabledFeature() {
+    var result = runTableCommand(false, false);
+
+    assertThat(result.errors()).hasSize(1);
+    assertThat(result.errors().get(0).errorCode()).isEqualTo("MCP_FEATURE_NOT_ENABLED");
+    verifyNoInteractions(commandProcessor);
+  }
+
+  @Test
+  void runTableCommandReportsDisabledMemoryFeature() {
+    // The request enables MCP but not MCP_MEMORY, so only the memory feature check fails.
+    var result = runTableCommand(true, false, ApiFeature.MCP_MEMORY);
+
+    assertThat(result.errors()).hasSize(1);
+    assertThat(result.errors().get(0).errorCode()).isEqualTo("MCP_MEMORY_FEATURE_NOT_ENABLED");
+    verifyNoInteractions(commandProcessor);
+  }
+
+  @Test
+  void runKeyspaceCommandReportsDisabledMemoryFeature() {
+    var commandConfig = mock(CommandConfig.class);
+    when(commandConfig.get(FeaturesConfig.class)).thenReturn(Map::of);
+    try (MockedStatic<ConfigPreLoader> configPreLoader = mockStatic(ConfigPreLoader.class)) {
+      configPreLoader.when(ConfigPreLoader::getPreLoadOrEmpty).thenReturn(commandConfig);
+      when(schemaObjectCache.getKeyspace(any(), any(), any(), eq(true)))
+          .thenReturn(Uni.createFrom().item(TEST_CONSTANTS.KEYSPACE_SCHEMA_OBJECT));
+
+      // The request enables MCP but not MCP_MEMORY, so only the memory feature check fails.
+      var result =
+          mcpResource(true)
+              .runKeyspaceCommand(
+                  TEST_CONSTANTS.KEYSPACE_NAME, keyspaceCommand(), ApiFeature.MCP_MEMORY)
+              .await()
+              .atMost(TIMEOUT);
+
+      assertThat(result.errors()).hasSize(1);
+      assertThat(result.errors().get(0).errorCode()).isEqualTo("MCP_MEMORY_FEATURE_NOT_ENABLED");
+      verifyNoInteractions(commandProcessor);
+    }
+  }
+
+  @Test
+  void databaseDenialUnderBearerAuthGetsForbiddenAndTheChallenge() {
+    var oauth = mock(McpOAuthMetadata.class);
+    var routingContext = mock(RoutingContext.class);
+    var response = mock(HttpServerResponse.class, RETURNS_SELF);
+    when(routingContext.response()).thenReturn(response);
+    when(oauth.bearerEnabled()).thenReturn(true);
+    when(oauth.challenge(routingContext)).thenReturn(Optional.of("Bearer resource_metadata=\"m\""));
+
+    mcpResource(oauth, routingContext).challengeIfUnauthorized(denied());
+
+    verify(response).setStatusCode(403);
+    verify(response).putHeader("WWW-Authenticate", "Bearer resource_metadata=\"m\"");
+  }
+
+  @Test
+  void otherResultsAndOtherAuthenticationLeaveTheResponseAlone() {
+    var oauth = mock(McpOAuthMetadata.class);
+    var routingContext = mock(RoutingContext.class);
+    var response = mock(HttpServerResponse.class, RETURNS_SELF);
+    when(routingContext.response()).thenReturn(response);
+    var resource = mcpResource(oauth, routingContext);
+
+    when(oauth.bearerEnabled()).thenReturn(false);
+    resource.challengeIfUnauthorized(denied());
+    when(oauth.bearerEnabled()).thenReturn(true);
+    resource.challengeIfUnauthorized(OK);
+
+    verifyNoInteractions(response);
+  }
+
+  private static CommandResult denied() {
+    return CommandResult.statusOnlyBuilder(RequestTracing.NO_OP)
+        .addThrowable(
+            APISecurityException.Code.UNAUTHORIZED_ACCESS.get("keyspace", "ks", "table", "t"))
+        .build();
+  }
+
+  @Test
+  void runTableCommandRejectsCollection() {
+    var result =
+        runTableCommand(true, false, ApiFeature.MCP, TEST_CONSTANTS.COLLECTION_SCHEMA_OBJECT);
+
+    assertThat(result.errors()).hasSize(1);
+    assertThat(result.errors().get(0).errorCode()).isEqualTo("MCP_MEMORY_TABLE_INCOMPATIBLE");
+    assertThat(result.errors().get(0).message()).contains("It is a collection, not a table.");
+    verifyNoInteractions(commandProcessor);
+  }
+
+  @Test
+  void runTableCommandForwardsForceRefresh() {
+    runTableCommand(true, true);
+
+    verify(schemaObjectCache).getTableBased(any(), any(), any(), eq(true));
+  }
+
+  /**
+   * Runs a table command through {@link McpResource#runTableCommand} with the MCP feature switched
+   * on or off by the request header, and waits for the result.
+   */
+  private CommandResult runTableCommand(boolean mcpEnabled, boolean forceSchemaRefresh) {
+    return runTableCommand(mcpEnabled, forceSchemaRefresh, ApiFeature.MCP);
+  }
+
+  private CommandResult runTableCommand(
+      boolean mcpEnabled, boolean forceSchemaRefresh, ApiFeature requiredFeature) {
+    // The test table has no table metadata, so give the spy the vector config a real table has.
+    var table = org.mockito.Mockito.spy(TEST_CONSTANTS.TABLE_SCHEMA_OBJECT);
+    doReturn(io.stargate.sgv2.jsonapi.service.cqldriver.executor.VectorConfig.NOT_ENABLED_CONFIG)
+        .when(table)
+        .vectorConfig();
+    return runTableCommand(mcpEnabled, forceSchemaRefresh, requiredFeature, table);
+  }
+
+  private CommandResult runTableCommand(
+      boolean mcpEnabled,
+      boolean forceSchemaRefresh,
+      ApiFeature requiredFeature,
+      io.stargate.sgv2.jsonapi.service.schema.SchemaObject schemaObject) {
+    var commandConfig = mock(CommandConfig.class);
+    when(commandConfig.get(FeaturesConfig.class)).thenReturn(Map::of);
+    try (MockedStatic<ConfigPreLoader> configPreLoader = mockStatic(ConfigPreLoader.class)) {
+      configPreLoader.when(ConfigPreLoader::getPreLoadOrEmpty).thenReturn(commandConfig);
+      doReturn(Uni.createFrom().item(schemaObject))
+          .when(schemaObjectCache)
+          .getTableBased(any(), any(), any(), eq(forceSchemaRefresh));
+      when(commandProcessor.processCommand(any(), any())).thenReturn(Uni.createFrom().item(OK));
+      var tableCommand = mock(CollectionCommand.class);
+      when(tableCommand.commandName()).thenReturn(CommandName.FIND);
+
+      return mcpResource(mcpEnabled)
+          .runTableCommand(
+              TEST_CONSTANTS.KEYSPACE_NAME,
+              TEST_CONSTANTS.COLLECTION_NAME,
+              tableCommand,
+              requiredFeature,
+              forceSchemaRefresh)
+          .await()
+          .atMost(TIMEOUT);
+    }
+  }
+
   /** Runs one tool call with {@link #context} and {@link #command} and waits for the response. */
   private ToolResponse callTool() {
     return mcpResource()
@@ -231,11 +394,21 @@ class McpResourceTest {
 
   /** An {@link McpResource} with enough of an HTTP request to build a real request context. */
   private McpResource mcpResource() {
+    return mcpResource(false);
+  }
+
+  /** As {@link #mcpResource()}, with the MCP feature header set on the request. */
+  private McpResource mcpResource(boolean mcpEnabled) {
     var headers = mock(MultiMap.class);
+    when(headers.get(ApiFeature.MCP.httpHeaderName())).thenReturn(String.valueOf(mcpEnabled));
     var httpRequest = mock(HttpServerRequest.class);
     when(httpRequest.headers()).thenReturn(headers);
     var routingContext = mock(RoutingContext.class);
     when(routingContext.request()).thenReturn(httpRequest);
+    return mcpResource(mock(McpOAuthMetadata.class), routingContext);
+  }
+
+  private McpResource mcpResource(McpOAuthMetadata oauthMetadata, RoutingContext routingContext) {
 
     var principal = mock(Principal.class);
     when(principal.getName()).thenReturn("test-token");
@@ -254,7 +427,7 @@ class McpResourceTest {
     return new McpResource(
         mock(ObjectMapper.class),
         mock(Validator.class),
-        mock(McpOAuthMetadata.class),
+        oauthMetadata,
         commandProcessor,
         mock(MeterRegistry.class),
         mock(JsonProcessingMetricsReporter.class),

@@ -51,14 +51,28 @@ public enum ApiFeature {
   RERANKING("reranking", false),
 
   /**
-   * MCP feature flag: if enabled, the API will expose MCP tools and capabilities.
+   * MCP feature flag: gates calls to the tools of the default MCP endpoint.
    *
-   * <p>If disabled, processing MCP commands will fail with {@link
-   * SchemaException.Code#MCP_FEATURE_NOT_ENABLED}.
+   * <p>The tools are listed either way. If disabled, a tool call fails with {@link
+   * SchemaException.Code#MCP_FEATURE_NOT_ENABLED}. With OAuth, the endpoint publishes its challenge
+   * and protected resource metadata only when this flag is enabled in server configuration.
    *
    * <p>Disabled by default.
    */
   MCP("mcp", false),
+
+  /**
+   * MCP agent-memory feature flag: gates calls to the memory tools. It is independent of {@link
+   * #MCP}.
+   *
+   * <p>The memory tools are listed either way. If disabled, a memory tool call fails with {@link
+   * SchemaException.Code#MCP_MEMORY_FEATURE_NOT_ENABLED}. With OAuth, the memory endpoint publishes
+   * its challenge and protected resource metadata only when this flag is enabled in server
+   * configuration.
+   *
+   * <p>Disabled by default.
+   */
+  MCP_MEMORY("mcp-memory", false),
 
   /**
    * The request will return a trace of the processing that includes a message of the steps taken,

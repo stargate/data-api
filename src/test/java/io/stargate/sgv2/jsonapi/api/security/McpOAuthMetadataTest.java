@@ -12,6 +12,7 @@ import io.stargate.sgv2.jsonapi.config.AuthConfig;
 import io.stargate.sgv2.jsonapi.config.McpAuthConfig;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
 import io.stargate.sgv2.jsonapi.config.feature.FeaturesConfig;
+import io.stargate.sgv2.jsonapi.util.LoggerTestWrapper;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.net.HostAndPort;
 import io.vertx.ext.web.RoutingContext;
@@ -22,6 +23,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -364,6 +366,173 @@ class McpOAuthMetadataTest {
     return config;
   }
 
+  private static final String MEMORY = ENDPOINT + "/memory";
+  private static final String MEMORY_RESOURCE = PUBLIC_BASE + MEMORY;
+  private static final String MEMORY_METADATA = METADATA + MEMORY;
+
+  @Test
+  void memoryAloneIsPublishedOnlyForTheMemoryEndpoint() {
+    try (var logs = new LoggerTestWrapper(McpOAuthMetadata.class)) {
+      // MCP is off in server configuration, so the default resource is neither published nor
+      // required as an audience.
+      var metadata =
+          metadata(
+              config(PUBLIC_BASE),
+              ENDPOINT,
+              Optional.of(MEMORY),
+              METADATA,
+              true,
+              false,
+              true,
+              MEMORY_RESOURCE);
+
+      assertThat(metadata.challenge(request(MEMORY)))
+          .contains("Bearer resource_metadata=\"" + PUBLIC_BASE + MEMORY_METADATA + "\"");
+      assertThat(metadata.memoryDocument(request(MEMORY_METADATA)).orElseThrow().resource())
+          .isEqualTo(URI.create(MEMORY_RESOURCE));
+      assertThat(metadata.document(request(METADATA))).isEmpty();
+      assertThat(metadata.challenge(request(ENDPOINT))).isEmpty();
+      assertThat(metadata.insufficientScopeChallenge(request(ENDPOINT), "s"))
+          .doesNotContain("resource_metadata");
+      assertThat(logs.logRecords()).isEmpty();
+    }
+  }
+
+  @Test
+  void defaultAloneDoesNotPublishTheMemoryEndpoint() {
+    try (var logs = new LoggerTestWrapper(McpOAuthMetadata.class)) {
+      // The memory flag is off, so its resource is not required as an audience either.
+      var metadata =
+          metadata(
+              config(PUBLIC_BASE),
+              ENDPOINT,
+              Optional.of(MEMORY),
+              METADATA,
+              true,
+              true,
+              false,
+              PUBLIC_BASE + ENDPOINT);
+
+      assertThat(metadata.challenge(request(MEMORY))).isEmpty();
+      assertThat(metadata.memoryDocument(request(MEMORY_METADATA))).isEmpty();
+      assertThat(metadata.challenge(request(ENDPOINT))).isPresent();
+      assertThat(metadata.document(request(METADATA))).isPresent();
+      assertThat(logs.logRecords()).isEmpty();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void memoryWithoutItsAudienceFailsAtStartup(boolean mcpEnabled) {
+    assertThatIllegalArgumentException()
+        .isThrownBy(
+            () ->
+                metadata(
+                    config(PUBLIC_BASE),
+                    ENDPOINT,
+                    Optional.of(MEMORY),
+                    METADATA,
+                    true,
+                    mcpEnabled,
+                    true,
+                    PUBLIC_BASE + ENDPOINT))
+        .withMessageContaining("mp.jwt.verify.audiences")
+        .withMessageContaining(MEMORY_RESOURCE);
+  }
+
+  @Test
+  void bothEndpointsPublishedWithBothAudiencesStaysQuiet() {
+    try (var logs = new LoggerTestWrapper(McpOAuthMetadata.class)) {
+      var metadata =
+          metadata(
+              config(PUBLIC_BASE),
+              ENDPOINT,
+              Optional.of(MEMORY),
+              METADATA,
+              true,
+              true,
+              true,
+              PUBLIC_BASE + ENDPOINT,
+              MEMORY_RESOURCE);
+
+      assertThat(metadata.challenge(request(MEMORY))).isPresent();
+      assertThat(metadata.challenge(request(ENDPOINT))).isPresent();
+      assertThat(logs.logRecords()).isEmpty();
+    }
+  }
+
+  @Test
+  void memoryAloneStillRequiresAuthorizationConfiguration() {
+    var missingServer = config(PUBLIC_BASE);
+    when(missingServer.serverUrl()).thenReturn(Optional.empty());
+    assertThatIllegalArgumentException()
+        .isThrownBy(
+            () ->
+                metadata(
+                    missingServer,
+                    ENDPOINT,
+                    Optional.of(MEMORY),
+                    METADATA,
+                    true,
+                    false,
+                    true,
+                    MEMORY_RESOURCE))
+        .withMessageContaining("stargate.mcp.auth.server-url is required");
+    var missingBase = config(PUBLIC_BASE);
+    when(missingBase.publicBaseUrl()).thenReturn(Optional.empty());
+    assertThatIllegalArgumentException()
+        .isThrownBy(
+            () ->
+                metadata(
+                    missingBase,
+                    ENDPOINT,
+                    Optional.of(MEMORY),
+                    METADATA,
+                    true,
+                    false,
+                    true,
+                    MEMORY_RESOURCE))
+        .withMessageContaining(
+            "stargate.mcp.auth.public-base-url or stargate.mcp.auth.public-host-suffix is required");
+  }
+
+  @Test
+  void memoryAloneWithAHostSuffixUsesTheRequestHost() {
+    var metadata =
+        metadata(
+            hostConfig(HOST_SUFFIX), ENDPOINT, Optional.of(MEMORY), METADATA, true, false, true);
+    assertThat(metadata.challenge(request(MEMORY, DATABASE_HOST, -1)))
+        .contains("Bearer resource_metadata=\"https://" + DATABASE_HOST + MEMORY_METADATA + "\"");
+    assertThat(metadata.challenge(request(ENDPOINT, DATABASE_HOST, -1))).isEmpty();
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    // endpoint, memory endpoint, metadata path
+    "/v1/mcp, /, " + METADATA,
+    "/service/tools, /service, /service" + METADATA,
+    "/v1/mcp, /v1/mcp, " + METADATA,
+    "/service/tools, /service/tools, /service" + METADATA
+  })
+  void oauthRejectsAMemoryEndpointAtTheHttpRootOrTheDefaultEndpoint(
+      String endpoint, String memoryEndpoint, String metadataPath) {
+    var missing = mock(McpAuthConfig.class);
+    for (boolean enabled : List.of(false, true)) {
+      assertThatIllegalArgumentException()
+          .isThrownBy(
+              () ->
+                  metadata(
+                      missing,
+                      endpoint,
+                      Optional.of(memoryEndpoint),
+                      metadataPath,
+                      true,
+                      enabled,
+                      enabled))
+          .withMessageContaining("quarkus.mcp.server.memory.http.root-path");
+    }
+  }
+
   private McpOAuthMetadata metadata(
       McpAuthConfig config,
       String endpoint,
@@ -371,15 +540,42 @@ class McpOAuthMetadataTest {
       boolean bearerEnabled,
       boolean mcpEnabled,
       String... audiences) {
+    return metadata(
+        config,
+        endpoint,
+        Optional.empty(),
+        metadataPath,
+        bearerEnabled,
+        mcpEnabled,
+        false,
+        audiences);
+  }
+
+  private McpOAuthMetadata metadata(
+      McpAuthConfig config,
+      String endpoint,
+      Optional<String> memoryEndpoint,
+      String metadataPath,
+      boolean bearerEnabled,
+      boolean mcpEnabled,
+      boolean memoryEnabled,
+      String... audiences) {
     var auth = mock(AuthConfig.class);
     var bearer = mock(AuthConfig.BearerAuthConfig.class);
     when(auth.bearer()).thenReturn(bearer);
     when(bearer.enabled()).thenReturn(bearerEnabled);
     var features = mock(FeaturesConfig.class);
-    when(features.flags()).thenReturn(Map.of(ApiFeature.MCP, Boolean.toString(mcpEnabled)));
+    when(features.flags())
+        .thenReturn(
+            Map.of(
+                ApiFeature.MCP,
+                Boolean.toString(mcpEnabled),
+                ApiFeature.MCP_MEMORY,
+                Boolean.toString(memoryEnabled)));
     var jwtConfig = new JWTAuthContextInfo();
     jwtConfig.setExpectedAudience(Set.of(audiences));
-    return new McpOAuthMetadata(auth, features, config, endpoint, metadataPath, jwtConfig);
+    return new McpOAuthMetadata(
+        auth, features, config, endpoint, memoryEndpoint, metadataPath, jwtConfig);
   }
 
   private RoutingContext request(String path) {

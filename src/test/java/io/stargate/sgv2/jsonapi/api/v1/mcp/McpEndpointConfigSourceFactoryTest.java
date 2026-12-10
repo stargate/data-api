@@ -1,16 +1,19 @@
 package io.stargate.sgv2.jsonapi.api.v1.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.smallrye.config.PropertiesConfigSource;
 import io.smallrye.config.SmallRyeConfig;
 import io.smallrye.config.SmallRyeConfigBuilder;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class McpEndpointConfigSourceFactoryTest {
   @ParameterizedTest
@@ -50,6 +53,95 @@ class McpEndpointConfigSourceFactoryTest {
     assertThat(excluded.matcher(expectedEndpoint + "/messages").matches()).isTrue();
     assertThat(excluded.matcher(expectedEndpoint + "-other").matches()).isFalse();
     assertThat(excluded.matcher("/serviceXv1/tools").matches()).isFalse();
+  }
+
+  @Test
+  void derivedMemoryPathIsOutsideTheMemoryConfigPrefix() {
+    // A derived property under stargate.jsonapi.mcp.memory would have to be declared on
+    // McpMemoryConfig, which would then offer it as a setting.
+    assertThat(McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
+        .isEqualTo("stargate.jsonapi.mcp.memory-endpoint-path")
+        .doesNotStartWith("stargate.jsonapi.mcp.memory.");
+  }
+
+  @Test
+  void memoryPathIsAuthenticated() {
+    var config =
+        config(
+            Map.of(
+                "quarkus.mcp.server.http.root-path", "/v1/mcp",
+                "quarkus.mcp.server.memory.http.root-path", "/v1/mcp/memory"));
+    assertThat(config.getValue(McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH, String.class))
+        .isEqualTo("/v1/mcp/memory");
+    var permitted =
+        List.of(config.getValue("quarkus.http.auth.permission.mcp.paths", String.class).split(","));
+    assertThat(permitted)
+        .contains(
+            "/v1/mcp",
+            "/v1/mcp/sse",
+            "/v1/mcp/messages/*",
+            "/v1/mcp/memory",
+            "/v1/mcp/memory/",
+            "/v1/mcp/memory/sse",
+            "/v1/mcp/memory/messages/*");
+    assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.paths", String.class))
+        .isEqualTo(
+            "/.well-known/oauth-protected-resource,"
+                + "/.well-known/oauth-protected-resource/v1/mcp/memory");
+    var excluded =
+        Pattern.compile(config.getValue("quarkus.http.access-log.exclude-pattern", String.class));
+    assertThat(excluded.matcher("/v1/mcp/memory").matches()).isTrue();
+  }
+
+  @Test
+  void memoryEndpointBelowAnotherHttpRootAndOutsideTheDefaultEndpoint() {
+    var config =
+        config(
+            Map.of(
+                "quarkus.http.root-path", "/service",
+                "quarkus.mcp.server.http.root-path", "/tools",
+                "quarkus.mcp.server.memory.http.root-path", "/memory"));
+    assertThat(config.getValue(McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH, String.class))
+        .isEqualTo("/service/memory");
+    assertThat(config.getValue("quarkus.http.auth.permission.mcp.paths", String.class).split(","))
+        .contains("/service/tools", "/service/memory", "/service/memory/messages/*");
+    assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.paths", String.class))
+        .endsWith("/service/.well-known/oauth-protected-resource/memory");
+    var excluded =
+        Pattern.compile(config.getValue("quarkus.http.access-log.exclude-pattern", String.class));
+    assertThat(excluded.matcher("/service/memory").matches()).isTrue();
+    assertThat(excluded.matcher("/service/tools/sse").matches()).isTrue();
+    assertThat(excluded.matcher("/service/other").matches()).isFalse();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"//memory", "//servicex"})
+  void memoryRootOutsideTheHttpRootFailsWithAClearError(String memoryRoot) {
+    assertThatThrownBy(
+            () ->
+                config(
+                    Map.of(
+                        "quarkus.http.root-path", "/service",
+                        "quarkus.mcp.server.http.root-path", "/tools",
+                        "quarkus.mcp.server.memory.http.root-path", memoryRoot)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("quarkus.mcp.server.memory.http.root-path")
+        .hasMessageContaining("quarkus.http.root-path");
+  }
+
+  @Test
+  void withoutAMemoryRootOnlyTheDefaultEndpointIsConfigured() {
+    var config = config(Map.of("quarkus.mcp.server.http.root-path", "/v1/mcp"));
+    assertThat(
+            config.getOptionalValue(
+                McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH, String.class))
+        .isEmpty();
+    assertThat(McpEndpointConfigSourceFactory.allTransportPaths("/v1/mcp", Optional.empty()))
+        .hasSize(1);
+    assertThat(
+            McpEndpointConfigSourceFactory.allTransportPaths(
+                "/v1/mcp", Optional.of("/v1/mcp/memory")))
+        .hasSize(2);
   }
 
   @Test

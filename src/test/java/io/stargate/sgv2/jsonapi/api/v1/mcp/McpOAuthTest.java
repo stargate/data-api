@@ -82,6 +82,21 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
   }
 
   @Test
+  void memoryEndpointIsNotPublishedWhileItsFeatureIsOff() {
+    // This profile enables mcp but leaves mcp-memory unset, and lists no memory audience.
+    var response =
+        request("tools/list")
+            .body(McpHttpTestSupport.rpcPayload(1, "tools/list", Map.of()))
+            .post("/v1/mcp/memory");
+
+    assertThat(response.statusCode()).as(response.asString()).isEqualTo(401);
+    assertThat(String.valueOf(response.header("WWW-Authenticate")))
+        .doesNotContain("resource_metadata");
+    assertThat(given().get(McpOAuthTestSupport.METADATA_PATH + "/v1/mcp/memory").statusCode())
+        .isEqualTo(404);
+  }
+
+  @Test
   void fixedBaseRejectsMultipleAudiences() {
     String jwt =
         token(

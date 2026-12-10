@@ -171,18 +171,56 @@ public class McpResource {
   }
 
   /**
-   * Process a collection-level command. This is fully asynchronous as it needs to resolve the
-   * SchemaObject dynamically from the SchemaCache, configure Vector search context if applicable,
-   * before delegating execution to processCommand.
+   * Process a collection-level command and map its result to an MCP tool response. See {@link
+   * #runTableCommand} for how the schema object is resolved.
    */
   public Uni<ToolResponse> processCollectionCommand(
       String keyspace, String collection, CollectionCommand command) {
-    return processCommand(
+    return runSchemaObjectCommand(
+            keyspace, collection, command, ApiFeature.MCP, command.isForceSchemaRefresh(), false)
+        .map(this::toToolResponse);
+  }
+
+  /**
+   * Run a command on a table and return its {@link CommandResult}, so that one MCP tool call can
+   * chain several commands. This is fully asynchronous as it needs to resolve the SchemaObject
+   * dynamically from the SchemaCache and configure Vector search context if applicable, before
+   * delegating execution to the command processor. It applies everything {@link #processCommand}
+   * applies: request logging, the OAuth scope check, command validation, setup failure handling and
+   * closing the command context.
+   *
+   * <p>Accepts tables only; it is called by {@code MemoryService}. When the name resolves to a
+   * collection, the result carries {@code MCP_MEMORY_TABLE_INCOMPATIBLE} and the command is not
+   * executed.
+   *
+   * @param requiredFeature The feature that must be enabled, otherwise the result carries the
+   *     feature's "not enabled" error and the command is not executed
+   * @param forceSchemaRefresh Whether to bypass the schema cache when resolving the table
+   */
+  public Uni<CommandResult> runTableCommand(
+      String keyspace,
+      String table,
+      CollectionCommand command,
+      ApiFeature requiredFeature,
+      boolean forceSchemaRefresh) {
+    return runSchemaObjectCommand(
+        keyspace, table, command, requiredFeature, forceSchemaRefresh, true);
+  }
+
+  /** Runs a command on a table or collection; {@code tableOnly} rejects collections. */
+  private Uni<CommandResult> runSchemaObjectCommand(
+      String keyspace,
+      String table,
+      CollectionCommand command,
+      ApiFeature requiredFeature,
+      boolean forceSchemaRefresh,
+      boolean tableOnly) {
+    return runCommand(
         () -> {
           var requestContext = createRequestContext();
           var unscopedSchemaIdentifier =
               new UnscopedSchemaObjectIdentifier.DefaultKeyspaceScopedName(
-                  cqlIdentifierFromUserInput(keyspace), cqlIdentifierFromUserInput(collection));
+                  cqlIdentifierFromUserInput(keyspace), cqlIdentifierFromUserInput(table));
 
           return schemaObjectCacheSupplier
               .get()
@@ -190,9 +228,19 @@ public class McpResource {
                   requestContext,
                   unscopedSchemaIdentifier,
                   requestContext.userAgent(),
-                  command.isForceSchemaRefresh())
+                  forceSchemaRefresh)
               .map(
                   schemaObject -> {
+                    if (tableOnly && schemaObject.type() != SchemaObjectType.TABLE) {
+                      // Thrown before any context exists, so there is nothing to close.
+                      throw SchemaException.Code.MCP_MEMORY_TABLE_INCOMPATIBLE.get(
+                          "keyspace",
+                          keyspace,
+                          "table",
+                          table,
+                          "detail",
+                          "It is a collection, not a table.");
+                    }
                     VectorColumnDefinition vectorColDef = null;
                     if (schemaObject.type() == SchemaObjectType.COLLECTION) {
                       vectorColDef =
@@ -230,7 +278,20 @@ public class McpResource {
                         .build();
                   });
         },
-        command);
+        command,
+        requiredFeature);
+  }
+
+  /**
+   * Run a keyspace-level command and return its {@link CommandResult}, with the same handling as
+   * {@link #runTableCommand}.
+   *
+   * @param requiredFeature The feature that must be enabled, otherwise the result carries the
+   *     feature's "not enabled" error and the command is not executed
+   */
+  public Uni<CommandResult> runKeyspaceCommand(
+      String keyspace, KeyspaceCommand command, ApiFeature requiredFeature) {
+    return runCommand(() -> buildKeyspaceContext(keyspace, command), command, requiredFeature);
   }
 
   /**
@@ -243,6 +304,13 @@ public class McpResource {
    */
   public Uni<ToolResponse> processCommand(
       Supplier<Uni<CommandContext<?>>> contextSupplier, Command command) {
+    return runCommand(contextSupplier, command, ApiFeature.MCP).map(this::toToolResponse);
+  }
+
+  private Uni<CommandResult> runCommand(
+      Supplier<Uni<CommandContext<?>>> contextSupplier,
+      Command command,
+      ApiFeature requiredFeature) {
     return Uni.createFrom()
         .deferred(
             () -> {
@@ -265,9 +333,8 @@ public class McpResource {
                   .transformToUni(
                       (context, failure) ->
                           failure == null
-                              ? executeCommand(context, command)
+                              ? executeCommand(context, command, requiredFeature)
                               : handleSetupFailure(failure))
-                  .map(this::toToolResponse)
                   .invoke(result -> McpRequestLogging.commandCompleted(command, result))
                   .onFailure()
                   .invoke(failure -> McpRequestLogging.commandFailed(command));
@@ -275,6 +342,16 @@ public class McpResource {
   }
 
   private ToolResponse toToolResponse(CommandResult result) {
+    challengeIfUnauthorized(result);
+    return result.toToolResponse();
+  }
+
+  /**
+   * Under bearer authentication, answers the HTTP request with 403 and the OAuth challenge when the
+   * database denied a command. Every tool that runs commands calls this for each result it
+   * receives, so a denial is reported the same way whether or not the tool maps the result itself.
+   */
+  public void challengeIfUnauthorized(CommandResult result) {
     if (oauthMetadata.bearerEnabled()
         && result.errors().stream()
             .anyMatch(
@@ -290,7 +367,6 @@ public class McpResource {
           .putHeader(
               HttpHeaders.WWW_AUTHENTICATE, oauthMetadata.challenge(context).orElse("Bearer"));
     }
-    return result.toToolResponse();
   }
 
   private void requireOAuthScope(RoutingContext context, Command command) {
@@ -313,16 +389,17 @@ public class McpResource {
     throw new McpException("Insufficient OAuth scope", JsonRpcErrorCodes.SECURITY_ERROR);
   }
 
-  private Uni<CommandResult> executeCommand(CommandContext<?> context, Command command) {
+  private Uni<CommandResult> executeCommand(
+      CommandContext<?> context, Command command, ApiFeature requiredFeature) {
     // Defer the feature check and processor call so synchronous failures still close the context.
     return Uni.createFrom()
         .deferred(
             () -> {
-              if (!context.apiFeatures().isFeatureEnabled(ApiFeature.MCP)) {
+              if (!context.apiFeatures().isFeatureEnabled(requiredFeature)) {
                 return Uni.createFrom()
                     .item(
                         CommandResult.statusOnlyBuilder(context.requestTracing())
-                            .addThrowable(SchemaException.Code.MCP_FEATURE_NOT_ENABLED.get())
+                            .addThrowable(featureNotEnabled(requiredFeature))
                             .build());
               }
               return meteredCommandProcessor.processCommand(context, command);
@@ -339,6 +416,15 @@ public class McpResource {
                     e);
               }
             });
+  }
+
+  private static APIException featureNotEnabled(ApiFeature feature) {
+    return switch (feature) {
+      case MCP -> SchemaException.Code.MCP_FEATURE_NOT_ENABLED.get();
+      case MCP_MEMORY -> SchemaException.Code.MCP_MEMORY_FEATURE_NOT_ENABLED.get();
+      default ->
+          throw new IllegalArgumentException("No MCP feature-not-enabled error for " + feature);
+    };
   }
 
   private Uni<CommandResult> handleSetupFailure(Throwable failure) {

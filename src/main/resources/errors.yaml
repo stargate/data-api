@@ -405,6 +405,18 @@ request-errors:
       Either resend the command with distinct '_id', or use an update command instead.
 
   - scope: DOCUMENT
+    code: MCP_MEMORY_NOT_FOUND
+    title: MCP memory not found
+    body: |-
+      No memory ${memoryId} exists in namespace ${namespace}.
+
+  - scope: DOCUMENT
+    code: MCP_MEMORY_INVALID_ARGUMENT
+    title: Invalid MCP memory argument
+    body: |-
+      ${detail}
+
+  - scope: DOCUMENT
     code: DOCUMENT_REPLACE_DIFFERENT_DOCID
     title: Target and replacement documents have different _id
     body: |-
@@ -1515,6 +1527,30 @@ request-errors:
     title: MCP feature not enabled
     body: |-
       MCP feature is not enabled for this database.
+
+  - scope: SCHEMA
+    code: MCP_MEMORY_FEATURE_NOT_ENABLED
+    title: MCP memory feature not enabled
+    body: |-
+      MCP memory is not enabled for this database.
+
+  - scope: SCHEMA
+    code: MCP_MEMORY_NOT_CONFIGURED
+    title: MCP memory has no embedding provider configured
+    body: |-
+      MCP memory has no embedding provider configured, so the ${table} table cannot be created. Ask the operator to set stargate.jsonapi.mcp.memory.vectorize.provider, model-name and dimension.
+
+  - scope: SCHEMA
+    code: MCP_MEMORY_TABLE_INCOMPATIBLE
+    title: MCP memory table is incompatible
+    body: |-
+      ${keyspace}.${table} exists but is not the MCP memory table. MCP memory did not change it. ${detail}
+
+  - scope: SCHEMA
+    code: MCP_MEMORY_SETUP_NOT_ALLOWED
+    title: MCP memory setup not allowed for this token
+    body: |-
+      This token cannot create the ${keyspace}.${table} table or its indexes that MCP memory needs. Repeat the call with a token that can create tables and indexes, or create the table and its indexes yourself.
 
   - scope: SCHEMA
     code: RERANKING_FEATURE_NOT_ENABLED
