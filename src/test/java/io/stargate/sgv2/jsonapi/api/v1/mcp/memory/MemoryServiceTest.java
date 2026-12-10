@@ -37,7 +37,9 @@ import io.stargate.sgv2.jsonapi.api.model.command.impl.InsertOneCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.UpdateOneCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.McpResource;
+import io.stargate.sgv2.jsonapi.config.DatabaseType;
 import io.stargate.sgv2.jsonapi.config.McpMemoryConfig;
+import io.stargate.sgv2.jsonapi.config.OperationsConfig;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
 import io.stargate.sgv2.jsonapi.exception.APIException;
 import io.stargate.sgv2.jsonapi.exception.APISecurityException;
@@ -72,7 +74,11 @@ class MemoryServiceTest {
     when(vectorize.provider()).thenReturn(Optional.of("openai"));
     when(vectorize.modelName()).thenReturn(Optional.of("text-embedding-3-small"));
     when(vectorize.dimension()).thenReturn(Optional.of(1536));
-    service = new MemoryService(runner, config, MAPPER);
+    OperationsConfig operations = mock(OperationsConfig.class);
+    OperationsConfig.DatabaseConfig databaseConfig = mock(OperationsConfig.DatabaseConfig.class);
+    when(operations.databaseConfig()).thenReturn(databaseConfig);
+    when(databaseConfig.type()).thenReturn(DatabaseType.CASSANDRA);
+    service = new MemoryService(new MemoryTableRunner(runner, config, operations, MAPPER));
   }
 
   private static CommandResult ok() {

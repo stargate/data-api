@@ -1535,6 +1535,12 @@ request-errors:
       MCP memory is not enabled for this database.
 
   - scope: SCHEMA
+    code: MCP_MEMORY_KEYSPACE_MISSING
+    title: MCP memory keyspace missing
+    body: |-
+      The keyspace ${keyspace} that MCP memory needs does not exist. On Astra, create it once in the Astra Portal, the DevOps API or the Astra CLI. On other databases, repeat the call with a token that is allowed to create keyspaces, or create the keyspace yourself. ${detail}
+
+  - scope: SCHEMA
     code: MCP_MEMORY_NOT_CONFIGURED
     title: MCP memory has no embedding provider configured
     body: |-
