@@ -88,6 +88,17 @@ class McpMemoryOAuthTest {
   }
 
   @Test
+  void tokenForTheMemoryEndpointIsNotAcceptedOnTheDefaultEndpoint() {
+    var response =
+        request("tools/list")
+            .header("Authorization", "Bearer " + jwt("astra:db:read", MEMORY_RESOURCE))
+            .body(rpcPayload(1, "tools/list", Map.of()))
+            .post("/v1/mcp");
+
+    assertThat(response.statusCode()).as(response.asString()).isEqualTo(401);
+  }
+
+  @Test
   void memoryTokenListsTheMemoryTools() {
     var response =
         request("tools/list")
