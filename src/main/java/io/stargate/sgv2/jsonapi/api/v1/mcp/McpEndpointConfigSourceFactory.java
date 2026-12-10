@@ -20,7 +20,8 @@ import org.eclipse.microprofile.config.spi.ConfigSource;
 public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
   public static final String ENDPOINT_PATH = "stargate.jsonapi.mcp.endpoint-path";
   public static final String METADATA_PATH = "stargate.jsonapi.mcp.metadata-path";
-  public static final String MEMORY_ENDPOINT_PATH = "stargate.jsonapi.mcp.memory.endpoint-path";
+  // Kept outside the stargate.jsonapi.mcp.memory prefix, which McpMemoryConfig maps for settings.
+  public static final String MEMORY_ENDPOINT_PATH = "stargate.jsonapi.mcp.memory-endpoint-path";
   public static final String MEMORY_ROOT_PATH = "quarkus.mcp.server.memory.http.root-path";
 
   @Override
