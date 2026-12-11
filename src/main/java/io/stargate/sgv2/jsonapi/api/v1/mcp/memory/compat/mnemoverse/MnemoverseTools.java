@@ -64,7 +64,8 @@ public class MnemoverseTools {
               description =
                   "Ids of 1 to 32 memories that this one replaces, as memory_read or"
                       + " memory_list_recent return them. Each is marked with the new id. Ids"
-                      + " that match no memory are named in reason.",
+                      + " that match no memory or could not be marked are named in reason; the"
+                      + " new memory is stored either way.",
               required = false)
           List<String> supersedes) {
     return adapter.write(content, concepts, domain, supersedes);

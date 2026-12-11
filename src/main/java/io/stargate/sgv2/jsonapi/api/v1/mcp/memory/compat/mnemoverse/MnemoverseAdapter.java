@@ -109,9 +109,11 @@ public class MnemoverseAdapter {
   /**
    * Stores one memory. Each id in {@code supersedes} is looked up by its id alone before the
    * insert, so a failed lookup stores nothing; after the insert, each memory found is marked with
-   * the new id on its full key. Ids that are not UUIDs or match no memory are listed in {@code
-   * reason}, and the memory is still stored. A database error while marking ends the call with that
-   * error, although the new memory is already stored.
+   * the new id on its full key. Ids that are not UUIDs, match no memory, or could not be marked are
+   * listed in {@code reason}, and the result still reports the stored memory and its id: once the
+   * insert succeeds, a failed update must not read as "not stored", or a retry would store a
+   * duplicate. A failed {@link Uni} from any command, such as an OAuth challenge, still ends the
+   * call.
    */
   public Uni<ToolResponse> write(
       String content, List<String> concepts, String domain, List<String> supersedes) {
@@ -146,10 +148,7 @@ public class MnemoverseAdapter {
                                           o.isFailed()
                                               ? done(o.failure())
                                               : mark(supersession, id, now)
-                                                  .map(
-                                                      markFailure ->
-                                                          markFailure.orElseGet(
-                                                              () -> stored(id, supersession)))));
+                                                  .map(ignored -> stored(id, supersession))));
             });
   }
 
@@ -527,35 +526,56 @@ public class MnemoverseAdapter {
             });
   }
 
-  /** Marks each memory found as replaced by {@code by}, in order. */
-  private Uni<Optional<ToolResponse>> mark(Supersession supersession, UUID by, Instant now) {
-    Uni<Optional<ToolResponse>> chain = done(Optional.empty());
+  /**
+   * Marks each memory found as replaced by {@code by}, in order. The new memory is already stored,
+   * so an update that fails, or finds the table gone, is listed in {@code reason} and the rest are
+   * still marked. A failed {@link Uni} is not recovered.
+   */
+  private Uni<Void> mark(Supersession supersession, UUID by, Instant now) {
+    Uni<Void> chain = Uni.createFrom().voidItem();
     for (Map.Entry<UUID, String> key : supersession.found.entrySet()) {
+      UUID memoryId = key.getKey();
       chain =
           chain.flatMap(
-              failure ->
-                  failure.isPresent()
-                      ? done(failure)
-                      : tables
-                          .read(
-                              KEYSPACE,
-                              TABLE,
-                              MnemoverseCommands.supersede(key.getValue(), key.getKey(), by, now))
-                          .map(
-                              o -> {
-                                if (o.isFailed()) {
-                                  return Optional.of(o.failure());
-                                }
-                                if (o.value().isEmpty()) {
-                                  // The table was dropped between the lookup and the update.
-                                  supersession.problems.add(notFound(key.getKey()));
-                                } else {
-                                  supersession.superseded.add(key.getKey().toString());
-                                }
-                                return Optional.<ToolResponse>empty();
-                              }));
+              ignored ->
+                  tables
+                      .read(
+                          KEYSPACE,
+                          TABLE,
+                          MnemoverseCommands.supersede(key.getValue(), memoryId, by, now))
+                      .invoke(
+                          o -> {
+                            if (o.isFailed()) {
+                              supersession.problems.add(
+                                  "could not mark "
+                                      + memoryId
+                                      + " ("
+                                      + describe(o.failure())
+                                      + ")");
+                            } else if (o.value().isEmpty()) {
+                              // The table was dropped between the lookup and the update.
+                              supersession.problems.add(notFound(memoryId));
+                            } else {
+                              supersession.superseded.add(memoryId.toString());
+                            }
+                          })
+                      .replaceWithVoid());
     }
     return chain;
+  }
+
+  /** The first error of a failed response, as its code and message. */
+  private static String describe(ToolResponse failure) {
+    JsonNode error =
+        failure.structuredContent() == null
+            ? MAPPER.missingNode()
+            : MAPPER.valueToTree(failure.structuredContent()).path("errors").path(0);
+    String code = error.path("errorCode").asText("");
+    String message = error.path("message").asText("");
+    if (code.isEmpty() || message.isEmpty()) {
+      return code.isEmpty() && message.isEmpty() ? "the update failed" : code + message;
+    }
+    return code + ": " + message;
   }
 
   private static ToolResponse stored(UUID id, Supersession supersession) {
