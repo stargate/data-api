@@ -1,6 +1,7 @@
 package io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.mnemoverse;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
@@ -424,6 +425,61 @@ class MnemoverseAdapterTest {
             MnemoverseCommands.findById(UUID.fromString(unknown)),
             MnemoverseCommands.findById(UUID.fromString(onMissingTable)));
     verify(tables).write(eq(KS), same(SPEC), any());
+  }
+
+  /** Both ids are found; the update of the first one returns {@code update}. */
+  private void supersedeWorkAndHome(Uni<MemoryOutcome<Optional<CommandResult>>> update) {
+    when(tables.read(eq(KS), same(SPEC), any()))
+        .thenAnswer(
+            invocation -> {
+              ObjectNode command = invocation.getArgument(2);
+              if (command.has("findOne")) {
+                String id = command.at("/findOne/filter/memory_id").asText();
+                return found(
+                    single(
+                        row(id.equals(uuid(1)) ? "work" : "home", id.equals(uuid(1)) ? 1 : 2, T0)));
+              }
+              return command.at("/updateOne/filter/memory_id").asText().equals(uuid(1))
+                  ? update
+                  : found(ok());
+            });
+    writesSucceed();
+  }
+
+  @Test
+  void supersedesUpdateFailureIsReportedInReason() {
+    ToolResponse failure =
+        MemoryResults.error(
+            SchemaException.Code.MCP_MEMORY_NOT_CONFIGURED.get("table", "memories"));
+    supersedeWorkAndHome(Uni.createFrom().item(MemoryOutcome.failed(failure)));
+
+    JsonNode result =
+        payload(await(adapter.write("the new fact", null, "work", List.of(uuid(1), uuid(2)))));
+
+    // The memory is stored, so the agent gets its id; only the second id was marked.
+    assertThat(fieldNames(result)).containsExactly("stored", "memory_id", "reason", "superseded");
+    assertThat(result.get("stored").asBoolean()).isTrue();
+    assertThat(result.get("memory_id").asText())
+        .isEqualTo(capturedWrite().get("memory_id").asText());
+    assertThat(result.get("superseded")).isEqualTo(json("[\"" + uuid(2) + "\"]"));
+    assertThat(result.get("reason").asText())
+        .contains(uuid(1), "MCP_MEMORY_NOT_CONFIGURED")
+        .doesNotContain(uuid(2));
+    // Both lookups, then both updates: a failed update does not stop the next one.
+    capturedReads(4);
+  }
+
+  @Test
+  void supersedesUpdateExceptionPropagates() {
+    RuntimeException challenge = new IllegalStateException("token refused");
+    supersedeWorkAndHome(Uni.createFrom().failure(challenge));
+
+    assertThatThrownBy(
+            () -> await(adapter.write("the new fact", null, "work", List.of(uuid(1), uuid(2)))))
+        .isSameAs(challenge);
+    // The memory was written; the failed Uni ended the call before the second update.
+    verify(tables).write(eq(KS), same(SPEC), any());
+    capturedReads(3);
   }
 
   @Test
