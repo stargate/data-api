@@ -328,6 +328,28 @@ quarkus:
           cache-scope: private
         traffic-logging:
           enabled: false
+      # Mem0-compatible tools (Mem0Tools). Answers 404 unless
+      # stargate.jsonapi.mcp.common.frameworks lists mem0.
+      mem0:
+        http:
+          root-path: /v1/mcp/common/mem0
+          dns-rebinding-check:
+            enabled: false
+        supported-protocol-versions: "2026-07-28"
+        server-info:
+          instructions: >-
+            Mem0-compatible memory tools backed by this database. Memories live in its mcp_mem0
+            keyspace, scoped by user_id, agent_id, app_id and run_id. Each memory is stored
+            exactly as given, with no fact extraction, and search results carry no similarity
+            score yet.
+        discover:
+          ttl-ms: 0
+          cache-scope: private
+        tools:
+          ttl-ms: 0
+          cache-scope: private
+        traffic-logging:
+          enabled: false
 
 "%dev":
    quarkus:
