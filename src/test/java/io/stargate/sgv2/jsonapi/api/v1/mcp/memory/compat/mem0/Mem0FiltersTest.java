@@ -423,6 +423,64 @@ public class Mem0FiltersTest {
     List<Mem0Scope> scopes =
         scopes(parse("{\"OR\":[{\"user_id\":\"a\"},{\"agent_id\":\"b\",\"run_id\":\"r\"}]}"));
     assertThat((JsonNode) Mem0Filters.toSingleFilter(scopes))
-        .isEqualTo(json("{\"$or\":[{\"user_id\":\"a\"},{\"agent_id\":\"b\",\"run_id\":\"r\"}]}"));
+        .isEqualTo(
+            json(
+                "{\"$or\":[{\"user_id\":\"a\"},"
+                    + "{\"$and\":[{\"agent_id\":\"b\"},{\"run_id\":\"r\"}]}]}"));
+  }
+
+  @Test
+  void toSingleFilterMakesEachOrBranchOneAndOfEveryCondition() {
+    List<Mem0Scope> scopes =
+        scopes(
+            parse(
+                "{\"OR\":[{\"user_id\":\"a\"},"
+                    + "{\"agent_id\":\"b\",\"run_id\":\"r\","
+                    + "\"created_at\":{\"gte\":\"2026-01-01T00:00:00Z\",\"lt\":\"2026-02-01T00:00:00Z\"},"
+                    + "\"metadata\":{\"k\":1,\"j\":\"x\"}}]}"));
+
+    JsonNode or = Mem0Filters.toSingleFilter(scopes).get("$or");
+
+    assertThat(or).hasSize(2);
+    assertThat(or.get(0)).isEqualTo(json("{\"user_id\":\"a\"}"));
+    JsonNode branch = or.get(1);
+    assertThat(branch.size()).as("one $and and nothing else: %s", branch).isEqualTo(1);
+    assertThat((Iterable<JsonNode>) branch.get("$and"))
+        .as("one condition per entry, every condition kept")
+        .containsExactlyInAnyOrder(
+            json("{\"agent_id\":\"b\"}"),
+            json("{\"run_id\":\"r\"}"),
+            json("{\"created_at\":{\"$gte\":\"2026-01-01T00:00:00Z\"}}"),
+            json("{\"created_at\":{\"$lt\":\"2026-02-01T00:00:00Z\"}}"),
+            json("{\"metadata\":{\"$all\":[[\"k\",\"1\"],[\"j\",\"\\\"x\\\"\"]]}}"));
+  }
+
+  @Test
+  void toSingleFilterKeepsTopLevelIdsInEveryBranch() {
+    List<Mem0Scope> scopes =
+        scopes(
+            parse(
+                "{\"OR\":[{\"agent_id\":\"planner\"},{\"metadata\":{\"k\":1}}]}",
+                Map.of("user_id", "alice")));
+
+    assertThat((JsonNode) Mem0Filters.toSingleFilter(scopes))
+        .isEqualTo(
+            json(
+                "{\"$or\":[{\"$and\":[{\"user_id\":\"alice\"},{\"agent_id\":\"planner\"}]},"
+                    + "{\"$and\":[{\"user_id\":\"alice\"},"
+                    + "{\"metadata\":{\"$all\":[[\"k\",\"1\"]]}}]}]}"));
+  }
+
+  @Test
+  void toSingleFilterKeepsOneScopeFlat() {
+    List<Mem0Scope> scopes =
+        scopes(
+            parse(
+                "{\"user_id\":\"u\",\"run_id\":\"r\","
+                    + "\"created_at\":{\"gte\":\"2026-01-01T00:00:00Z\",\"lt\":\"2026-02-01T00:00:00Z\"},"
+                    + "\"metadata\":{\"k\":1}}"));
+
+    // At the top level the Data API ANDs the keys, so one scope needs no rewrite.
+    assertThat((JsonNode) Mem0Filters.toSingleFilter(scopes)).isEqualTo(scopes.get(0).toFilter());
   }
 }

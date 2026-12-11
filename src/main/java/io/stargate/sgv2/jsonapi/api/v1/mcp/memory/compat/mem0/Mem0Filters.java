@@ -65,7 +65,13 @@ public final class Mem0Filters {
 
   /**
    * One Data API filter that selects the rows of all the scopes: the scope's own filter for one
-   * scope, else one {@code $or} of them.
+   * scope, else one {@code $or} with one branch per scope.
+   *
+   * <p>A branch with more than one condition is one {@code $and}, one condition per entry, and a
+   * range's two bounds are two entries. The Data API does not AND the keys of an object inside
+   * {@code $or}: it adds every key, and every operator of a key, to the {@code $or} itself, so
+   * {@code {"$or":[{"a":1,"b":2},{"c":3}]}} reads as {@code a=1 OR b=2 OR c=3} and would return
+   * rows of other scopes. At the top level the keys are ANDed, so one scope needs no rewrite.
    */
   public static ObjectNode toSingleFilter(List<Mem0Scope> scopes) {
     if (scopes == null || scopes.isEmpty()) {
@@ -75,8 +81,43 @@ public final class Mem0Filters {
       return scopes.get(0).toFilter();
     }
     ArrayNode branches = F.arrayNode();
-    scopes.forEach(scope -> branches.add(scope.toFilter()));
+    scopes.forEach(scope -> branches.add(orBranch(scope.toFilter())));
     return F.objectNode().set("$or", branches);
+  }
+
+  /**
+   * The scope filter as one {@code $or} branch: itself for one condition, else {@code
+   * {"$and":[...]}} with one condition per entry. An object of operators on one key (a range) is
+   * split into one entry per operator.
+   */
+  private static ObjectNode orBranch(ObjectNode filter) {
+    ArrayNode conditions = F.arrayNode();
+    filter
+        .properties()
+        .forEach(
+            field -> {
+              JsonNode value = field.getValue();
+              boolean operators =
+                  value.isObject()
+                      && value.size() > 1
+                      && value.propertyStream().allMatch(op -> op.getKey().startsWith("$"));
+              if (operators) {
+                value
+                    .properties()
+                    .forEach(
+                        op ->
+                            conditions.add(
+                                F.objectNode()
+                                    .set(
+                                        field.getKey(),
+                                        F.objectNode().set(op.getKey(), op.getValue()))));
+              } else {
+                conditions.add(F.objectNode().set(field.getKey(), value));
+              }
+            });
+    return conditions.size() == 1
+        ? (ObjectNode) conditions.get(0)
+        : F.objectNode().set("$and", conditions);
   }
 
   /** Carries the ready-made error response out of the parsing code. */

@@ -1,8 +1,6 @@
 package io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.mem0;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import com.fasterxml.uuid.Generators;
@@ -44,10 +42,10 @@ import java.util.function.IntFunction;
  * memory search does); on a missing keyspace or table they find no memories.
  *
  * <p>Reads take their scopes from {@link Mem0Filters}; several scopes run as one query with one
- * {@code $or}, each branch of it one {@code $and} (see {@link #andEachBranch}). Every read is
- * bounded: {@code search_memories} keeps at most {@code top_k} rows, {@code get_memories} at most
- * {@code page_size}, and the count and {@code delete_all_memories} read ids only, at most {@value
- * Mem0Commands#ID_CAP} of them (one more for the delete, to tell whether more remain).
+ * {@code $or}, each branch of it one {@code $and} (see {@link Mem0Filters#toSingleFilter}). Every
+ * read is bounded: {@code search_memories} keeps at most {@code top_k} rows, {@code get_memories}
+ * at most {@code page_size}, and the count and {@code delete_all_memories} read ids only, at most
+ * {@value Mem0Commands#ID_CAP} of them (one more for the delete, to tell whether more remain).
  *
  * <p>A failed {@link Uni} from the runner (for example an OAuth scope failure) is never recovered,
  * so it reaches the MCP transport as is.
@@ -740,57 +738,7 @@ public class Mem0Adapter {
     MemoryOutcome<List<Mem0Scope>> scopes = Mem0Filters.parse(tool, filters, given.asMap());
     return scopes.isFailed()
         ? MemoryOutcome.failed(scopes.failure())
-        : MemoryOutcome.ok(andEachBranch(Mem0Filters.toSingleFilter(scopes.value())));
-  }
-
-  /**
-   * Makes each {@code $or} branch one {@code $and}. The Data API does not AND the keys of an object
-   * inside {@code $or}: it adds every key, and every operator of a key, to the {@code $or} itself,
-   * so {@code {"$or":[{"a":1,"b":2},{"c":3}]}} reads as {@code a=1 OR b=2 OR c=3}. A branch with
-   * more than one condition is therefore rewritten as {@code {"$and":[{"a":1},{"b":2}]}}, one
-   * condition per entry. A filter without {@code $or} is returned as is: at the top level the keys
-   * are ANDed.
-   */
-  static ObjectNode andEachBranch(ObjectNode filter) {
-    JsonNode or = filter.get("$or");
-    if (or == null || !or.isArray()) {
-      return filter;
-    }
-    ArrayNode branches = JsonNodeFactory.instance.arrayNode();
-    for (JsonNode branch : or) {
-      ArrayNode conditions = JsonNodeFactory.instance.arrayNode();
-      branch
-          .properties()
-          .forEach(
-              field -> {
-                JsonNode value = field.getValue();
-                boolean operators =
-                    value.isObject()
-                        && value.size() > 1
-                        && value.propertyStream().allMatch(op -> op.getKey().startsWith("$"));
-                if (operators) {
-                  value
-                      .properties()
-                      .forEach(
-                          op ->
-                              conditions.add(
-                                  JsonNodeFactory.instance
-                                      .objectNode()
-                                      .set(
-                                          field.getKey(),
-                                          JsonNodeFactory.instance
-                                              .objectNode()
-                                              .set(op.getKey(), op.getValue()))));
-                } else {
-                  conditions.add(JsonNodeFactory.instance.objectNode().set(field.getKey(), value));
-                }
-              });
-      branches.add(
-          conditions.size() == 1
-              ? conditions.get(0)
-              : JsonNodeFactory.instance.objectNode().set("$and", conditions));
-    }
-    return JsonNodeFactory.instance.objectNode().set("$or", branches);
+        : MemoryOutcome.ok(Mem0Filters.toSingleFilter(scopes.value()));
   }
 
   private static MemoryOutcome<Map<String, String>> encodeMetadata(JsonNode metadata) {
