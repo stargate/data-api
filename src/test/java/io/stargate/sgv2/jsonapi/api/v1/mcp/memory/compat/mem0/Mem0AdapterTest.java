@@ -19,6 +19,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.quarkiverse.mcp.server.TextContent;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.smallrye.mutiny.Uni;
+import io.smallrye.mutiny.subscription.UniEmitter;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
 import io.stargate.sgv2.jsonapi.api.model.command.ResponseData;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryOutcome;
@@ -28,11 +29,15 @@ import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryTableSpec;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.mem0.Mem0Adapter.Ids;
 import io.stargate.sgv2.jsonapi.config.OperationsConfig;
 import io.stargate.sgv2.jsonapi.exception.SchemaException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -1090,6 +1095,7 @@ class Mem0AdapterTest {
     ToolResponse response = await(adapter.deleteAll(user("alice")));
 
     assertError(response, "MCP_MEMORY_DELETE_LIMIT_REACHED", "10000");
+    assertThat(tree(response).get("deleted").asInt()).isEqualTo(10_000);
     List<ObjectNode> reads = capturedReads(3 + 10_000);
     // Three pages of ids: the third shows that more remain. Then the first 10,000 are deleted.
     assertThat(reads).filteredOn(Mem0AdapterTest::isIdList).hasSize(3);
@@ -1144,6 +1150,82 @@ class Mem0AdapterTest {
     assertThat(tree(response).get("deleted").asInt()).isEqualTo(1);
     // The first failure ends the call.
     capturedReads(3);
+  }
+
+  /**
+   * Answers the id list with {@code count} ids, and holds every delete open until the test
+   * completes it from {@code running}, oldest first.
+   */
+  private void deletesWaitFor(
+      int count, Deque<UniEmitter<? super MemoryOutcome<Optional<CommandResult>>>> running) {
+    List<ObjectNode> ids = IntStream.range(0, count).mapToObj(Mem0AdapterTest::idRow).toList();
+    when(tables.read(eq(KS), same(SPEC), any()))
+        .thenAnswer(
+            invocation ->
+                isIdList(invocation.getArgument(2))
+                    ? found(rows(null, ids))
+                    : Uni.createFrom()
+                        .<MemoryOutcome<Optional<CommandResult>>>emitter(running::add));
+  }
+
+  @Test
+  void deleteAllRunsAtMostEightDeletesAtOnce() {
+    Deque<UniEmitter<? super MemoryOutcome<Optional<CommandResult>>>> running = new ArrayDeque<>();
+    deletesWaitFor(30, running);
+    AtomicInteger mostAtOnce = new AtomicInteger();
+
+    CompletableFuture<ToolResponse> call =
+        adapter.deleteAll(user("alice")).subscribeAsCompletionStage();
+    while (!call.isDone()) {
+      mostAtOnce.accumulateAndGet(running.size(), Math::max);
+      assertThat(running).as("a delete is running while the call is open").isNotEmpty();
+      running.poll().complete(MemoryOutcome.ok(Optional.of(ok())));
+    }
+
+    assertThat(mostAtOnce.get()).isEqualTo(8);
+    assertThat(payload(call.join()).get("deleted").asInt()).isEqualTo(30);
+    capturedReads(1 + 30);
+  }
+
+  @Test
+  void deleteAllFailureStopsNewDeletesAndCountsTheRunningOnes() {
+    Deque<UniEmitter<? super MemoryOutcome<Optional<CommandResult>>>> running = new ArrayDeque<>();
+    deletesWaitFor(30, running);
+    ToolResponse failure = notConfigured();
+
+    CompletableFuture<ToolResponse> call =
+        adapter.deleteAll(user("alice")).subscribeAsCompletionStage();
+    assertThat(running).hasSize(8);
+    running.poll().complete(MemoryOutcome.failed(failure));
+    // No delete starts after the failure. The seven already running finish and are counted.
+    assertThat(running).hasSize(7);
+    while (!running.isEmpty()) {
+      running.poll().complete(MemoryOutcome.ok(Optional.of(ok())));
+    }
+
+    assertThat(call).isDone();
+    ToolResponse response = call.join();
+    assertError(response, "MCP_MEMORY_NOT_CONFIGURED");
+    assertThat(tree(response).get("deleted").asInt()).isEqualTo(7);
+    capturedReads(1 + 8);
+  }
+
+  @Test
+  void deleteAllFailedUniPropagates() {
+    RuntimeException challenge = new IllegalStateException("token refused");
+    when(tables.read(eq(KS), same(SPEC), any()))
+        .thenAnswer(
+            invocation -> {
+              ObjectNode command = invocation.getArgument(2);
+              if (isIdList(command)) {
+                return found(rows(null, List.of(idRow(1), idRow(2), idRow(3))));
+              }
+              return command.at("/deleteOne/filter/memory_id").asText().equals(uuid(2))
+                  ? Uni.createFrom().failure(challenge)
+                  : found(ok());
+            });
+
+    assertThatThrownBy(() -> await(adapter.deleteAll(user("alice")))).isSameAs(challenge);
   }
 
   // ---- shared ----

@@ -29,7 +29,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntFunction;
 
 /**
@@ -57,6 +59,9 @@ public class Mem0Adapter {
   static final int MAX_TOP_K = 100;
   static final int DEFAULT_PAGE_SIZE = 10;
   static final int MAX_PAGE_SIZE = 100;
+
+  /** How many deletes {@code delete_all_memories} runs at once. */
+  static final int DELETE_CONCURRENCY = 8;
 
   /** Mem0's default {@code threshold}; 0 turns the cutoff off. Both are accepted. */
   static final double DEFAULT_THRESHOLD = 0.1;
@@ -407,9 +412,9 @@ public class Mem0Adapter {
 
   /**
    * Deletes every memory that has all the given ids; at least one id is needed. It lists the
-   * matching ids page by page, at most {@value Mem0Commands#ID_CAP}, and deletes each by its key.
-   * When more match, it deletes those and returns {@code MCP_MEMORY_DELETE_LIMIT_REACHED}, so the
-   * caller can call again for the rest.
+   * matching ids page by page, at most {@value Mem0Commands#ID_CAP}, and deletes them by key, up to
+   * {@value #DELETE_CONCURRENCY} at a time. When more match, it deletes those and returns {@code
+   * MCP_MEMORY_DELETE_LIMIT_REACHED}, so the caller can call again for the rest.
    */
   public Uni<ToolResponse> deleteAll(Ids ids) {
     Ids given = ids == null ? Ids.NONE : ids;
@@ -455,29 +460,41 @@ public class Mem0Adapter {
             });
   }
 
-  /** Deletes the ids one by one; the first failure ends the deleting. */
+  /**
+   * Deletes the ids by key, at most {@value #DELETE_CONCURRENCY} at a time. The first failure stops
+   * any new delete; the deletes already running finish and are counted, so {@code deleted} is
+   * exact.
+   */
   private Uni<ToolResponse> deleteEach(List<UUID> ids, boolean more) {
+    // The deletes finish on whatever thread the database answers on, so the state is atomic.
     AtomicInteger deleted = new AtomicInteger();
-    ToolResponse[] failure = new ToolResponse[1];
-    return inOrder(
-            ids.size(),
-            i ->
+    AtomicReference<ToolResponse> failure = new AtomicReference<>();
+    AtomicBoolean stopped = new AtomicBoolean();
+    return Multi.createFrom()
+        .iterable(ids)
+        .select()
+        .first(id -> !stopped.get())
+        .onItem()
+        .transformToUni(
+            id ->
                 tables
-                    .read(KEYSPACE, TABLE, Mem0Commands.delete(ids.get(i)))
-                    .map(
+                    .read(KEYSPACE, TABLE, Mem0Commands.delete(id))
+                    .invoke(
                         outcome -> {
                           if (outcome.isFailed()) {
-                            failure[0] = outcome.failure();
-                            return false;
-                          }
-                          if (outcome.value().isEmpty()) {
+                            failure.compareAndSet(null, outcome.failure());
+                            stopped.set(true);
+                          } else if (outcome.value().isEmpty()) {
                             // The table is gone, so nothing is left to delete.
-                            return false;
+                            stopped.set(true);
+                          } else {
+                            deleted.incrementAndGet();
                           }
-                          deleted.incrementAndGet();
-                          return true;
                         }))
-        .map(ignored -> deletedAll(deleted.get(), more, failure[0]));
+        .merge(DELETE_CONCURRENCY)
+        .onItem()
+        .ignoreAsUni()
+        .map(ignored -> deletedAll(deleted.get(), more, failure.get()));
   }
 
   /**
