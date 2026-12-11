@@ -27,6 +27,7 @@ import io.stargate.sgv2.jsonapi.api.model.command.CommandContext;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandName;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
 import io.stargate.sgv2.jsonapi.api.model.command.KeyspaceCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.CreateKeyspaceCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
 import io.stargate.sgv2.jsonapi.api.request.EmbeddingCredentialsResolver;
 import io.stargate.sgv2.jsonapi.api.request.RequestContext;
@@ -258,6 +259,30 @@ class McpResourceTest {
           mcpResource(true)
               .runKeyspaceCommand(
                   TEST_CONSTANTS.KEYSPACE_NAME, keyspaceCommand(), ApiFeature.MCP_MEMORY)
+              .await()
+              .atMost(TIMEOUT);
+
+      assertThat(result.errors()).hasSize(1);
+      assertThat(result.errors().get(0).errorCode()).isEqualTo("MCP_MEMORY_FEATURE_NOT_ENABLED");
+      verifyNoInteractions(commandProcessor);
+    }
+  }
+
+  /** Keyspace creation is the one memory DDL outside a keyspace; it must meet the same gate. */
+  @Test
+  void runDatabaseCommandDoesNotCreateKeyspaceWithMemoryFeatureOff() {
+    var commandConfig = mock(CommandConfig.class);
+    when(commandConfig.get(FeaturesConfig.class)).thenReturn(Map::of);
+    try (MockedStatic<ConfigPreLoader> configPreLoader = mockStatic(ConfigPreLoader.class)) {
+      configPreLoader.when(ConfigPreLoader::getPreLoadOrEmpty).thenReturn(commandConfig);
+      when(schemaObjectCache.getDatabase(any(), any(), any()))
+          .thenReturn(Uni.createFrom().item(TEST_CONSTANTS.DATABASE_SCHEMA_OBJECT));
+
+      // The request enables MCP but not MCP_MEMORY, so only the memory feature check fails.
+      var result =
+          mcpResource(true)
+              .runDatabaseCommand(
+                  new CreateKeyspaceCommand("mcp_supermemory", null), ApiFeature.MCP_MEMORY)
               .await()
               .atMost(TIMEOUT);
 

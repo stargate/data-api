@@ -114,6 +114,24 @@ public class Mem0FiltersTest {
     assertThat(scopes).extracting(s -> s.ids().get("agent_id")).containsExactly("a1", "a2");
   }
 
+  /** An OR inside filters must not escape the root ids beside it. */
+  @Test
+  void rootIdsBesideOrInFiltersAreAndedIntoEveryBranch() {
+    List<Mem0Scope> scopes =
+        scopes(
+            parse("{\"user_id\":\"alice\",\"OR\":[{\"agent_id\":\"a1\"},{\"agent_id\":\"a2\"}]}"));
+
+    assertThat(scopes).hasSize(2);
+    assertThat(scopes).allSatisfy(s -> assertThat(s.ids()).containsEntry("user_id", "alice"));
+    assertThat(scopes).extracting(s -> s.ids().get("agent_id")).containsExactly("a1", "a2");
+    JsonNode or = Mem0Filters.toSingleFilter(scopes).get("$or");
+    assertThat(or).hasSize(2);
+    assertThat((Iterable<JsonNode>) or.get(0).get("$and"))
+        .containsExactlyInAnyOrder(json("{\"user_id\":\"alice\"}"), json("{\"agent_id\":\"a1\"}"));
+    assertThat((Iterable<JsonNode>) or.get(1).get("$and"))
+        .containsExactlyInAnyOrder(json("{\"user_id\":\"alice\"}"), json("{\"agent_id\":\"a2\"}"));
+  }
+
   @Test
   void topLevelIdsWithoutFiltersMakeOneScope() {
     List<Mem0Scope> scopes = scopes(Mem0Filters.parse(TOOL, null, Map.of("user_id", "alice")));
