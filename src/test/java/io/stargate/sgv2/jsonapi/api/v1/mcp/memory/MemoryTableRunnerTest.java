@@ -260,6 +260,60 @@ class MemoryTableRunnerTest {
     verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
   }
 
+  /**
+   * The feature check runs after the keyspace and table are resolved, so a write on a missing one
+   * would otherwise meet the Astra or configuration error first. A framework write reports the
+   * disabled feature before any setup.
+   */
+  @Test
+  void frameworkWriteOnAstraWithFeatureOffIsFeatureNotEnabled() {
+    when(databaseConfig.type()).thenReturn(DatabaseType.ASTRA);
+    when(runner.isFeatureEnabled(ApiFeature.MCP_MEMORY)).thenReturn(false);
+    tableCommandReturns(InsertOneCommand.class, false, keyspaceMissing());
+
+    MemoryOutcome<CommandResult> outcome = tables.write(KS, SPEC, insert()).await().indefinitely();
+
+    assertThat(errorCode(outcome.failure())).isEqualTo("MCP_MEMORY_FEATURE_NOT_ENABLED");
+    assertThat(errorMessage(outcome.failure()))
+        .isEqualTo(McpResource.featureNotEnabled(ApiFeature.MCP_MEMORY).body);
+    verify(runner, never()).runDatabaseCommand(any(), any());
+    verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
+  }
+
+  @Test
+  void frameworkWriteWithoutVectorizeAndFeatureOffIsFeatureNotEnabled() {
+    when(vectorize.provider()).thenReturn(Optional.empty());
+    when(runner.isFeatureEnabled(ApiFeature.MCP_MEMORY)).thenReturn(false);
+    for (CommandResult missing : List.of(keyspaceMissing(), tableMissing())) {
+      tableCommandReturns(InsertOneCommand.class, false, missing);
+
+      MemoryOutcome<CommandResult> outcome =
+          tables.write(KS, SPEC, insert()).await().indefinitely();
+
+      assertThat(errorCode(outcome.failure())).isEqualTo("MCP_MEMORY_FEATURE_NOT_ENABLED");
+      assertThat(errorMessage(outcome.failure()))
+          .isEqualTo(McpResource.featureNotEnabled(ApiFeature.MCP_MEMORY).body);
+    }
+    verify(runner, never()).runDatabaseCommand(any(), any());
+    verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
+  }
+
+  /** {@code agent_memory} keeps its setup: the table creation is what reports the feature. */
+  @Test
+  void agentMemoryWriteWithFeatureOffStillRunsItsSetup() {
+    when(runner.isFeatureEnabled(ApiFeature.MCP_MEMORY)).thenReturn(false);
+    tableCommandReturns(InsertOneCommand.class, false, tableMissing());
+    keyspaceCommandsReturn(failingWithCode("MCP_MEMORY_FEATURE_NOT_ENABLED"));
+
+    MemoryOutcome<CommandResult> outcome =
+        tables.write(KS, MemoryCommands.AGENT_MEMORY, insert()).await().indefinitely();
+
+    assertThat(errorCode(outcome.failure())).isEqualTo("MCP_MEMORY_FEATURE_NOT_ENABLED");
+    verify(runner, never()).isFeatureEnabled(any());
+    verify(runner)
+        .runKeyspaceCommand(eq(KS), isA(CreateTableCommand.class), eq(ApiFeature.MCP_MEMORY));
+  }
+
   @Test
   void specWithoutCreatesKeyspaceNeverCreatesOne() {
     tableCommandReturns(InsertOneCommand.class, false, keyspaceMissing());
