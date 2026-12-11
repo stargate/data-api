@@ -244,8 +244,7 @@ public class FindAndRerankSortClauseDeserializerTest {
             """
             { "$hybrid" : { "$lexical" : "lexical", "$vector" : null} }
             """,
-            new HybridObject(
-                null, "lexical", null, CommandFeatures.of(HYBRID, LEXICAL, VECTOR))),
+            new HybridObject(null, "lexical", null, CommandFeatures.of(HYBRID, LEXICAL, VECTOR))),
         Arguments.of(
             """
             { "$hybrid" : { "$lexical" : "lexical", "$vector" : [0.1, 0.2, 0.3]} }
