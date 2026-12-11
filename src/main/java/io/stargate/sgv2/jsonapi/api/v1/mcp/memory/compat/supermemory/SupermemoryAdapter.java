@@ -34,7 +34,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>Only {@code add_memory} runs setup: its insert creates the keyspace, the table and its vector
  * index when they are missing. Search, list and forget never run DDL (apart from the vector index
- * repair every memory search does); on a missing keyspace or table they find no memories.
+ * repair every memory search does); on a missing keyspace or table they find no memories, unless
+ * the memory feature is off, when they return {@code MCP_MEMORY_FEATURE_NOT_ENABLED}.
  *
  * <p>A failed {@link Uni} from the runner (for example an OAuth scope failure) is never recovered,
  * so it reaches the MCP transport as is.
@@ -171,6 +172,11 @@ public class SupermemoryAdapter {
    * content}, it searches the container's closest memories and deletes the first whose trimmed text
    * equals the trimmed {@code content}; with none, it deletes nothing and returns them as {@code
    * candidates}.
+   *
+   * <p>An id that is not a UUID is reported without running a command, so a call with only such ids
+   * returns its usual result even when the memory feature is off. An id given twice is deleted
+   * once, and the repeat is reported as not found. {@code content} over the limit is refused even
+   * when {@code ids} win.
    */
   public Uni<ToolResponse> forget(
       List<String> ids, String content, String namespace, String containerTag) {

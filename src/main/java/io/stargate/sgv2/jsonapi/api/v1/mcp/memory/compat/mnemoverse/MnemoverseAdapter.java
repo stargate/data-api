@@ -50,7 +50,8 @@ import javax.annotation.Nullable;
  * <p>Only {@code memory_write} runs setup: its insert creates the keyspace, the table and its
  * indexes when they are missing. {@code memory_read} and {@code memory_list_recent} never run DDL
  * (apart from the vector index repair every memory search does); on a missing keyspace or table
- * they find no memories.
+ * they find no memories, unless the memory feature is off, when they return {@code
+ * MCP_MEMORY_FEATURE_NOT_ENABLED}.
  *
  * <p>Each tool keeps a bounded number of rows: {@code memory_read} at most {@code top_k}, of at
  * most {@code 2 × top_k} read, and {@code memory_list_recent} at most {@code limit}. A page of a
@@ -314,6 +315,12 @@ public class MnemoverseAdapter {
             });
   }
 
+  /**
+   * One page across all domains, newest first. Each chunk is one sorted read of at most the
+   * operations page size, and the database sorts every matching row in memory for each, so a large
+   * {@code limit} costs several full sorts. The cursor does not record {@code since} or {@code
+   * until}: a page read with other values can skip rows that share the boundary time.
+   */
   private Uni<ToolResponse> listAcrossDomains(
       @Nullable Boundary cursor, Instant since, Instant until, int limit) {
     Instant upper =
