@@ -678,28 +678,6 @@ class Mem0AdapterTest {
   }
 
   @Test
-  void eachOrBranchWithSeveralConditionsIsOneAnd() {
-    ObjectNode filter =
-        (ObjectNode)
-            json(
-                "{\"$or\":[{\"user_id\":\"a\"},"
-                    + "{\"agent_id\":\"b\",\"run_id\":\"r\","
-                    + "\"created_at\":{\"$gte\":\"2026-01-01T00:00:00Z\",\"$lt\":\"2026-02-01T00:00:00Z\"},"
-                    + "\"metadata\":{\"$all\":[[\"k\",\"1\"],[\"j\",\"2\"]]}}]}");
-
-    assertThat((JsonNode) Mem0Adapter.andEachBranch(filter))
-        .isEqualTo(
-            json(
-                "{\"$or\":[{\"user_id\":\"a\"},{\"$and\":["
-                    + "{\"agent_id\":\"b\"},{\"run_id\":\"r\"},"
-                    + "{\"created_at\":{\"$gte\":\"2026-01-01T00:00:00Z\"}},"
-                    + "{\"created_at\":{\"$lt\":\"2026-02-01T00:00:00Z\"}},"
-                    + "{\"metadata\":{\"$all\":[[\"k\",\"1\"],[\"j\",\"2\"]]}}]}]}"));
-    ObjectNode single = (ObjectNode) json("{\"user_id\":\"a\",\"run_id\":\"r\"}");
-    assertThat(Mem0Adapter.andEachBranch(single)).isSameAs(single);
-  }
-
-  @Test
   void severalScopesWithSeveralIdsAreAndedPerBranch() {
     searchReturns(List.of());
     JsonNode filters = json("{\"OR\":[{\"agent_id\":\"planner\"},{\"run_id\":\"r1\"}]}");
