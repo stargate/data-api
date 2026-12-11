@@ -60,6 +60,12 @@ public class Mem0Adapter {
   static final int DEFAULT_PAGE_SIZE = 10;
   static final int MAX_PAGE_SIZE = 100;
 
+  /** The most entries {@code add_memory} takes in {@code messages}, system turns included. */
+  static final int MAX_MESSAGES = 100;
+
+  /** The most characters of {@code text} and of each message's {@code content}. */
+  static final int MAX_TEXT_LENGTH = 10_000;
+
   /** How many deletes {@code delete_all_memories} runs at once. */
   static final int DELETE_CONCURRENCY = 8;
 
@@ -126,6 +132,10 @@ public class Mem0Adapter {
    * memory, with {@code role} and, when the message has a {@code name}, {@code actor_id} added.
    * When no {@code user_id}, {@code agent_id} or {@code run_id} is given, {@code user_id} is
    * {@value Mem0Filters#DEFAULT_USER}.
+   *
+   * <p>{@code messages} holds at most {@value #MAX_MESSAGES} entries, and {@code text} and each
+   * message's {@code content} at most {@value #MAX_TEXT_LENGTH} characters. Every argument is
+   * checked before anything is stored.
    *
    * <p>Each memory is one insert, and the first failure ends the call. When an insert after the
    * first fails, the error lists the memories already stored, so a retry need not store them twice.
@@ -656,6 +666,13 @@ public class Mem0Adapter {
     if (blank.isPresent()) {
       return MemoryOutcome.failed(blank.get());
     }
+    if (text != null && text.length() > MAX_TEXT_LENGTH) {
+      return MemoryOutcome.failed(tooLong("text"));
+    }
+    if (messages != null && messages.size() > MAX_MESSAGES) {
+      return MemoryOutcome.failed(
+          CompatArgs.invalid("'messages' must hold at most " + MAX_MESSAGES + " entries."));
+    }
     List<Pending> pending = new ArrayList<>();
     if (text != null) {
       pending.add(Pending.of(text, USER_ROLE, null, metadata));
@@ -695,6 +712,9 @@ public class Mem0Adapter {
     if (content == null || !content.isTextual() || content.asText().isBlank()) {
       return MemoryOutcome.failed(
           CompatArgs.invalid("'" + where + ".content' must be a non-blank string."));
+    }
+    if (content.asText().length() > MAX_TEXT_LENGTH) {
+      return MemoryOutcome.failed(tooLong(where + ".content"));
     }
     JsonNode name = entry.get("name");
     boolean named = name != null && !name.isNull();
@@ -838,6 +858,10 @@ public class Mem0Adapter {
       return null;
     }
     return value.isTextual() ? value.asText() : value.toString();
+  }
+
+  private static ToolResponse tooLong(String name) {
+    return CompatArgs.invalid("'" + name + "' must be at most " + MAX_TEXT_LENGTH + " characters.");
   }
 
   private static ToolResponse notFound(UUID id) {

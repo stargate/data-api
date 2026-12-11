@@ -531,6 +531,71 @@ class Mem0AdapterTest {
     writtenDocuments(2);
   }
 
+  private static List<JsonNode> userMessages(int count) {
+    return IntStream.range(0, count).mapToObj(i -> message("user", "turn " + i)).toList();
+  }
+
+  @Test
+  void addAcceptsAtMost100Messages() {
+    writesSucceed();
+
+    assertThat(
+            payload(await(adapter.add(null, userMessages(100), user("a"), null, null, null)))
+                .get("results"))
+        .hasSize(100);
+    writtenDocuments(100);
+  }
+
+  @Test
+  void addRefuses101MessagesAndStoresNothing() {
+    writesSucceed();
+
+    assertInvalid(
+        await(adapter.add(null, userMessages(101), user("a"), null, null, null)),
+        "'messages'",
+        "100");
+    // System turns count too: the limit is on the entries of messages.
+    List<JsonNode> withSystem = new ArrayList<>(userMessages(100));
+    withSystem.add(0, message("system", "Be brief."));
+    assertInvalid(
+        await(adapter.add(null, withSystem, user("a"), null, null, null)), "'messages'", "100");
+    verify(tables, never()).write(any(), any(), any());
+  }
+
+  @Test
+  void addAcceptsTextAndContentOf10000Characters() {
+    writesSucceed();
+    String longest = "x".repeat(10_000);
+
+    payload(
+        await(
+            adapter.add(longest, List.of(message("user", longest)), user("a"), null, null, null)));
+
+    assertThat(writtenDocuments(2))
+        .allSatisfy(d -> assertThat(d.get("memory").asText()).hasSize(10_000));
+  }
+
+  @Test
+  void addRefusesTextOrContentOver10000CharactersAndStoresNothing() {
+    writesSucceed();
+    String tooLong = "x".repeat(10_001);
+
+    assertInvalid(
+        await(adapter.add(tooLong, null, user("a"), null, null, null)), "'text'", "10000");
+    assertInvalid(
+        await(
+            adapter.add(
+                "fine",
+                List.of(message("user", "ok"), message("assistant", tooLong)),
+                user("a"),
+                null,
+                null,
+                null)),
+        "'messages[1].content'",
+        "10000");
+    verify(tables, never()).write(any(), any(), any());
+  }
+
   // ---- search_memories ----
 
   private void searchReturns(List<ObjectNode> docs) {
