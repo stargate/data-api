@@ -12,7 +12,8 @@ import java.util.Map;
  * One scope of a Mem0 read: the rows that have all the given ids, fall in the time ranges and carry
  * the metadata entries. Several scopes are alternatives (OR).
  *
- * @param ids the given ones of {@code user_id}, {@code agent_id}, {@code app_id}, {@code run_id}
+ * @param ids the given ones of {@code user_id}, {@code agent_id}, {@code app_id}, {@code run_id};
+ *     at least one
  * @param createdAt range on {@code created_at}, or null for none
  * @param updatedAt range on {@code updated_at}, or null for none
  * @param metadata metadata entries that must be present, each value already encoded as JSON text by
@@ -26,8 +27,16 @@ public record Mem0Scope(
 
   private static final JsonNodeFactory F = JsonNodeFactory.instance;
 
+  /**
+   * @throws IllegalArgumentException when {@code ids} is null or empty: such a scope would select
+   *     every memory
+   */
   public Mem0Scope {
-    ids = ids == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(ids));
+    if (ids == null || ids.isEmpty()) {
+      throw new IllegalArgumentException(
+          "A Mem0 scope needs at least one id; without one it would select every memory.");
+    }
+    ids = Collections.unmodifiableMap(new LinkedHashMap<>(ids));
     metadata =
         metadata == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(metadata));
   }
