@@ -1,6 +1,7 @@
 package io.stargate.sgv2.jsonapi.service.reranking.operation;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfig.RerankingProviderConfig.ModelConfig.RequestProperties.TruncateOption.NONE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -125,7 +126,7 @@ public class NvidiaRerankingHttpTest {
   private NvidiaRerankingProvider provider(int batchSize) {
     var properties =
         new RerankingProvidersConfigImpl.RerankingProviderConfigImpl.ModelConfigImpl
-            .RequestPropertiesImpl(0, 10, 5000, 100, 0.5, batchSize);
+            .RequestPropertiesImpl(0, 10, 5000, 100, 0.5, batchSize, NONE);
     var model =
         new RerankingProvidersConfigImpl.RerankingProviderConfigImpl.ModelConfigImpl(
             MODEL,
