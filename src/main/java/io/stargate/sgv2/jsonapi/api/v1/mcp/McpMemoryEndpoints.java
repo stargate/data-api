@@ -32,7 +32,7 @@ import org.eclipse.microprofile.config.Config;
 @Startup
 @ApplicationScoped
 public class McpMemoryEndpoints {
-  static final String FRAMEWORKS = "stargate.jsonapi.mcp.common.frameworks";
+  public static final String FRAMEWORKS = "stargate.jsonapi.mcp.common.frameworks";
 
   private final Optional<String> memoryEndpoint;
   private final Map<MemoryFramework, String> frameworkEndpoints;
