@@ -27,7 +27,7 @@ import java.util.Optional;
  * what is missing and retries the command once. {@link #read} and {@link #search} never run setup;
  * a missing table or keyspace means there are no memories, except that a framework table reports a
  * disabled memory feature (see {@link #missing}). {@link #search} also repairs a missing vector
- * index.
+ * index. A write on a framework table reports a disabled memory feature before any setup.
  *
  * <p>For a spec that does not create its keyspace, a missing-keyspace error is an ordinary error
  * and passes through unchanged.
@@ -74,6 +74,10 @@ public class MemoryTableRunner {
               boolean keyspaceMissing = spec.createsKeyspace() && isKeyspaceMissing(first);
               if (!keyspaceMissing && !isTableMissing(first)) {
                 return Uni.createFrom().item(classify(keyspace, spec, first));
+              }
+              Optional<ToolResponse> featureOff = frameworkFeatureOff(spec);
+              if (featureOff.isPresent()) {
+                return Uni.createFrom().item(MemoryOutcome.<CommandResult>failed(featureOff.get()));
               }
               return setup(keyspace, spec, keyspaceMissing)
                   .flatMap(
@@ -135,10 +139,22 @@ public class MemoryTableRunner {
    * the same error a command would return. {@code agent_memory} reads keep their empty result.
    */
   private MemoryOutcome<Optional<CommandResult>> missing(MemoryTableSpec spec) {
+    return frameworkFeatureOff(spec)
+        .map(MemoryOutcome::<Optional<CommandResult>>failed)
+        .orElseGet(() -> MemoryOutcome.ok(Optional.empty()));
+  }
+
+  /**
+   * The disabled-feature error for a framework table (one whose spec creates its keyspace), or
+   * empty. A command on a missing keyspace or table never reaches the feature check, so without
+   * this a write would report the Astra keyspace advice or the missing configuration instead.
+   * {@code agent_memory} is not checked here: its setup commands report the feature themselves.
+   */
+  private Optional<ToolResponse> frameworkFeatureOff(MemoryTableSpec spec) {
     if (spec.createsKeyspace() && !runner.isFeatureEnabled(FEATURE)) {
-      return MemoryOutcome.failed(MemoryResults.error(McpResource.featureNotEnabled(FEATURE)));
+      return Optional.of(MemoryResults.error(McpResource.featureNotEnabled(FEATURE)));
     }
-    return MemoryOutcome.ok(Optional.empty());
+    return Optional.empty();
   }
 
   /** Runs a command on the memory table; a database denial also challenges the HTTP request. */
