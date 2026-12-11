@@ -266,6 +266,17 @@ Endpoint `/v1/mcp/common/mem0`, keyspace `mcp_mem0`. A memory belongs to a scope
 
 `filters` is an object. The keys are `user_id`, `agent_id`, `app_id` and `run_id` (a value, or `{"in": [...]}`), `created_at` and `updated_at` (with `gte`, `gt`, `lte` or `lt`) and `metadata` (exact values). Keys in one object must all match. `AND` and `OR` take lists of such objects, one level deep. Every branch needs a `user_id`, `agent_id` or `run_id`.
 
+The scope limit is 10. A branch with one value for each id is one scope. With `in` lists, a branch counts the product of its list lengths, and the branches add up. So `{"user_id": {"in": ["a", "b", "c"]}, "agent_id": {"in": ["x", "y"]}}` is 6 scopes, and an `OR` of two such branches is 12 and is refused. A scope is a combination of ids, so a long `in` list on one key reaches the limit by itself.
+
+Anything else in `filters` returns `MCP_MEMORY_ARGUMENT_NOT_SUPPORTED`, and the error names the form. These forms are refused:
+
+- `AND` and `OR` in the same object, or either one nested inside a branch;
+- a key other than the ones listed above;
+- an operator other than `in` on an id, or other than `gte`, `gt`, `lte` and `lt` on `created_at` and `updated_at`;
+- the wildcard `"*"` on an id, a timestamp or a metadata key;
+- a metadata value that is an object with an operator key: `in`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `icontains` or `eq`. Metadata matches only exact values;
+- more than 10 scopes.
+
 Several scopes, an `OR` in `filters` or an `in` list, run as one combined database query. The result is the same set of memories as running each scope alone. Any `user_id`, `agent_id`, `app_id` or `run_id` argument next to `filters` is added to every branch.
 
 `add_memory` stores the message `role`, and the message `name` as `actor_id`, in the metadata of each memory it creates from `messages`. `update_memory` replaces the whole metadata. After an update, `role` and `actor_id` are gone unless the caller passes them again in `metadata`. An empty `metadata` object removes all metadata.
@@ -302,7 +313,7 @@ Listing one domain has no cap. Listing all domains sorts in memory, so it return
 - Nothing is extracted. The text you send is the memory. `infer` on Mem0 `add_memory` is accepted and changes nothing.
 - There are no events, no background processing and no asynchronous writes. A write is complete when the call returns.
 - Search results carry no similarity score yet, for the same reason as `/v1/mcp/memory`. Results come back most similar first. Because there is no score, Mem0 `threshold` accepts only `0` and `0.1`.
-- Some arguments exist in the original but cannot be honored here. These are Mem0 `enable_graph` (only `false`), Mem0 `threshold` (see above), Mnemoverse `diversity` (only `0`) and Mnemoverse `exclude_author`, which is not recorded. A call that sets one to a value this endpoint cannot honor returns `MCP_MEMORY_ARGUMENT_NOT_SUPPORTED`, which names the tool and the argument.
+- Some arguments exist in the original but cannot be honored here. These are Mem0 `enable_graph` (only `false`), Mem0 `threshold` (see above), Mnemoverse `diversity` (only `0`) and Mnemoverse `exclude_author`, which is not recorded. Mem0 `filters` forms that are not supported are listed under Mem0 tools. A call that sets one to a value this endpoint cannot honor returns `MCP_MEMORY_ARGUMENT_NOT_SUPPORTED`, which names the tool and the argument.
 - Every argument an endpoint accepts is declared in its tool list. An argument that is not declared is dropped by the MCP layer before the tool runs, and the call goes on without it.
 - Mem0 `messages` are stored as separate memories, with `role` and `actor_id` in metadata, as described above.
 - Several Mem0 scopes run as one combined query, as described above.
