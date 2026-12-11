@@ -292,6 +292,22 @@ public class Mem0FiltersTest {
   }
 
   @Test
+  void metadataOperatorObjectWithSeveralKeysIsNotSupported() {
+    assertNotSupported(
+        parse("{\"user_id\":\"u\",\"metadata\":{\"price\":{\"gte\":1,\"lte\":5}}}"), "gte");
+    assertNotSupported(
+        parse("{\"user_id\":\"u\",\"metadata\":{\"k\":{\"gte\":1,\"x\":2}}}"), "gte");
+    assertNotSupported(parse("{\"user_id\":\"u\",\"metadata\":{\"k\":{\"x\":2,\"ne\":1}}}"), "ne");
+  }
+
+  @Test
+  void metadataPlainObjectValueIsStillEquality() {
+    Mem0Scope scope =
+        scopes(parse("{\"user_id\":\"u\",\"metadata\":{\"k\":{\"a\":1,\"b\":2}}}")).get(0);
+    assertThat(scope.metadata()).containsEntry("k", "{\"a\":1,\"b\":2}");
+  }
+
+  @Test
   void andBesideOrIsRejected() {
     assertNotSupported(
         parse("{\"AND\":[{\"user_id\":\"a\"}],\"OR\":[{\"agent_id\":\"b\"}]}"), "AND", "OR");

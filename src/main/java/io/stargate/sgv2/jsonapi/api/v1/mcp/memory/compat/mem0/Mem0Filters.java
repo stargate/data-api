@@ -430,18 +430,20 @@ public final class Mem0Filters {
                   "filters",
                   "The wildcard \"*\" on metadata '" + field.getKey() + "' is not supported."));
         }
-        if (entry.isObject() && entry.size() == 1) {
-          String operator = entry.fieldNames().next();
-          if (METADATA_OPERATORS.contains(operator)) {
-            throw new Reject(
-                CompatArgs.notSupported(
-                    tool,
-                    "filters",
-                    "The operator '"
-                        + operator
-                        + "' on metadata '"
-                        + field.getKey()
-                        + "' is not supported; metadata filters are exact matches."));
+        if (entry.isObject()) {
+          for (Iterator<String> names = entry.fieldNames(); names.hasNext(); ) {
+            String operator = names.next();
+            if (METADATA_OPERATORS.contains(operator)) {
+              throw new Reject(
+                  CompatArgs.notSupported(
+                      tool,
+                      "filters",
+                      "The operator '"
+                          + operator
+                          + "' on metadata '"
+                          + field.getKey()
+                          + "' is not supported; metadata filters are exact matches."));
+            }
           }
         }
         entries.put(field.getKey(), Mem0Metadata.encodeValue(entry));
