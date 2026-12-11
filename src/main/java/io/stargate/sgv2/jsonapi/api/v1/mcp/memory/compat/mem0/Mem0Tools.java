@@ -64,14 +64,16 @@ public class Mem0Tools {
   public Uni<ToolResponse> addMemory(
       @ToolArg(
               description =
-                  "Text stored as one memory with role \"user\". Give text, messages, or both.",
+                  "Text stored as one memory with role \"user\", at most 10,000 characters."
+                      + " Give text, messages, or both.",
               required = false)
           String text,
       @ToolArg(
               description =
-                  "Conversation turns, each an object with role, content and an optional name."
-                      + " Every turn but system turns is stored as its own memory, after text,"
-                      + " with its role and name (as actor_id) added to its metadata.",
+                  "Conversation turns, at most 100, each an object with role, content (at most"
+                      + " 10,000 characters) and an optional name. Every turn but system turns is"
+                      + " stored as its own memory, after text, with its role and name (as"
+                      + " actor_id) added to its metadata.",
               required = false)
           List<JsonNode> messages,
       @ToolArg(name = "user_id", description = "User the memories belong to.", required = false)
