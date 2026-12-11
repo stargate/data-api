@@ -64,6 +64,18 @@ class McpMemoryFeatureDisabledIntegrationTest extends McpMemoryTestSupport {
   }
 
   @Test
+  void supermemoryCallFailsWhenFeatureDisabled() {
+    var client = newEmbeddingClient("/v1/mcp/common/supermemory");
+    try {
+      assertErrorCode(
+          call(client, "add_memory", Map.of("content", SAMPLE_VECTORIZE_CONTENTS.get(0))),
+          "MCP_MEMORY_FEATURE_NOT_ENABLED");
+    } finally {
+      client.disconnect();
+    }
+  }
+
+  @Test
   void storeSucceedsWithHeaderEnable() {
     var client =
         McpAssured.newStreamableClient()

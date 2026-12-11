@@ -13,6 +13,7 @@ import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.rpcPayload;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.toolPayload;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.quarkiverse.mcp.server.McpServer;
 import io.quarkiverse.mcp.server.ToolManager;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
@@ -109,10 +110,11 @@ class McpProtocolTest {
   @Test
   void listsEveryRegisteredToolInOrderAcrossPages() {
     var names = new ArrayList<String>();
-    // The memory server's tools are listed at /v1/mcp/memory, not here.
+    // Only the default server's tools are listed here. The memory server and the framework
+    // servers list theirs at their own endpoints.
     toolManager.forEach(
         tool -> {
-          if (!tool.serverNames().contains("memory")) {
+          if (tool.serverNames().contains(McpServer.DEFAULT)) {
             names.add(tool.name());
           }
         });

@@ -244,6 +244,21 @@ class MemoryTableRunnerTest {
     verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
   }
 
+  /**
+   * The feature check runs after the keyspace is resolved, so with the feature off the first error
+   * a write on a missing keyspace meets is the keyspace creation's. It is reported as is.
+   */
+  @Test
+  void createKeyspaceWithFeatureOffReturnsFeatureNotEnabled() {
+    tableCommandReturns(InsertOneCommand.class, false, keyspaceMissing());
+    databaseCommandsReturn(failingWithCode("MCP_MEMORY_FEATURE_NOT_ENABLED"));
+
+    MemoryOutcome<CommandResult> outcome = tables.write(KS, SPEC, insert()).await().indefinitely();
+
+    assertThat(errorCode(outcome.failure())).isEqualTo("MCP_MEMORY_FEATURE_NOT_ENABLED");
+    verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
+  }
+
   @Test
   void specWithoutCreatesKeyspaceNeverCreatesOne() {
     tableCommandReturns(InsertOneCommand.class, false, keyspaceMissing());
