@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import io.restassured.http.ContentType;
+import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.FindAndRerankSort;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.FindAndRerankCommand;
 import io.stargate.sgv2.jsonapi.config.constants.HttpConstants;
 import io.stargate.sgv2.jsonapi.exception.RequestException;
@@ -56,7 +57,8 @@ class FindAndRerankBinaryVectorTest {
     FindAndRerankCommand command =
         objectMapper.readValue(commandWithBinaryVector(binaryValue), FindAndRerankCommand.class);
 
-    assertThat(command.sortClause().vectorSort()).containsExactly(vector);
+    var sort = (FindAndRerankSort.HybridObject) command.sortClause();
+    assertThat(sort.vector()).containsExactly(vector);
   }
 
   private static String commandWithBinaryVector(String binaryValue) {
