@@ -218,7 +218,9 @@ stargate:
         frameworks: mem0,supermemory,mnemoverse
 ```
 
-The endpoint of a framework that is not listed answers HTTP 404 on every path below it. The endpoints also need the `mcp-memory` feature flag, the same one that gates `/v1/mcp/memory`, and they embed text with the same `stargate.jsonapi.mcp.memory.vectorize.*` settings (see [Enable it](#enable-it)). With any of those three missing, the first write returns `MCP_MEMORY_NOT_CONFIGURED`. See the [configuration guide](../CONFIGURATION.md#mcp-agent-memory-configuration).
+An unknown id stops startup with an error. Write the list without spaces: an entry such as ` supermemory`, with a leading space, is an unknown id.
+
+The endpoint of a framework that is not listed answers HTTP 404 on every path below it. The endpoints also need the `mcp-memory` feature flag, the same one that gates `/v1/mcp/memory`. With the flag off, the tools return `MCP_MEMORY_FEATURE_NOT_ENABLED`, also before the first write. They embed text with the same `stargate.jsonapi.mcp.memory.vectorize.*` settings (see [Enable it](#enable-it)). With any of the three `vectorize` settings missing, the first write returns `MCP_MEMORY_NOT_CONFIGURED`. See the [configuration guide](../CONFIGURATION.md#mcp-agent-memory-configuration).
 
 ### Keyspaces and first use
 
@@ -238,7 +240,7 @@ Only the first write creates anything. Reads, lists and deletes never create a k
 - On Astra, the first write returns `MCP_MEMORY_KEYSPACE_MISSING` until you create the keyspace once, in the Astra Portal, the DevOps API or the Astra CLI. Repeat the same call after that.
 - On a multi-node HCD or DSE cluster, create the keyspace yourself first, with the replication you want. Do not rely on the automatic creation: it uses the Data API default, simple replication with a factor of 1.
 
-Under OAuth, the first write needs a token with the `astra:db:admin` scope, because it creates the keyspace and the table. A token without the scope receives HTTP 403 with an `insufficient_scope` challenge. After that, `astra:db:read` covers the read tools and `astra:db:write` covers the write and delete tools, as for `/v1/mcp/memory`.
+Under OAuth, the first write needs a token with the `astra:db:admin` scope, because it creates the table and its indexes, and outside Astra the keyspace. A token without the scope receives HTTP 403 with an `insufficient_scope` challenge. After that, `astra:db:read` covers the read tools and `astra:db:write` covers the write and delete tools, as for `/v1/mcp/memory`.
 
 ### OAuth audiences
 
@@ -252,13 +254,13 @@ These endpoints publish their challenge and metadata under the same rule as `/v1
 
 ### Mem0 tools
 
-Endpoint `/v1/mcp/common/mem0`, keyspace `mcp_mem0`. A memory belongs to a scope made of `user_id`, `agent_id`, `app_id` and `run_id`. With none of `user_id`, `agent_id` or `run_id`, a write or read uses the user `mem0-mcp`.
+Endpoint `/v1/mcp/common/mem0`, keyspace `mcp_mem0`. A memory belongs to a scope made of `user_id`, `agent_id`, `app_id` and `run_id`. With none of `user_id`, `agent_id` or `run_id`, a write or read uses the user `mem0-mcp`. The id arguments match exactly, so a `user_id` argument of `"*"` reads only the user named `*`. Only inside `filters` is `"*"` refused.
 
 | Tool | What it does |
 |------|--------------|
 | `add_memory` | Stores `text`, and each turn in `messages` except system turns, as separate memories. Takes `user_id`, `agent_id`, `app_id`, `run_id` and `metadata`. Returns the new ids. |
 | `search_memories` | Finds the memories closest in meaning to `query`, most similar first. Takes `filters`, the id arguments, `top_k` (or `limit`, 1 to 100, default 10) and `threshold`. |
-| `get_memories` | Lists memories newest first, one page at a time, with a count and the next and previous page numbers. Takes `filters`, the id arguments, `page`, `page_size` (1 to 100, default 10) and `top_k`. |
+| `get_memories` | Lists memories newest first, one page at a time, with a count and the next and previous page numbers. Takes `filters`, the id arguments, `page`, `page_size` (1 to 100, default 10) and `top_k`. A `top_k` below `page_size` shortens each page, but `next` still moves by `page_size`, so the memories in between are skipped. Past the last page, `previous` is still the page before the one asked for. |
 | `get_memory` | Returns one memory by `memory_id`. |
 | `update_memory` | Changes the text (`text` or `data`), the metadata, or both. |
 | `delete_memory` | Deletes one memory by `memory_id`. |
@@ -274,14 +276,18 @@ These forms in `filters` return `MCP_MEMORY_ARGUMENT_NOT_SUPPORTED`, and the err
 - a key other than the ones listed above;
 - an operator other than `in` on an id, or other than `gte`, `gt`, `lte` and `lt` on `created_at` and `updated_at`;
 - the wildcard `"*"` on an id, a timestamp or a metadata key;
-- a metadata value that is an object with an operator key: `in`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `icontains` or `eq`. Metadata matches only exact values;
+- a metadata value that is an object with an operator key: `in`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `icontains` or `eq`, even when the object is meant as a plain value. Metadata matches only exact values;
 - more than 10 scopes.
 
 Malformed `filters` return `MCP_MEMORY_INVALID_ARGUMENT` instead: `filters` that is not an object, an empty or non-list `AND` or `OR`, an entry that is not an object, a blank or non-text id, an empty `in` list, a bad timestamp, a branch without a `user_id`, `agent_id` or `run_id`, or ids or metadata that conflict with each other.
 
 Several scopes, an `OR` in `filters` or an `in` list, run as one combined database query. The result is the same set of memories as running each scope alone. Any `user_id`, `agent_id`, `app_id` or `run_id` argument next to `filters` is added to every branch.
 
-`add_memory` stores the message `role`, and the message `name` as `actor_id`, in the metadata of each memory it creates from `messages`. `update_memory` replaces the whole metadata. After an update, `role` and `actor_id` are gone unless the caller passes them again in `metadata`. An empty `metadata` object removes all metadata.
+A metadata filter compares each value's JSON text. So an object value matches only with its keys in the same order, and `1.0` does not match `1`.
+
+`add_memory` takes at most 100 entries in `messages`, and at most 10,000 characters in `text` and in each message's `content`. Over either limit, it stores nothing and returns `MCP_MEMORY_INVALID_ARGUMENT`.
+
+`add_memory` stores the message `role`, and the message `name` as `actor_id`, in the metadata of each memory it creates from `messages`. A memory from `text` gets the role `user`. The stored role replaces a `role` key in the caller's `metadata`, and a message `name` replaces an `actor_id` key. `update_memory` replaces the whole metadata. After an update, `role` and `actor_id` are gone unless the caller passes them again in `metadata`. An empty `metadata` object removes all metadata.
 
 ### Supermemory tools
 
@@ -296,6 +302,8 @@ Endpoint `/v1/mcp/common/supermemory`, keyspace `mcp_supermemory`. Memories are 
 
 In the `pagination` block of `list_memories`, `totalItems` counts at most 10,000 memories, and `totalPages` follows from it. A page that starts at or past 10,000 has no entries, even if the container holds more.
 
+In `forget_memory`, an id given twice is deleted once, and the repeat is reported as `MCP_MEMORY_NOT_FOUND` in `errors`. A `content` over 200,000 characters is refused even when `ids` are given.
+
 ### Mnemoverse tools
 
 Endpoint `/v1/mcp/common/mnemoverse`, keyspace `mcp_mnemoverse`. Memories are grouped in domains. A domain is matched exactly, has at most 100 characters, and defaults to `general` for a write.
@@ -306,9 +314,9 @@ Endpoint `/v1/mcp/common/mnemoverse`, keyspace `mcp_mnemoverse`. Memories are gr
 | `memory_read` | Finds the memories closest in meaning to `query`, in one domain or in all. `top_k` is 1 to 100, default 5. `order_by` is `relevance` or `recency`. `since` and `until` limit by creation time. Replaced memories are left out unless `include_history` is true. |
 | `memory_list_recent` | Pages through memories newest first, in one domain or in all, with no query. Pass the `next_cursor` of a page as `cursor` to get the next page. |
 
-A memory named in `supersedes` stays stored. It is marked with the id of its replacement, and `memory_read` hides it unless `include_history` is true. Ids that match no memory, or that could not be marked, are named in the result, and the new memory is stored anyway.
+A memory named in `supersedes` stays stored. It is marked with the id of its replacement, and `memory_read` hides it unless `include_history` is true. The ids may be in any domain, not only the domain of the new memory. Ids that match no memory, or that could not be marked, are named in the result, and the new memory is stored anyway.
 
-Listing one domain has no cap. Listing all domains sorts in memory, so it returns an error when more than 10,000 memories match.
+Listing one domain has no cap. Listing all domains sorts in memory, so it returns an error when more than 10,000 memories match. When you list all domains page by page, keep `since` and `until` the same on every page. Changing them between pages can skip memories.
 
 ### Differences from the originals
 

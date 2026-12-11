@@ -41,7 +41,8 @@ import java.util.function.IntFunction;
  *
  * <p>Only {@code add_memory} runs setup: its insert creates the keyspace, the table and its indexes
  * when they are missing. The other tools never run DDL (apart from the vector index repair every
- * memory search does); on a missing keyspace or table they find no memories.
+ * memory search does); on a missing keyspace or table they find no memories, unless the memory
+ * feature is off, when they return {@code MCP_MEMORY_FEATURE_NOT_ENABLED}.
  *
  * <p>Reads take their scopes from {@link Mem0Filters}; several scopes run as one query with one
  * {@code $or}, each branch of it one {@code $and} (see {@link Mem0Filters#toSingleFilter}). Every
@@ -349,7 +350,9 @@ public class Mem0Adapter {
   /**
    * Replaces a memory's text, its metadata, or both. New text is embedded again; new metadata
    * replaces all the stored metadata. The id columns never change. The memory is looked up first,
-   * because an update on a missing key would store a new row.
+   * because an update on a missing key would store a new row. A delete that lands between the
+   * lookup and the update still leaves such a row, without ids, so only the tools that take a
+   * memory id reach it.
    */
   public Uni<ToolResponse> update(String memoryId, String text, String data, JsonNode metadata) {
     MemoryOutcome<UUID> id = memoryId(memoryId);

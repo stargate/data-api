@@ -295,9 +295,9 @@ quarkus:
         server-info:
           instructions: >-
             Supermemory-compatible memory tools backed by this database. Memories live in its
-            mcp_supermemory keyspace, one container per namespace, and the first add_memory
-            creates the keyspace and table. Each memory is stored as written, with no background
-            extraction, and search results carry no similarity score yet.
+            mcp_supermemory keyspace, one container per namespace. The first add_memory creates
+            the table and, outside Astra, the keyspace. Each memory is stored as written, with no
+            background extraction, and search results carry no similarity score yet.
         discover:
           ttl-ms: 0
           cache-scope: private
@@ -317,9 +317,9 @@ quarkus:
         server-info:
           instructions: >-
             Mnemoverse-compatible memory tools backed by this database. Memories live in its
-            mcp_mnemoverse keyspace, one partition per domain, and the first memory_write creates
-            the keyspace and table. Each memory is stored as written, with no concept extraction
-            or novelty check, and read results carry no relevance score yet.
+            mcp_mnemoverse keyspace, one partition per domain. The first memory_write creates the
+            table and, outside Astra, the keyspace. Each memory is stored as written, with no
+            concept extraction or novelty check, and read results carry no relevance score yet.
         discover:
           ttl-ms: 0
           cache-scope: private
