@@ -23,6 +23,7 @@ public class DocumentException extends RequestException {
     MCP_MEMORY_INVALID_ARGUMENT,
     MCP_MEMORY_NOT_FOUND,
     MCP_MEMORY_ARGUMENT_NOT_SUPPORTED,
+    MCP_MEMORY_DELETE_LIMIT_REACHED,
 
     INVALID_COLUMN_VALUES,
     INVALID_VECTORIZE_VALUE_TYPE, // converted from ErrorCodeV1

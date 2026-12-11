@@ -74,6 +74,19 @@ public final class MemoryResults {
     return build(true, Map.of("errors", List.of(errorObject(e.code, e.title, e.body))));
   }
 
+  /**
+   * The error {@code failure} with {@code fields} added beside its {@code errors}. It is for an
+   * operation that changed something before it failed, so the caller can see what was changed.
+   */
+  public static ToolResponse errorWith(ToolResponse failure, Map<String, ?> fields) {
+    Map<String, Object> payload = new LinkedHashMap<>();
+    if (failure.structuredContent() instanceof Map<?, ?> content) {
+      content.forEach((key, value) -> payload.put(String.valueOf(key), value));
+    }
+    payload.putAll(fields);
+    return build(true, payload);
+  }
+
   public static Optional<String> firstErrorCode(CommandResult result) {
     if (result == null || result.errors() == null || result.errors().isEmpty()) {
       return Optional.empty();

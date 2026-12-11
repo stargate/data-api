@@ -417,6 +417,12 @@ request-errors:
       The '${tool}' tool does not support the '${argument}' argument: ${detail}
 
   - scope: DOCUMENT
+    code: MCP_MEMORY_DELETE_LIMIT_REACHED
+    title: MCP memory delete limit reached
+    body: |-
+      Deleted ${deleted} memories, the most one call deletes, and more memories match. Call the tool again with the same arguments to delete the rest.
+
+  - scope: DOCUMENT
     code: MCP_MEMORY_INVALID_ARGUMENT
     title: Invalid MCP memory argument
     body: |-
