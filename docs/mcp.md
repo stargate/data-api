@@ -268,7 +268,7 @@ Endpoint `/v1/mcp/common/mem0`, keyspace `mcp_mem0`. A memory belongs to a scope
 
 The scope limit is 10. A branch with one value for each id is one scope. With `in` lists, a branch counts the product of its list lengths, and the branches add up. So `{"user_id": {"in": ["a", "b", "c"]}, "agent_id": {"in": ["x", "y"]}}` is 6 scopes, and an `OR` of two such branches is 12 and is refused. A scope is a combination of ids, so a long `in` list on one key reaches the limit by itself.
 
-Anything else in `filters` returns `MCP_MEMORY_ARGUMENT_NOT_SUPPORTED`, and the error names the form. These forms are refused:
+These forms in `filters` return `MCP_MEMORY_ARGUMENT_NOT_SUPPORTED`, and the error names the form:
 
 - `AND` and `OR` in the same object, or either one nested inside a branch;
 - a key other than the ones listed above;
@@ -276,6 +276,8 @@ Anything else in `filters` returns `MCP_MEMORY_ARGUMENT_NOT_SUPPORTED`, and the 
 - the wildcard `"*"` on an id, a timestamp or a metadata key;
 - a metadata value that is an object with an operator key: `in`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `icontains` or `eq`. Metadata matches only exact values;
 - more than 10 scopes.
+
+Malformed `filters` return `MCP_MEMORY_INVALID_ARGUMENT` instead: `filters` that is not an object, an empty or non-list `AND` or `OR`, an entry that is not an object, a blank or non-text id, an empty `in` list, a bad timestamp, a branch without a `user_id`, `agent_id` or `run_id`, or ids or metadata that conflict with each other.
 
 Several scopes, an `OR` in `filters` or an `in` list, run as one combined database query. The result is the same set of memories as running each scope alone. Any `user_id`, `agent_id`, `app_id` or `run_id` argument next to `filters` is added to every branch.
 
