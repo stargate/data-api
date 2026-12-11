@@ -120,26 +120,9 @@ public class ScoredDocument implements Comparable<ScoredDocument> {
           case FILTER -> DocumentScores.fromFilterRead(rank);
         };
 
+    // only text can be a passage, missing, null and other types are dropped
     var passageNode = passageLocator.findValueIn(document);
-    var passage =
-        switch (passageNode) {
-          case MissingNode ignored -> {
-            // undefined in the document, default to null so it is dropped
-            yield null;
-          }
-          case NullNode ignored -> {
-            // explicit {$vectorize : null} treat same as undefined, empty passage to rerank on
-            yield null;
-          }
-          case ValueNode valueNode -> {
-            // could be text, number, boolean, but not array or object
-            yield valueNode.asText();
-          }
-          default -> {
-            // an array or an object has no text to rerank on, default to null so it is dropped
-            yield null;
-          }
-        };
+    var passage = passageNode.isTextual() ? passageNode.textValue() : null;
 
     // normalise passage to null, to make it easier to use optional.
     // cannot rerank on a blank passage
