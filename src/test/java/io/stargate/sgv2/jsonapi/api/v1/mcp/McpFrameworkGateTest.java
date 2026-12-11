@@ -54,7 +54,13 @@ class McpFrameworkGateTest {
         "/v1/mcp/common/supermemory",
         "/v1/mcp/common/supermemory/",
         "/v1/mcp/common/supermemory/sse",
-        "/v1/mcp/common/supermemory/messages/session-id"
+        "/v1/mcp/common/supermemory/messages/session-id",
+        // Not transport routes, but under the endpoint: the auth policy's messages/* wildcard
+        // would otherwise answer 401 and reveal that the framework exists.
+        "/v1/mcp/common/supermemory/messages",
+        "/v1/mcp/common/supermemory/messages/",
+        "/v1/mcp/common/supermemory/messages/a/b",
+        "/v1/mcp/common/supermemory/anything"
       })
   void disabledFrameworkPathIs404(String path) {
     when(context.normalizedPath()).thenReturn(path);

@@ -8,7 +8,7 @@ import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 
 /**
- * Answers 404 with an empty body on every transport path of a framework endpoint that is configured
+ * Answers 404 with an empty body on every path at or below a framework endpoint that is configured
  * but not listed in {@code stargate.jsonapi.mcp.common.frameworks}, so an unlisted framework looks
  * like a path that does not exist.
  *

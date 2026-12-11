@@ -38,7 +38,7 @@ public class McpMemoryEndpoints {
   private final Map<MemoryFramework, String> frameworkEndpoints;
   private final Set<MemoryFramework> enabledFrameworks;
   private final List<TransportPaths> enabledTransportPaths;
-  private final Map<MemoryFramework, TransportPaths> disabledTransportPaths;
+  private final Map<MemoryFramework, String> disabledEndpoints;
 
   /** Reads the normalized endpoint paths that {@link McpEndpointConfigSourceFactory} derives. */
   @Inject
@@ -65,14 +65,13 @@ public class McpMemoryEndpoints {
 
     var enabledPaths = new ArrayList<TransportPaths>();
     memoryEndpoint.map(McpEndpointConfigSourceFactory::transportPaths).ifPresent(enabledPaths::add);
-    var disabledPaths = new EnumMap<MemoryFramework, TransportPaths>(MemoryFramework.class);
+    var disabled = new EnumMap<MemoryFramework, String>(MemoryFramework.class);
     configured.forEach(
         (framework, path) -> {
-          var paths = McpEndpointConfigSourceFactory.transportPaths(path);
           if (enabled.contains(framework)) {
-            enabledPaths.add(paths);
+            enabledPaths.add(McpEndpointConfigSourceFactory.transportPaths(path));
           } else {
-            disabledPaths.put(framework, paths);
+            disabled.put(framework, path);
           }
         });
 
@@ -80,7 +79,7 @@ public class McpMemoryEndpoints {
     this.frameworkEndpoints = Collections.unmodifiableMap(configured);
     this.enabledFrameworks = Collections.unmodifiableSet(enabled);
     this.enabledTransportPaths = List.copyOf(enabledPaths);
-    this.disabledTransportPaths = Collections.unmodifiableMap(disabledPaths);
+    this.disabledEndpoints = Collections.unmodifiableMap(disabled);
   }
 
   /** The memory endpoint path, when the memory server is configured. */
@@ -103,10 +102,20 @@ public class McpMemoryEndpoints {
     return enabledTransportPaths;
   }
 
-  /** The configured framework that is not turned on and owns this transport path, if any. */
+  /**
+   * The configured framework that is not turned on and whose endpoint is this path or contains it,
+   * if any. Every path below the endpoint counts, not only the transport routes, because the
+   * authentication policy covers {@code messages/*} at any depth and would otherwise answer 401.
+   */
   public Optional<MemoryFramework> disabledFrameworkFor(String normalizedPath) {
-    return disabledTransportPaths.entrySet().stream()
-        .filter(entry -> entry.getValue().matches(normalizedPath))
+    if (normalizedPath == null) {
+      return Optional.empty();
+    }
+    return disabledEndpoints.entrySet().stream()
+        .filter(
+            entry ->
+                normalizedPath.equals(entry.getValue())
+                    || normalizedPath.startsWith(entry.getValue() + "/"))
         .map(Map.Entry::getKey)
         .findFirst();
   }
