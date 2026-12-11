@@ -168,7 +168,7 @@ public class DseTestResource extends StargateTestResource {
     propsBuilder.put("stargate.jsonapi.mcp.memory.vectorize.dimension", "5");
 
     // Framework-compatible memory endpoints under /v1/mcp/common; production lists none.
-    propsBuilder.put("stargate.jsonapi.mcp.common.frameworks", "supermemory");
+    propsBuilder.put("stargate.jsonapi.mcp.common.frameworks", "supermemory,mnemoverse");
 
     propsBuilder.put(
         "stargate.jsonapi.custom.embedding.clazz",

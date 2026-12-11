@@ -306,6 +306,28 @@ quarkus:
           cache-scope: private
         traffic-logging:
           enabled: false
+      # Mnemoverse-compatible tools (MnemoverseTools). Answers 404 unless
+      # stargate.jsonapi.mcp.common.frameworks lists mnemoverse.
+      mnemoverse:
+        http:
+          root-path: /v1/mcp/common/mnemoverse
+          dns-rebinding-check:
+            enabled: false
+        supported-protocol-versions: "2026-07-28"
+        server-info:
+          instructions: >-
+            Mnemoverse-compatible memory tools backed by this database. Memories live in its
+            mcp_mnemoverse keyspace, one partition per domain, and the first memory_write creates
+            the keyspace and table. Each memory is stored as written, with no concept extraction
+            or novelty check, and read results carry no relevance score yet.
+        discover:
+          ttl-ms: 0
+          cache-scope: private
+        tools:
+          ttl-ms: 0
+          cache-scope: private
+        traffic-logging:
+          enabled: false
 
 "%dev":
    quarkus:
