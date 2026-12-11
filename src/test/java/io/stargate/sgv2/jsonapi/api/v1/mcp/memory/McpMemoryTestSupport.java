@@ -70,10 +70,18 @@ abstract class McpMemoryTestSupport extends McpIntegrationTestBase {
 
   /** A client of the default MCP server at {@code /v1/mcp} that also sends the embedding key. */
   protected McpStreamableTestClient newEmbeddingClient() {
+    return newEmbeddingClient(MCP_PATH);
+  }
+
+  /**
+   * A client of the MCP server at {@code mcpPath}, such as a framework endpoint under {@code
+   * /v1/mcp/common}, that also sends the embedding key.
+   */
+  protected McpStreamableTestClient newEmbeddingClient(String mcpPath) {
     return McpAssured.newStreamableClient()
         .setStateless()
         .setBaseUri(URI.create(MCP_HOSTNAME + getTestPort()))
-        .setMcpPath(MCP_PATH)
+        .setMcpPath(mcpPath)
         .setAdditionalHeaders(
             msg ->
                 MultiMap.caseInsensitiveMultiMap()

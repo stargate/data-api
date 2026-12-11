@@ -284,6 +284,28 @@ quarkus:
           cache-scope: private
         traffic-logging:
           enabled: false
+      # Supermemory-compatible tools (SupermemoryTools). Answers 404 unless
+      # stargate.jsonapi.mcp.common.frameworks lists supermemory.
+      supermemory:
+        http:
+          root-path: /v1/mcp/common/supermemory
+          dns-rebinding-check:
+            enabled: false
+        supported-protocol-versions: "2026-07-28"
+        server-info:
+          instructions: >-
+            Supermemory-compatible memory tools backed by this database. Memories live in its
+            mcp_supermemory keyspace, one container per namespace, and the first add_memory
+            creates the keyspace and table. Each memory is stored as written, with no background
+            extraction, and search results carry no similarity score yet.
+        discover:
+          ttl-ms: 0
+          cache-scope: private
+        tools:
+          ttl-ms: 0
+          cache-scope: private
+        traffic-logging:
+          enabled: false
 
 "%dev":
    quarkus:

@@ -42,6 +42,8 @@ public class MemoryTableRunner {
   // Returned when the vector index is missing, for example after a setup that stopped part way.
   private static final String VECTOR_NOT_INDEXED = "CANNOT_VECTOR_SORT_NON_INDEXED_VECTOR_COLUMNS";
   private static final String UNAUTHORIZED = "UNAUTHORIZED_ACCESS";
+  private static final String FEATURE_NOT_ENABLED =
+      SchemaException.Code.MCP_MEMORY_FEATURE_NOT_ENABLED.name();
   // Codes returned when the existing table lacks a column the memory commands use.
   private static final List<String> INCOMPATIBLE_CODES = List.of("UNKNOWN_TABLE_COLUMNS");
 
@@ -202,10 +204,17 @@ public class MemoryTableRunner {
         .runDatabaseCommand(new CreateKeyspaceCommand(keyspace, null), FEATURE)
         .invoke(runner::challengeIfUnauthorized)
         .map(
-            result ->
-                result.errors().isEmpty()
-                    ? Optional.<ToolResponse>empty()
-                    : Optional.of(keyspaceMissing(keyspace, result.errors().get(0).message())));
+            result -> {
+              if (result.errors().isEmpty()) {
+                return Optional.<ToolResponse>empty();
+              }
+              // The feature check runs after the keyspace lookup, so with the feature off this is
+              // the first command that reports it. Say that, not that the keyspace is missing.
+              if (FEATURE_NOT_ENABLED.equals(MemoryResults.firstErrorCode(result).orElse(null))) {
+                return Optional.of(MemoryResults.error(result));
+              }
+              return Optional.of(keyspaceMissing(keyspace, result.errors().get(0).message()));
+            });
   }
 
   private static ToolResponse keyspaceMissing(String keyspace, String detail) {
