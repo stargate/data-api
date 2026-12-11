@@ -25,8 +25,9 @@ import java.util.Optional;
  * {@link #write} runs setup: when the command fails because the table (or, for a spec that {@link
  * MemoryTableSpec#createsKeyspace() creates its keyspace}, the keyspace) does not exist, it creates
  * what is missing and retries the command once. {@link #read} and {@link #search} never run setup;
- * a missing table or keyspace means there are no memories. {@link #search} also repairs a missing
- * vector index.
+ * a missing table or keyspace means there are no memories, except that a framework table reports a
+ * disabled memory feature (see {@link #missing}). {@link #search} also repairs a missing vector
+ * index.
  *
  * <p>For a spec that does not create its keyspace, a missing-keyspace error is an ordinary error
  * and passes through unchanged.
@@ -85,14 +86,17 @@ public class MemoryTableRunner {
             });
   }
 
-  /** Runs a read; the item is empty when the table (or a creatable keyspace) does not exist. */
+  /**
+   * Runs a read; the item is empty when the table (or a creatable keyspace) does not exist, unless
+   * {@link #missing} reports the disabled feature instead.
+   */
   public Uni<MemoryOutcome<Optional<CommandResult>>> read(
       String keyspace, MemoryTableSpec spec, ObjectNode command) {
     return tableCommand(keyspace, spec, command, false)
         .map(
             result ->
                 isMissing(spec, result)
-                    ? MemoryOutcome.ok(Optional.<CommandResult>empty())
+                    ? missing(spec)
                     : classify(keyspace, spec, result).map(Optional::of));
   }
 
@@ -107,7 +111,7 @@ public class MemoryTableRunner {
         .flatMap(
             first -> {
               if (isMissing(spec, first)) {
-                return Uni.createFrom().item(MemoryOutcome.ok(Optional.<CommandResult>empty()));
+                return Uni.createFrom().item(missing(spec));
               }
               if (!VECTOR_NOT_INDEXED.equals(MemoryResults.firstErrorCode(first).orElse(null))) {
                 return Uni.createFrom().item(classify(keyspace, spec, first).map(Optional::of));
@@ -122,6 +126,19 @@ public class MemoryTableRunner {
                               : tableCommand(keyspace, spec, command, true)
                                   .map(retry -> classify(keyspace, spec, retry).map(Optional::of)));
             });
+  }
+
+  /**
+   * The outcome of a read on a missing table: no memories. The feature check runs only after the
+   * keyspace and table are resolved, so a read on a missing one never meets it. For a framework
+   * table (one whose spec creates its keyspace), a disabled feature is reported here instead, with
+   * the same error a command would return. {@code agent_memory} reads keep their empty result.
+   */
+  private MemoryOutcome<Optional<CommandResult>> missing(MemoryTableSpec spec) {
+    if (spec.createsKeyspace() && !runner.isFeatureEnabled(FEATURE)) {
+      return MemoryOutcome.failed(MemoryResults.error(McpResource.featureNotEnabled(FEATURE)));
+    }
+    return MemoryOutcome.ok(Optional.empty());
   }
 
   /** Runs a command on the memory table; a database denial also challenges the HTTP request. */

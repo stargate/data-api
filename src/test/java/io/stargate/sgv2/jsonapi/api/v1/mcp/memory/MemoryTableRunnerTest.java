@@ -82,6 +82,7 @@ class MemoryTableRunnerTest {
     databaseConfig = mock(OperationsConfig.DatabaseConfig.class);
     when(operations.databaseConfig()).thenReturn(databaseConfig);
     when(databaseConfig.type()).thenReturn(DatabaseType.CASSANDRA);
+    when(runner.isFeatureEnabled(ApiFeature.MCP_MEMORY)).thenReturn(true);
     tables = new MemoryTableRunner(runner, config, operations, MAPPER);
   }
 
@@ -296,6 +297,75 @@ class MemoryTableRunnerTest {
     verify(runner, never())
         .runTableCommand(
             anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean());
+  }
+
+  private void findCommandsReturn(CommandResult result) {
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(FindCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(result));
+  }
+
+  /**
+   * The feature check runs after the keyspace and table are resolved, so a read on a missing one
+   * never reaches it. For a framework table, whose keyspace the runner may create, the runner
+   * reports the disabled feature itself.
+   */
+  @Test
+  void frameworkReadOnMissingTableWithFeatureOffIsFeatureNotEnabled() {
+    when(runner.isFeatureEnabled(ApiFeature.MCP_MEMORY)).thenReturn(false);
+    for (CommandResult missing : List.of(keyspaceMissing(), tableMissing())) {
+      findCommandsReturn(missing);
+
+      MemoryOutcome<Optional<CommandResult>> read =
+          tables.read(KS, SPEC, list()).await().indefinitely();
+      MemoryOutcome<Optional<CommandResult>> found =
+          tables.search(KS, SPEC, search()).await().indefinitely();
+
+      for (MemoryOutcome<Optional<CommandResult>> outcome : List.of(read, found)) {
+        assertThat(outcome.isFailed()).isTrue();
+        assertThat(errorCode(outcome.failure())).isEqualTo("MCP_MEMORY_FEATURE_NOT_ENABLED");
+        assertThat(errorMessage(outcome.failure()))
+            .isEqualTo(McpResource.featureNotEnabled(ApiFeature.MCP_MEMORY).body);
+      }
+    }
+    verify(runner, never()).runDatabaseCommand(any(), any());
+    verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
+    verify(runner, never())
+        .runTableCommand(
+            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean());
+  }
+
+  @Test
+  void frameworkReadOnMissingTableWithFeatureOnIsEmpty() {
+    findCommandsReturn(tableMissing());
+
+    MemoryOutcome<Optional<CommandResult>> read =
+        tables.read(KS, SPEC, list()).await().indefinitely();
+    MemoryOutcome<Optional<CommandResult>> found =
+        tables.search(KS, SPEC, search()).await().indefinitely();
+
+    assertThat(read.isFailed()).isFalse();
+    assertThat(read.value()).isEmpty();
+    assertThat(found.isFailed()).isFalse();
+    assertThat(found.value()).isEmpty();
+    verify(runner, times(2)).isFeatureEnabled(ApiFeature.MCP_MEMORY);
+  }
+
+  @Test
+  void agentMemoryReadOnMissingTableWithFeatureOffIsStillEmpty() {
+    when(runner.isFeatureEnabled(ApiFeature.MCP_MEMORY)).thenReturn(false);
+    findCommandsReturn(tableMissing());
+
+    MemoryOutcome<Optional<CommandResult>> read =
+        tables.read(KS, MemoryCommands.AGENT_MEMORY, list()).await().indefinitely();
+    MemoryOutcome<Optional<CommandResult>> found =
+        tables.search(KS, MemoryCommands.AGENT_MEMORY, search()).await().indefinitely();
+
+    assertThat(read.isFailed()).isFalse();
+    assertThat(read.value()).isEmpty();
+    assertThat(found.isFailed()).isFalse();
+    assertThat(found.value()).isEmpty();
+    verify(runner, never()).isFeatureEnabled(any());
   }
 
   @Test
