@@ -30,10 +30,10 @@ public class SupermemoryTools {
   @Tool(
       name = "add_memory",
       description =
-          "Supermemory-compatible. Saves one fact, preference or decision as a new memory in a"
-              + " container, stored in this database. It never changes or deletes existing"
-              + " memories, and the memory can be searched as soon as the call returns. Returns"
-              + " the memory id. To remove outdated information, use forget_memory.",
+          "Supermemory-compatible. Stores the text as one new memory in a container of this"
+              + " database and returns its id. Each call adds a memory and leaves the others as"
+              + " they are, and search_memory finds the new one as soon as the call returns. When"
+              + " a memory no longer holds, drop it with forget_memory.",
       annotations =
           @Tool.Annotations(
               readOnlyHint = false,
@@ -41,7 +41,8 @@ public class SupermemoryTools {
               idempotentHint = false,
               openWorldHint = false))
   public Uni<ToolResponse> addMemory(
-      @ToolArg(description = "The text to remember, at most 200,000 characters") String content,
+      @ToolArg(description = "Text to store as the memory, at most 200,000 characters")
+          String content,
       @ToolArg(description = NAMESPACE, required = false) String namespace,
       @ToolArg(name = "containerTag", description = CONTAINER_TAG, required = false)
           String containerTag) {
@@ -115,13 +116,14 @@ public class SupermemoryTools {
               openWorldHint = false))
   public Uni<ToolResponse> forgetMemory(
       @ToolArg(
-              description = "Ids of the memories to forget, 1 to 100, from search or list results",
+              description = "1 to 100 memory ids, as search_memory or list_memories return them",
               required = false)
           List<String> ids,
       @ToolArg(
               description =
-                  "Text of the memory to forget, at most 200,000 characters. Used only when ids"
-                      + " is not given.",
+                  "Without ids: the closest memory whose text matches this, ignoring surrounding"
+                      + " whitespace, is deleted. At most 200,000 characters. Ignored when ids"
+                      + " is set.",
               required = false)
           String content,
       @ToolArg(description = NAMESPACE, required = false) String namespace,
