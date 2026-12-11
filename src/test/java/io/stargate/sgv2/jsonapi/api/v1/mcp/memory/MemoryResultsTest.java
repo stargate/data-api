@@ -111,6 +111,23 @@ class MemoryResultsTest {
   }
 
   @Test
+  void errorWithKeepsTheErrorsAndAddsFields() throws Exception {
+    var failure = SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing");
+    ToolResponse response =
+        MemoryResults.errorWith(
+            MemoryResults.error(failure), Map.of("deleted", 3, "results", List.of("a")));
+
+    assertThat(response.isError()).isTrue();
+    assertThat(response.content()).hasSize(1);
+    JsonNode text = MAPPER.readTree(response.content().get(0).asText().text());
+    assertThat(text).isEqualTo(MAPPER.valueToTree(response.structuredContent()));
+    assertThat(text.at("/errors/0/errorCode").asText()).isEqualTo("UNKNOWN_KEYSPACE");
+    assertThat(text.at("/errors/0/message").asText()).isEqualTo(failure.body);
+    assertThat(text.get("deleted").asInt()).isEqualTo(3);
+    assertThat(text.get("results")).isEqualTo(MAPPER.readTree("[\"a\"]"));
+  }
+
+  @Test
   void firstErrorCodeEmptyWhenNoErrors() throws Exception {
     assertThat(MemoryResults.firstErrorCode(resultWithRows(row(newId(), "")))).isEmpty();
     assertThat(MemoryResults.records(resultWithRows())).isEqualTo(List.of());

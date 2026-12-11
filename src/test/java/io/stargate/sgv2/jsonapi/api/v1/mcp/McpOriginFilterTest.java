@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.quarkus.vertx.http.runtime.filters.Filters;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.MemoryFramework;
 import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
 import io.vertx.core.http.HttpHeaders;
@@ -21,6 +22,7 @@ import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.http.HttpServerResponse;
 import io.vertx.ext.web.RoutingContext;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -36,11 +38,27 @@ class McpOriginFilterTest {
   private static final String APPROVED = "https://app.example.com";
 
   private final McpOriginFilter filter =
-      new McpOriginFilter(ENDPOINT, Optional.empty(), Optional.of(List.of(APPROVED)));
+      new McpOriginFilter(
+          ENDPOINT,
+          new McpMemoryEndpoints(Optional.empty(), Map.of(), List.of()),
+          Optional.of(List.of(APPROVED)));
   private static final String MEMORY_ENDPOINT = "/v1/mcp/memory";
 
   private final McpOriginFilter memoryFilter =
-      new McpOriginFilter(ENDPOINT, Optional.of(MEMORY_ENDPOINT), Optional.of(List.of(APPROVED)));
+      new McpOriginFilter(
+          ENDPOINT,
+          new McpMemoryEndpoints(Optional.of(MEMORY_ENDPOINT), Map.of(), List.of()),
+          Optional.of(List.of(APPROVED)));
+  private static final String MEM0_ENDPOINT = "/service/common/mem0";
+
+  private final McpOriginFilter frameworkFilter =
+      new McpOriginFilter(
+          ENDPOINT,
+          new McpMemoryEndpoints(
+              Optional.of(MEMORY_ENDPOINT),
+              Map.of(MemoryFramework.MEM0, MEM0_ENDPOINT),
+              List.of("mem0")),
+          Optional.of(List.of(APPROVED)));
   private final HttpServerRequest request = mock(HttpServerRequest.class);
   private final HttpServerResponse response = mock(HttpServerResponse.class, RETURNS_SELF);
   private final MultiMap responseHeaders = MultiMap.caseInsensitiveMultiMap();
@@ -159,6 +177,17 @@ class McpOriginFilterTest {
 
     verify(context).next();
     verify(response, never()).setStatusCode(403);
+  }
+
+  @Test
+  void enabledFrameworkPathIsChecked() {
+    // Outside the default endpoint, so only the framework's own transport paths can match.
+    givenRequest(HttpMethod.POST, origins("https://evil.example"));
+    when(context.normalizedPath()).thenReturn(MEM0_ENDPOINT + "/messages/session-id");
+
+    frameworkFilter.filter(context);
+
+    assertRejected();
   }
 
   @Test

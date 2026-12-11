@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.smallrye.config.PropertiesConfigSource;
 import io.smallrye.config.SmallRyeConfig;
 import io.smallrye.config.SmallRyeConfigBuilder;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.MemoryFramework;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -126,6 +127,104 @@ class McpEndpointConfigSourceFactoryTest {
                         "quarkus.mcp.server.memory.http.root-path", memoryRoot)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("quarkus.mcp.server.memory.http.root-path")
+        .hasMessageContaining("quarkus.http.root-path");
+  }
+
+  @Test
+  void frameworkRootsArePublishedAndProtected() {
+    var config =
+        config(
+            Map.of(
+                "quarkus.mcp.server.http.root-path",
+                "/v1/mcp",
+                "quarkus.mcp.server.memory.http.root-path",
+                "/v1/mcp/memory",
+                MemoryFramework.MEM0.rootPathProperty(),
+                "/v1/mcp/common/mem0/",
+                MemoryFramework.SUPERMEMORY.rootPathProperty(),
+                "v1/mcp/common/supermemory"));
+    assertThat(config.getValue(MemoryFramework.MEM0.endpointPathProperty(), String.class))
+        .isEqualTo("/v1/mcp/common/mem0");
+    assertThat(config.getValue(MemoryFramework.SUPERMEMORY.endpointPathProperty(), String.class))
+        .isEqualTo("/v1/mcp/common/supermemory");
+    assertThat(
+            config.getOptionalValue(
+                MemoryFramework.MNEMOVERSE.endpointPathProperty(), String.class))
+        .isEmpty();
+    var permitted =
+        List.of(config.getValue("quarkus.http.auth.permission.mcp.paths", String.class).split(","));
+    assertThat(permitted)
+        .contains(
+            "/v1/mcp",
+            "/v1/mcp/memory",
+            "/v1/mcp/common/mem0",
+            "/v1/mcp/common/mem0/",
+            "/v1/mcp/common/mem0/sse",
+            "/v1/mcp/common/mem0/sse/",
+            "/v1/mcp/common/mem0/messages/*",
+            "/v1/mcp/common/supermemory",
+            "/v1/mcp/common/supermemory/messages/*")
+        .noneMatch(path -> path.contains("mnemoverse"));
+  }
+
+  @Test
+  void frameworkRootsAreExcludedFromAccessLog() {
+    // Outside the default endpoint, so only the framework's own exclusion can match.
+    var config =
+        config(
+            Map.of(
+                "quarkus.http.root-path",
+                "/service",
+                "quarkus.mcp.server.http.root-path",
+                "/tools",
+                MemoryFramework.MNEMOVERSE.rootPathProperty(),
+                "/common/mnemoverse"));
+    var excluded =
+        Pattern.compile(config.getValue("quarkus.http.access-log.exclude-pattern", String.class));
+    assertThat(excluded.matcher("/service/common/mnemoverse").matches()).isTrue();
+    assertThat(excluded.matcher("/service/common/mnemoverse/messages/id").matches()).isTrue();
+    assertThat(excluded.matcher("/service/tools").matches()).isTrue();
+    assertThat(excluded.matcher("/service/common/mnemoverse-other").matches()).isFalse();
+    assertThat(excluded.matcher("/service/common/mem0").matches()).isFalse();
+  }
+
+  @Test
+  void frameworkMetadataPathsArePermitted() {
+    var config =
+        config(
+            Map.of(
+                "quarkus.http.root-path",
+                "/service",
+                "quarkus.mcp.server.http.root-path",
+                "/tools",
+                MemoryFramework.MEM0.rootPathProperty(),
+                "/common/mem0"));
+    assertThat(
+            config
+                .getValue("quarkus.http.auth.permission.mcp-metadata.paths", String.class)
+                .split(","))
+        .containsExactly(
+            "/service/.well-known/oauth-protected-resource",
+            "/service/.well-known/oauth-protected-resource/common/mem0");
+    assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.policy", String.class))
+        .isEqualTo("permit");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"//mem0", "//servicex"})
+  void frameworkRootOutsideHttpRootFailsNamingItsProperty(String frameworkRoot) {
+    assertThatThrownBy(
+            () ->
+                config(
+                    Map.of(
+                        "quarkus.http.root-path",
+                        "/service",
+                        "quarkus.mcp.server.http.root-path",
+                        "/tools",
+                        MemoryFramework.MEM0.rootPathProperty(),
+                        frameworkRoot)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining(MemoryFramework.MEM0.rootPathProperty())
         .hasMessageContaining("quarkus.http.root-path");
   }
 

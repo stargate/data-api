@@ -37,17 +37,18 @@ public class ProtectedResourceMetadataResource {
     return respond(context, metadata.document(context));
   }
 
-  /** The path-specific metadata of the memory endpoint, whose resource is that endpoint's URL. */
+  /**
+   * The path-specific metadata of the memory endpoint or a listed framework endpoint, whose
+   * resource is that endpoint's URL. Any other path, including an unlisted framework's, is not
+   * found.
+   */
   @GET
   @Path("{endpoint: .+}")
   @Produces(MediaType.APPLICATION_JSON)
   public McpOAuthMetadata.ProtectedResourceMetadata getForEndpoint(
       @PathParam("endpoint") String endpoint) {
     var context = routingContext.get();
-    if (!("/" + endpoint).equals(metadata.memoryMetadataSuffix())) {
-      throw new NotFoundException();
-    }
-    return respond(context, metadata.memoryDocument(context));
+    return respond(context, metadata.documentFor(context, "/" + endpoint));
   }
 
   private McpOAuthMetadata.ProtectedResourceMetadata respond(

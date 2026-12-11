@@ -295,6 +295,17 @@ public class McpResource {
   }
 
   /**
+   * Run a database-level command and return its {@link CommandResult}, with the same handling as
+   * {@link #runTableCommand}; the context comes from {@link #buildDatabaseContext}.
+   *
+   * @param requiredFeature The feature that must be enabled, otherwise the result carries the
+   *     feature's "not enabled" error and the command is not executed
+   */
+  public Uni<CommandResult> runDatabaseCommand(GeneralCommand command, ApiFeature requiredFeature) {
+    return runCommand(() -> buildDatabaseContext(command), command, requiredFeature);
+  }
+
+  /**
    * Normalize context setup failures, then process a command and map its result to an MCP tool
    * response.
    *
@@ -418,7 +429,20 @@ public class McpResource {
             });
   }
 
-  private static APIException featureNotEnabled(ApiFeature feature) {
+  /**
+   * Whether {@code feature} is enabled for the current MCP request: the configured value, unless a
+   * request header overrides it. This is the check {@link #runTableCommand} and the other run
+   * methods make before they execute a command, without running one.
+   */
+  public boolean isFeatureEnabled(ApiFeature feature) {
+    return createRequestContext().apiFeatures().isFeatureEnabled(feature);
+  }
+
+  /**
+   * The error a run method reports when its required feature is off. Public so callers that skip a
+   * command can report the same error.
+   */
+  public static APIException featureNotEnabled(ApiFeature feature) {
     return switch (feature) {
       case MCP -> SchemaException.Code.MCP_FEATURE_NOT_ENABLED.get();
       case MCP_MEMORY -> SchemaException.Code.MCP_MEMORY_FEATURE_NOT_ENABLED.get();

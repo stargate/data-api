@@ -127,6 +127,7 @@ that service is integrated.
 | `stargate.jsonapi.mcp.memory.vectorize.provider`   | `string` | unset   | Embedding provider of the `agent_memory` table, such as `nvidia`.                                                                                   |
 | `stargate.jsonapi.mcp.memory.vectorize.model-name` | `string` | unset   | Embedding model, such as `NV-Embed-QA`.                                                                                                             |
 | `stargate.jsonapi.mcp.memory.vectorize.dimension`  | `int`    | unset   | Vector dimension of the model, such as `1024`.                                                                                                      |
+| `stargate.jsonapi.mcp.common.frameworks`           | `list of string` | empty   | Ids of the framework-compatible memory endpoints to turn on under `/v1/mcp/common`: `mem0`, `supermemory` and `mnemoverse`. An endpoint that is not listed answers HTTP 404. They also need `stargate.feature.flags.mcp-memory` and the `vectorize` properties above. See [Common tool sets](docs/mcp.md#common-tool-sets). |
 | `quarkus.mcp.server.memory.http.root-path`         | `string` | `/v1/mcp/memory` | Path of the memory endpoint below `quarkus.http.root-path`. The `quarkus.mcp.server.memory.*` block in `application.yaml` repeats the settings of the default MCP server, which named servers do not inherit. |
 
 The server creates the table only when all three `vectorize` properties are set; otherwise memory

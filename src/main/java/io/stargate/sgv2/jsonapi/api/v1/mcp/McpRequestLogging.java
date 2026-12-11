@@ -7,7 +7,7 @@ import io.stargate.sgv2.jsonapi.api.request.RequestContext;
 import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
-import java.util.Optional;
+import jakarta.inject.Inject;
 import java.util.Set;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.slf4j.Logger;
@@ -24,8 +24,7 @@ public class McpRequestLogging {
   @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH)
   String endpointPath;
 
-  @ConfigProperty(name = McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
-  Optional<String> memoryEndpointPath = Optional.empty();
+  @Inject McpMemoryEndpoints memoryEndpoints;
 
   void register(@Observes Filters filters) {
     // Run before authentication and MCP parsing, so failures there are protected too.
@@ -35,7 +34,8 @@ public class McpRequestLogging {
   void handle(RoutingContext context) {
     String path = context.normalizedPath();
     if (!isUnder(path, endpointPath)
-        && !memoryEndpointPath.map(m -> isUnder(path, m)).orElse(false)) {
+        && memoryEndpoints.enabledTransportPaths().stream()
+            .noneMatch(paths -> isUnder(path, paths.endpoint()))) {
       context.next();
       return;
     }
