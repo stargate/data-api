@@ -6,13 +6,13 @@ import com.fasterxml.uuid.NoArgGenerator;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.smallrye.mutiny.Uni;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
-import io.stargate.sgv2.jsonapi.api.model.command.ResponseData;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryOutcome;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryResults;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryTableRunner;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryTableSpec;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.CompatArgs;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.MemoryFramework;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.TablePages;
 import io.stargate.sgv2.jsonapi.exception.APIException;
 import io.stargate.sgv2.jsonapi.exception.DocumentException;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Runs the Supermemory-compatible tools against {@code mcp_supermemory.memories} through the {@link
@@ -105,7 +106,7 @@ public class SupermemoryAdapter {
                           return o.failure();
                         }
                         List<Map<String, Object>> results =
-                            o.value().map(SupermemoryAdapter::documents).orElse(List.of()).stream()
+                            o.value().map(TablePages::documents).orElse(List.of()).stream()
                                 .map(SupermemoryAdapter::idAndText)
                                 .toList();
                         Map<String, Object> payload = new LinkedHashMap<>();
@@ -122,9 +123,11 @@ public class SupermemoryAdapter {
   }
 
   /**
-   * One page of a container, newest first. It reads the newest {@code page × limit} memories and
-   * returns the last {@code limit} of them; a page past the last memory has no entries. {@code
-   * totalItems} counts the container's ids, stopping at {@link SupermemoryCommands#COUNT_CAP}.
+   * One page of a container, newest first. It reads the container's newest memories page by page,
+   * keeps only the {@code limit} of them that make up the requested page, and stops once it has
+   * them. It never reads past {@link SupermemoryCommands#COUNT_CAP} memories: a page that starts at
+   * or past the cap has no entries and reads no rows. {@code totalItems} counts the container's
+   * ids, stopping at the cap. The rows and the count are read at the same time.
    */
   public Uni<ToolResponse> list(
       Integer page, Integer limit, String namespace, String containerTag) {
@@ -141,19 +144,25 @@ public class SupermemoryAdapter {
       return done(CompatArgs.invalid("'limit' must be between 1 and " + MAX_LIMIT + "."));
     }
     String c = container.value();
-    long wanted = (long) p * l;
-    return Uni.createFrom()
-        .deferred(() -> newest(c, wanted, null, new ArrayList<>()))
-        .flatMap(
-            rows ->
-                rows.isFailed()
-                    ? done(rows.failure())
-                    : count(c, null, 0)
-                        .map(
-                            total ->
-                                total.isFailed()
-                                    ? total.failure()
-                                    : listed(p, l, rows.value(), total.value())));
+    long from = (long) (p - 1) * l;
+    Uni<MemoryOutcome<List<JsonNode>>> rows =
+        from >= SupermemoryCommands.COUNT_CAP
+            ? done(MemoryOutcome.ok(List.of()))
+            : pageRows(c, from, (int) Math.min(from + l, SupermemoryCommands.COUNT_CAP));
+    return Uni.combine()
+        .all()
+        .unis(rows, count(c))
+        .asTuple()
+        .map(
+            both -> {
+              if (both.getItem1().isFailed()) {
+                return both.getItem1().failure();
+              }
+              if (both.getItem2().isFailed()) {
+                return both.getItem2().failure();
+              }
+              return listed(p, l, both.getItem1().value(), both.getItem2().value());
+            });
   }
 
   /**
@@ -189,61 +198,75 @@ public class SupermemoryAdapter {
   }
 
   /**
-   * Reads the newest {@code wanted} memories of a container. One read returns at most one database
-   * page, so this follows {@code nextPageState} until it has {@code wanted} rows or there is no
-   * next page. A missing table means there are no memories.
+   * The rows at positions {@code from} (inclusive) to {@code until} (exclusive) of a container,
+   * newest first. Rows before {@code from} are dropped as their page arrives, so it holds at most
+   * {@code until - from} rows. A missing table means there are no memories.
    */
-  private Uni<MemoryOutcome<List<JsonNode>>> newest(
-      String container, long wanted, String pageState, List<JsonNode> collected) {
-    int limit = (int) Math.min(wanted, Integer.MAX_VALUE);
-    return tables
-        .read(KEYSPACE, TABLE, SupermemoryCommands.list(container, limit, pageState))
-        .flatMap(
-            o -> {
-              if (o.isFailed()) {
-                return done(MemoryOutcome.<List<JsonNode>>failed(o.failure()));
-              }
-              if (o.value().isEmpty()) {
-                return done(MemoryOutcome.ok(collected));
-              }
-              CommandResult result = o.value().get();
-              collected.addAll(documents(result));
-              Optional<String> next = nextPageState(result);
-              if (collected.size() >= wanted || next.isEmpty()) {
-                return done(MemoryOutcome.ok(collected));
-              }
-              return newest(container, wanted, next.get(), collected);
+  private Uni<MemoryOutcome<List<JsonNode>>> pageRows(String container, long from, int until) {
+    return Uni.createFrom()
+        .deferred(
+            () -> {
+              Window window = new Window(from, until);
+              return TablePages.forEach(
+                      state ->
+                          tables.read(
+                              KEYSPACE, TABLE, SupermemoryCommands.list(container, until, state)),
+                      window::take)
+                  .map(
+                      failure ->
+                          failure.isPresent()
+                              ? MemoryOutcome.<List<JsonNode>>failed(failure.get())
+                              : MemoryOutcome.ok(window.kept));
             });
   }
 
   /** Counts a container's ids page by page, stopping at the cap. */
-  private Uni<MemoryOutcome<Integer>> count(String container, String pageState, int counted) {
-    return tables
-        .read(KEYSPACE, TABLE, SupermemoryCommands.listIds(container, pageState))
-        .flatMap(
-            o -> {
-              if (o.isFailed()) {
-                return done(MemoryOutcome.<Integer>failed(o.failure()));
-              }
-              if (o.value().isEmpty()) {
-                return done(MemoryOutcome.ok(counted));
-              }
-              CommandResult result = o.value().get();
-              int total = counted + documents(result).size();
-              Optional<String> next = nextPageState(result);
-              if (total >= SupermemoryCommands.COUNT_CAP || next.isEmpty()) {
-                return done(MemoryOutcome.ok(Math.min(total, SupermemoryCommands.COUNT_CAP)));
-              }
-              return count(container, next.get(), total);
+  private Uni<MemoryOutcome<Integer>> count(String container) {
+    return Uni.createFrom()
+        .deferred(
+            () -> {
+              AtomicInteger counted = new AtomicInteger();
+              return TablePages.forEach(
+                      state ->
+                          tables.read(
+                              KEYSPACE, TABLE, SupermemoryCommands.listIds(container, state)),
+                      ids -> counted.addAndGet(ids.size()) < SupermemoryCommands.COUNT_CAP)
+                  .map(
+                      failure ->
+                          failure.isPresent()
+                              ? MemoryOutcome.<Integer>failed(failure.get())
+                              : MemoryOutcome.ok(
+                                  Math.min(counted.get(), SupermemoryCommands.COUNT_CAP)));
             });
   }
 
-  private static ToolResponse listed(int page, int limit, List<JsonNode> rows, int totalItems) {
-    long from = (long) (page - 1) * limit;
-    List<Map<String, Object>> entries = new ArrayList<>();
-    for (long i = from; i < Math.min(rows.size(), from + limit); i++) {
-      entries.add(entry(rows.get((int) i)));
+  /** Keeps the rows of one list page as the pages of the container arrive. */
+  private static final class Window {
+    private final long from;
+    private final long until;
+    private final List<JsonNode> kept = new ArrayList<>();
+    private long seen;
+
+    private Window(long from, long until) {
+      this.from = from;
+      this.until = until;
     }
+
+    /** Takes one page of rows; returns whether more rows are needed. */
+    private boolean take(List<JsonNode> rows) {
+      for (JsonNode row : rows) {
+        if (seen >= from && seen < until) {
+          kept.add(row);
+        }
+        seen++;
+      }
+      return seen < until;
+    }
+  }
+
+  /** The list result; {@code rows} are the requested page's rows. */
+  private static ToolResponse listed(int page, int limit, List<JsonNode> rows, int totalItems) {
+    List<Map<String, Object>> entries = rows.stream().map(SupermemoryAdapter::entry).toList();
     Map<String, Object> pagination = new LinkedHashMap<>();
     pagination.put("currentPage", page);
     pagination.put("limit", limit);
@@ -330,8 +353,7 @@ public class SupermemoryAdapter {
               if (o.isFailed()) {
                 return done(o.failure());
               }
-              List<JsonNode> closest =
-                  o.value().map(SupermemoryAdapter::documents).orElse(List.of());
+              List<JsonNode> closest = o.value().map(TablePages::documents).orElse(List.of());
               Optional<JsonNode> match =
                   closest.stream()
                       .filter(
@@ -493,34 +515,8 @@ public class SupermemoryAdapter {
     return error;
   }
 
-  /** The rows of a result; a find-one without a match has none. */
-  private static List<JsonNode> documents(CommandResult result) {
-    ResponseData data = result.data();
-    if (data == null) {
-      return List.of();
-    }
-    // A findOne without a match carries a null document; getResponseDocuments() cannot hold it.
-    if (data instanceof ResponseData.SingleResponseData single) {
-      JsonNode doc = single.document();
-      return doc == null || doc.isNull() ? List.of() : List.of(doc);
-    }
-    List<JsonNode> docs = new ArrayList<>();
-    for (JsonNode doc : data.getResponseDocuments()) {
-      if (doc != null && !doc.isNull()) {
-        docs.add(doc);
-      }
-    }
-    return docs;
-  }
-
   private static Optional<JsonNode> document(CommandResult result) {
-    return documents(result).stream().findFirst();
-  }
-
-  private static Optional<String> nextPageState(CommandResult result) {
-    return result.data() instanceof ResponseData.MultiResponseData multi
-        ? Optional.ofNullable(multi.nextPageState()).filter(state -> !state.isBlank())
-        : Optional.empty();
+    return TablePages.documents(result).stream().findFirst();
   }
 
   private static String text(JsonNode row, String field) {

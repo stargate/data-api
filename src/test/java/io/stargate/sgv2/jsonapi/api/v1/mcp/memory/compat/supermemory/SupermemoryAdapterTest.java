@@ -391,6 +391,93 @@ class SupermemoryAdapterTest {
     assertThat(capturedReads(3)).filteredOn(SupermemoryAdapterTest::isIdCount).hasSize(2);
   }
 
+  /** Id pages of 5,000 with a next page every time, so the count always reaches the cap. */
+  private static CommandResult idPageOf5000() {
+    return rows(
+        "always-more",
+        IntStream.range(0, 5_000)
+            .mapToObj(i -> MAPPER.createObjectNode().put("memory_id", uuid(i)))
+            .toList());
+  }
+
+  @Test
+  void pagePastTheCapReadsNoRows() {
+    CommandResult ids = idPageOf5000();
+    when(tables.read(eq(KS), same(SPEC), any())).thenReturn(found(ids));
+
+    JsonNode result = payload(await(adapter.list(201, 50, null, null)));
+
+    assertThat(result.get("memoryEntries")).isEmpty();
+    assertThat(result.get("pagination"))
+        .isEqualTo(
+            json("{\"currentPage\":201,\"limit\":50,\"totalItems\":10000,\"totalPages\":200}"));
+    // Only the count reads: page 201 starts at row 10,000, the cap.
+    assertThat(capturedReads(2)).allMatch(SupermemoryAdapterTest::isIdCount);
+  }
+
+  @Test
+  void lastPageStopsAtTheCap() {
+    CommandResult ids = idPageOf5000();
+    List<ObjectNode> all =
+        IntStream.rangeClosed(1, 10_000).mapToObj(i -> row(uuid(i), "memory " + i)).toList();
+    when(tables.read(eq(KS), same(SPEC), any()))
+        .thenAnswer(
+            invocation -> {
+              ObjectNode command = invocation.getArgument(2);
+              if (isIdCount(command)) {
+                return found(ids);
+              }
+              return pageState(command) == null
+                  ? found(rows("rows-2", all.subList(0, 5_000)))
+                  : found(rows("rows-3", all.subList(5_000, 10_000)));
+            });
+
+    // Page 334 of 30 starts at row 9,990; the cap leaves it 10 rows.
+    JsonNode result = payload(await(adapter.list(334, 30, null, null)));
+
+    assertThat(ids(result.get("memoryEntries")))
+        .containsExactlyElementsOf(
+            IntStream.rangeClosed(9_991, 10_000).mapToObj(i -> uuid(i)).toList());
+    assertThat(result.get("pagination"))
+        .isEqualTo(
+            json("{\"currentPage\":334,\"limit\":30,\"totalItems\":10000,\"totalPages\":334}"));
+    assertThat(capturedReads(4))
+        .filteredOn(command -> !isIdCount(command))
+        .containsExactly(
+            SupermemoryCommands.list("default", 10_000, null),
+            SupermemoryCommands.list("default", 10_000, "rows-2"));
+  }
+
+  /**
+   * Pages of one row each: the row read follows 350 pages and the count 5,000, which a call stack
+   * growing with every page could not survive. Only the requested page's rows are returned.
+   */
+  @Test
+  void listFollowsThousandsOfPagesAndKeepsOnlyThePage() {
+    when(tables.read(eq(KS), same(SPEC), any()))
+        .thenAnswer(
+            invocation -> {
+              ObjectNode command = invocation.getArgument(2);
+              String state = pageState(command);
+              int n = state == null ? 0 : Integer.parseInt(state);
+              if (isIdCount(command)) {
+                ObjectNode id = MAPPER.createObjectNode().put("memory_id", uuid(n + 1));
+                return found(rows(n + 1 < 5_000 ? String.valueOf(n + 1) : null, List.of(id)));
+              }
+              return found(
+                  rows(String.valueOf(n + 1), List.of(row(uuid(n + 1), "memory " + (n + 1)))));
+            });
+
+    JsonNode result = payload(await(adapter.list(7, 50, null, null)));
+
+    assertThat(ids(result.get("memoryEntries")))
+        .containsExactlyElementsOf(IntStream.rangeClosed(301, 350).mapToObj(i -> uuid(i)).toList());
+    assertThat(result.get("pagination"))
+        .isEqualTo(json("{\"currentPage\":7,\"limit\":50,\"totalItems\":5000,\"totalPages\":100}"));
+    List<ObjectNode> reads = capturedReads(5_350);
+    assertThat(reads).filteredOn(SupermemoryAdapterTest::isIdCount).hasSize(5_000);
+  }
+
   @Test
   void limitAbove50IsInvalid() {
     assertInvalid(await(adapter.list(1, 51, null, null)), "limit", "50");
