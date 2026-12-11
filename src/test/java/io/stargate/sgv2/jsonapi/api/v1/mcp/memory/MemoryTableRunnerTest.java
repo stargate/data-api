@@ -260,6 +260,19 @@ class MemoryTableRunnerTest {
     verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
   }
 
+  /** A failure other than a refusal, such as a timeout, is not a reason to create the keyspace. */
+  @Test
+  void otherCreateKeyspaceErrorPassesThroughUnchanged() {
+    tableCommandReturns(InsertOneCommand.class, false, keyspaceMissing());
+    databaseCommandsReturn(failingWithCode("TIMEOUT_WRITING_DATA"));
+
+    MemoryOutcome<CommandResult> outcome = tables.write(KS, SPEC, insert()).await().indefinitely();
+
+    assertThat(errorCode(outcome.failure())).isEqualTo("TIMEOUT_WRITING_DATA");
+    assertThat(errorMessage(outcome.failure())).isEqualTo("message of TIMEOUT_WRITING_DATA");
+    verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
+  }
+
   /**
    * The feature check runs after the keyspace and table are resolved, so a write on a missing one
    * would otherwise meet the Astra or configuration error first. A framework write reports the

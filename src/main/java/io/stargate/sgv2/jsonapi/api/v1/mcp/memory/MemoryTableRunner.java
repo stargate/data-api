@@ -43,8 +43,6 @@ public class MemoryTableRunner {
   // Returned when the vector index is missing, for example after a setup that stopped part way.
   private static final String VECTOR_NOT_INDEXED = "CANNOT_VECTOR_SORT_NON_INDEXED_VECTOR_COLUMNS";
   private static final String UNAUTHORIZED = "UNAUTHORIZED_ACCESS";
-  private static final String FEATURE_NOT_ENABLED =
-      SchemaException.Code.MCP_MEMORY_FEATURE_NOT_ENABLED.name();
   // Codes returned when the existing table lacks a column the memory commands use.
   private static final List<String> INCOMPATIBLE_CODES = List.of("UNKNOWN_TABLE_COLUMNS");
 
@@ -224,7 +222,8 @@ public class MemoryTableRunner {
 
   /**
    * Creates a missing keyspace. On Astra the Data API does not create keyspaces, so it asks for the
-   * keyspace to be created there instead of sending the command.
+   * keyspace to be created there instead of sending the command. A refused creation gets the same
+   * advice; any other error, such as a timeout or the disabled feature, is returned unchanged.
    */
   private Uni<Optional<ToolResponse>> createKeyspace(String keyspace) {
     if (operations.databaseConfig().type() == DatabaseType.ASTRA) {
@@ -241,12 +240,10 @@ public class MemoryTableRunner {
               if (result.errors().isEmpty()) {
                 return Optional.<ToolResponse>empty();
               }
-              // The feature check runs after the keyspace lookup, so with the feature off this is
-              // the first command that reports it. Say that, not that the keyspace is missing.
-              if (FEATURE_NOT_ENABLED.equals(MemoryResults.firstErrorCode(result).orElse(null))) {
-                return Optional.of(MemoryResults.error(result));
+              if (UNAUTHORIZED.equals(MemoryResults.firstErrorCode(result).orElse(null))) {
+                return Optional.of(keyspaceMissing(keyspace, result.errors().get(0).message()));
               }
-              return Optional.of(keyspaceMissing(keyspace, result.errors().get(0).message()));
+              return Optional.of(MemoryResults.error(result));
             });
   }
 
