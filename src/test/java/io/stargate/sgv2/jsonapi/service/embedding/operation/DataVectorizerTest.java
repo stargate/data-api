@@ -164,7 +164,7 @@ public class DataVectorizerTest {
             .hasFieldOrPropertyWithValue(
                 "code", DocumentException.Code.INVALID_VECTORIZE_VALUE_TYPE.name())
             .hasMessageContaining(
-                "Invalid $vectorize value: needs to be String, not Number (issue in document at position 1)");
+                "Invalid `$vectorize` value: needs to be String, not Number (issue in document at position 1)");
       } catch (Exception e) {
         throw new RuntimeException(e);
       }

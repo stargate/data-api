@@ -303,7 +303,7 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body("status", jsonEquals("{'insertedIds':[]}"))
           .body("errors", hasSize(1))
           .body("errors[0].errorCode", is(DocumentException.Code.SHRED_BAD_VECTOR_SIZE.name()))
-          .body("errors[0].message", containsString("Bad $vector value: cannot be empty Array"));
+          .body("errors[0].message", containsString("Bad $vector value: cannot be an empty array"));
     }
 
     @Test
@@ -332,7 +332,7 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body(
               "errors[0].message",
               containsString(
-                  "Bad $vector value: needs to be an array containing only Numbers but has a String value"));
+                  "Bad $vector value: needs to be an array containing only numbers but has a String value"));
     }
 
     @Test
@@ -934,7 +934,7 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body("$", responseIsError())
           .body("errors", hasSize(1))
           .body("errors[0].errorCode", is(DocumentException.Code.SHRED_BAD_VECTOR_SIZE.name()))
-          .body("errors[0].message", containsString("Bad $vector value: cannot be empty Array"));
+          .body("errors[0].message", containsString("Bad $vector value: cannot be an empty array"));
     }
 
     @Test
@@ -962,7 +962,7 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body(
               "errors[0].message",
               containsString(
-                  "Bad $vector value: needs to be an array containing only Numbers but has a String value"));
+                  "Bad $vector value: needs to be an array containing only numbers but has a String value"));
     }
 
     @Test
@@ -1086,7 +1086,7 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body("$", responseIsError())
           .body("errors", hasSize(1))
           .body("errors[0].errorCode", is(DocumentException.Code.SHRED_BAD_VECTOR_SIZE.name()))
-          .body("errors[0].message", containsString("Bad $vector value: cannot be empty Array"));
+          .body("errors[0].message", containsString("Bad $vector value: cannot be an empty array"));
     }
 
     @Test
@@ -1140,7 +1140,7 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body(
               "errors[0].message",
               containsString(
-                  "Bad $vector value: needs to be an array containing only Numbers but has a String value"));
+                  "Bad $vector value: needs to be an array containing only numbers but has a String value"));
     }
 
     // Vector columns can only use ANN, not regular filtering

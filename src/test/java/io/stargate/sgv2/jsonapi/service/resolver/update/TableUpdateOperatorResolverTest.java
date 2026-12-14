@@ -241,7 +241,7 @@ public class TableUpdateOperatorResolverTest {
                 .formatted(names().CQL_TEXT_COLUMN),
             null,
             UpdateException.Code.UNSUPPORTED_UPDATE_OPERATOR,
-            "$push and $pullAll are only supported against map, set, list columns."));
+            "`$push` and `$pullAll` are only supported against `map`, `set`, `list` columns."));
   }
 
   @ParameterizedTest
@@ -333,7 +333,7 @@ public class TableUpdateOperatorResolverTest {
                 .formatted(names().CQL_TEXT_COLUMN),
             null,
             UpdateException.Code.UNSUPPORTED_UPDATE_OPERATOR,
-            "$push and $pullAll are only supported against map, set, list columns."));
+            "`$push` and `$pullAll` are only supported against `map`, `set`, `list` columns."));
   }
 
   @ParameterizedTest

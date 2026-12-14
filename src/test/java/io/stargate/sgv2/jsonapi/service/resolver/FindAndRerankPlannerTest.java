@@ -420,7 +420,7 @@ class FindAndRerankPlannerTest {
 
     assertThat(ex)
         .hasMessageContaining(
-            "The command attempted to run findAndRerank with a sort by document fields, or without a sort.");
+            "The command attempted to run `findAndRerank` with a sort by document fields, or without a sort.");
   }
 
   static Stream<Arguments> filterLegSorts() {

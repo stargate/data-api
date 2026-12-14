@@ -421,7 +421,7 @@ public class DocumentShredderTest {
       assertThat(t)
           .isNotNull()
           .hasFieldOrPropertyWithValue("code", DocumentException.Code.SHRED_BAD_VECTOR_SIZE.name())
-          .hasMessageContaining("Bad $vector value: cannot be empty Array");
+          .hasMessageContaining("Bad `$vector` value: cannot be an empty array");
     }
 
     @Test
@@ -438,7 +438,7 @@ public class DocumentShredderTest {
           .isNotNull()
           .hasFieldOrPropertyWithValue("code", DocumentException.Code.SHRED_BAD_VECTOR_VALUE.name())
           .hasMessageContaining(
-              "Bad $vector value: needs to be an array containing only Numbers but has a String value (\"abc\")");
+              "Bad `$vector` value: needs to be an array containing only numbers but has a String value (\"abc\")");
     }
 
     @Test
@@ -489,7 +489,7 @@ public class DocumentShredderTest {
       assertThat(t)
           .hasFieldOrPropertyWithValue("code", DocumentException.Code.SHRED_BAD_DOCID_TYPE.name())
           .hasMessageContaining(
-              "Bad type for '_id' field: Document Id must be a JSON String, Number, Boolean, EJSON-Encoded Date Object or null instead got Array: [].");
+              "Bad type for `_id` field: Document Id must be a JSON String, Number, Boolean, EJSON-Encoded Date Object or null instead got Array: [].");
     }
 
     @Test
@@ -505,7 +505,7 @@ public class DocumentShredderTest {
       assertThat(t)
           .hasFieldOrPropertyWithValue("code", DocumentException.Code.SHRED_BAD_DOCID_TYPE.name())
           .hasMessageContaining(
-              "Bad type for '_id' field: Document Id must be a JSON String, Number, Boolean, EJSON-Encoded Date Object or null instead got Object: {\"foo\":\"bar\"}.");
+              "Bad type for `_id` field: Document Id must be a JSON String, Number, Boolean, EJSON-Encoded Date Object or null instead got Object: {\"foo\":\"bar\"}.");
     }
 
     @Test
@@ -519,7 +519,7 @@ public class DocumentShredderTest {
       assertThat(t)
           .isNotNull()
           .hasFieldOrPropertyWithValue("code", DocumentException.Code.SHRED_BAD_DOCID_VALUE.name())
-          .hasMessageContaining("Bad value for '_id' field: empty String not allowed");
+          .hasMessageContaining("Bad value for `_id` field: empty String not allowed");
     }
 
     @Test

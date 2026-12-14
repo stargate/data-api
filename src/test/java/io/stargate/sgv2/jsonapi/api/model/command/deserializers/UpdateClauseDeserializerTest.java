@@ -162,7 +162,7 @@ public class UpdateClauseDeserializerTest {
       assertThat(e)
           .isInstanceOf(SchemaException.class)
           .hasMessageContaining(
-              "$vector' and '$vectorize' cannot be used together in same document");
+              "`$vector` and `$vectorize` cannot be used together in same document");
     }
 
     @Test
@@ -176,7 +176,7 @@ public class UpdateClauseDeserializerTest {
       assertThat(e)
           .isInstanceOf(SchemaException.class)
           .hasMessageContaining(
-              "$vector' and '$vectorize' cannot be used together in same document");
+              "`$vector` and `$vectorize` cannot be used together in same document");
     }
   }
 }

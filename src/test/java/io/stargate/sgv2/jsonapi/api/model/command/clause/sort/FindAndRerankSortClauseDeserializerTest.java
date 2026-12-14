@@ -486,7 +486,7 @@ public class FindAndRerankSortClauseDeserializerTest {
             """,
             SortException.class,
             SortException.Code.SORT_CLAUSE_VALUE_INVALID,
-            "on path '$lexical' not valid: value must be a non-blank String, not null"),
+            "on path '$lexical' is not valid: value must be a non-blank String, not null"),
         Arguments.of(
             """
             { "$lexical" : "   " }
@@ -515,21 +515,21 @@ public class FindAndRerankSortClauseDeserializerTest {
             """,
             SortException.class,
             SortException.Code.SORT_CLAUSE_VALUE_INVALID,
-            "on path '$lexical' not valid: value must be a non-blank String"),
+            "on path '$lexical' is not valid: value must be a non-blank String"),
         Arguments.of(
             """
             { "$vectorize" : "\\u0001\\u2003" }
             """,
             SortException.class,
             SortException.Code.SORT_CLAUSE_VALUE_INVALID,
-            "on path '$vectorize' not valid: value must be a non-blank String"),
+            "on path '$vectorize' is not valid: value must be a non-blank String"),
         Arguments.of(
             """
             { "$vectorize" : null }
             """,
             SortException.class,
             SortException.Code.SORT_CLAUSE_VALUE_INVALID,
-            "on path '$vectorize' not valid: value must be a non-blank String, not null"),
+            "on path '$vectorize' is not valid: value must be a non-blank String, not null"),
         Arguments.of(
             """
             { "$vectorize" : "" }
@@ -552,7 +552,7 @@ public class FindAndRerankSortClauseDeserializerTest {
             """,
             SortException.class,
             SortException.Code.SORT_CLAUSE_VALUE_INVALID,
-            "on path '$vector' not valid: value must be an Array of numbers or a $binary vector, not Null"),
+            "on path '$vector' is not valid: value must be an Array of numbers or a $binary vector, not Null"),
         Arguments.of(
             """
             { "$vector" : "cheese" }
@@ -580,7 +580,7 @@ public class FindAndRerankSortClauseDeserializerTest {
             """,
             DocumentException.class,
             DocumentException.Code.SHRED_BAD_VECTOR_SIZE,
-            "cannot be empty Array"),
+            "cannot be an empty array"),
         Arguments.of(
             """
             { "$vector" : [1.1, "cheese"] }
@@ -596,21 +596,21 @@ public class FindAndRerankSortClauseDeserializerTest {
             """,
             SortException.class,
             SortException.Code.SORT_CLAUSE_PATH_INVALID,
-            "Path '$fake' used in sort clause not valid: path cannot start with '$'"),
+            "The path '$fake' used in the sort clause is not valid: path cannot start with '$'"),
         Arguments.of(
             """
             { "age" : 1, "$fake" : 1 }
             """,
             SortException.class,
             SortException.Code.SORT_CLAUSE_PATH_INVALID,
-            "Path '$fake' used in sort clause not valid"),
+            "The path '$fake' used in the sort clause is not valid"),
         Arguments.of(
             """
             { "age" : 2, "$fake" : 1 }
             """,
             SortException.class,
             SortException.Code.SORT_CLAUSE_PATH_INVALID,
-            "Path '$fake' used in sort clause not valid"),
+            "The path '$fake' used in the sort clause is not valid"),
         // a wrong spelling of $hybrid is not $hybrid, so it is a field sort with a path that is not
         // valid
         Arguments.of(
@@ -619,7 +619,7 @@ public class FindAndRerankSortClauseDeserializerTest {
             """,
             SortException.class,
             SortException.Code.SORT_CLAUSE_PATH_INVALID,
-            "Path '$hybird' used in sort clause not valid"),
+            "The path '$hybird' used in the sort clause is not valid"),
         Arguments.of(
             """
             { "" : 1 }
@@ -656,7 +656,7 @@ public class FindAndRerankSortClauseDeserializerTest {
             """,
             SortException.class,
             SortException.Code.SORT_CLAUSE_VALUE_INVALID,
-            "on path 'name' not valid"),
+            "on path 'name' is not valid"),
         Arguments.of(
             """
             { "age" : 1.0 }

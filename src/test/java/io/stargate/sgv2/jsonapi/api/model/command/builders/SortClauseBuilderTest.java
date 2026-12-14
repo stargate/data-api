@@ -169,7 +169,7 @@ class SortClauseBuilderTest {
       Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
 
       assertThat(throwable).isInstanceOf(DocumentException.class);
-      assertThat(throwable.getMessage()).contains("Bad $vector value: cannot be empty Array");
+      assertThat(throwable.getMessage()).contains("Bad `$vector` value: cannot be an empty array");
     }
 
     @Test
@@ -186,7 +186,7 @@ class SortClauseBuilderTest {
       assertThat(throwable).isInstanceOf(SortException.class);
       assertThat(throwable.getMessage())
           .contains(
-              "Value used for sort expression on path '$vector' not valid: vector sort expression needs to be Array value, not Number");
+              "The value used for the sort expression on path '$vector' is not valid: vector sort expression needs to be Array value, not Number");
     }
 
     @Test
@@ -203,7 +203,7 @@ class SortClauseBuilderTest {
       assertThat(throwable).isInstanceOf(SortException.class);
       assertThat(throwable.getMessage())
           .contains(
-              "Value used for sort expression on path '$vector' not valid: only binary vector object values are supported for sorting, not value: {}");
+              "The value used for the sort expression on path '$vector' is not valid: only binary vector object values are supported for sorting, not value: {}");
     }
 
     @Test
@@ -220,7 +220,7 @@ class SortClauseBuilderTest {
       assertThat(throwable).isInstanceOf(DocumentException.class);
       assertThat(throwable.getMessage())
           .contains(
-              "Bad $vector value: needs to be an array containing only Numbers but has a String value (\"abc\")");
+              "Bad `$vector` value: needs to be an array containing only numbers but has a String value (\"abc\")");
     }
 
     @Test
@@ -271,7 +271,7 @@ class SortClauseBuilderTest {
       assertThat(throwable).isInstanceOf(SortException.class);
       assertThat(throwable.getMessage())
           .contains(
-              "Value used for sort expression on path '$vectorize' not valid: vectorize sort expression needs to be non-blank String value, not Number");
+              "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String value, not Number");
     }
 
     @Test
@@ -288,7 +288,7 @@ class SortClauseBuilderTest {
       assertThat(throwable).isInstanceOf(SortException.class);
       assertThat(throwable.getMessage())
           .contains(
-              "Value used for sort expression on path '$vectorize' not valid: vectorize sort expression needs to be non-blank String value, not Object");
+              "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String value, not Object");
     }
 
     @Test
@@ -305,7 +305,7 @@ class SortClauseBuilderTest {
       assertThat(throwable).isInstanceOf(SortException.class);
       assertThat(throwable.getMessage())
           .contains(
-              "Value used for sort expression on path '$vectorize' not valid: vectorize sort expression needs to be non-blank String value");
+              "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String value");
     }
 
     @Test
@@ -323,7 +323,7 @@ class SortClauseBuilderTest {
       assertThat(throwable).isInstanceOf(SortException.class);
       assertThat(throwable.getMessage())
           .contains(
-              "Sort clause used by command not valid.\n"
+              "The sort clause used by the command is not valid.\n"
                   + "Problem: vectorize sort (path '$vectorize') cannot be used with other sort expressions");
     }
 
@@ -382,7 +382,7 @@ class SortClauseBuilderTest {
       assertThat(throwable).isInstanceOf(SortException.class);
       assertThat(throwable)
           .hasMessageContaining(
-              "Path '$gt' used in sort clause not valid: path cannot start with '$' (except for pseudo-fields");
+              "The path '$gt' used in the sort clause is not valid: path cannot start with '$' (except for pseudo-fields");
     }
 
     // [data-api#1967] - Not allowed to use "$hybrid"; either with 1/-1 or with String
@@ -400,7 +400,7 @@ class SortClauseBuilderTest {
       assertThat(t).isInstanceOf(SortException.class);
       assertThat(t)
           .hasMessageContaining(
-              "Path '$hybrid' used in sort clause not valid: path cannot start with '$' (except for pseudo-fields '$lexical', '$vector' and '$vectorize')");
+              "The path '$hybrid' used in the sort clause is not valid: path cannot start with '$' (except for pseudo-fields '$lexical', '$vector' and '$vectorize')");
     }
 
     // [data-api#1967] - Not allowed to use "$hybrid"; either with 1/-1 or with String
@@ -417,7 +417,7 @@ class SortClauseBuilderTest {
       assertThat(t).isInstanceOf(SortException.class);
       assertThat(t)
           .hasMessageContaining(
-              "Path '$hybrid' used in sort clause not valid: path cannot start with '$' (except for pseudo-fields ");
+              "The path '$hybrid' used in the sort clause is not valid: path cannot start with '$' (except for pseudo-fields ");
     }
 
     @Test
@@ -431,7 +431,7 @@ class SortClauseBuilderTest {
       assertThat(throwable).isInstanceOf(SortException.class);
       assertThat(throwable)
           .hasMessageContaining(
-              "Path 'a&b' used in sort clause not valid: The ampersand character '&' at position 1 must be followed by either '&' or '.' to form a valid escape sequence");
+              "The path 'a&b' used in the sort clause is not valid: The ampersand character '&' at position 1 must be followed by either '&' or '.' to form a valid escape sequence");
     }
   }
 
