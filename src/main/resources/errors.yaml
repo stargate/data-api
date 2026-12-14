@@ -510,7 +510,7 @@ request-errors:
     code: SHRED_BAD_VECTOR_SIZE
     title: Bad `$vector` value
     body: |-
-      Bad `$vector` value: cannot be empty Array.
+      Bad `$vector` value: cannot be an empty array.
 
       Resend the command with a `$vector` array that has one number for each dimension configured for the collection, or set `$vector` to null.
 
@@ -641,11 +641,17 @@ request-errors:
 
   - scope: FILTER
     code: FILTER_ID_NOT_INDEXED
-    title: Collection field `_id` not indexed can only filter with `$eq` or `$in`
+    title: Collection '_id' field is not fully indexed
     body: |-
-      Collection field `_id` is never indexed, so filtering can only be done using operators `$eq` or `$in`, not '${operator}'.
-      
-      Resend the command filtering `_id` using only `$eq` or `$in`, or filter on other indexed fields instead.
+      The command attempted to use an unsupported operator on the `_id` field. 
+
+      In this collection, the `_id` field is not indexed, so it can only be filtered using `$eq` or `$in`.
+ 
+      To use other operators, the field must be included in the indexing for the collection, which is enabled by default and controlled by the `indexing` option when creating the collection. 
+
+      The unsupported operator was: '${operator}'.
+
+      Resend the command using a supported filter operator, or use a collection where the `_id` field is indexed.
 
   - scope: FILTER
     code: FILTER_INVALID_EXPRESSION
