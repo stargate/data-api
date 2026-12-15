@@ -599,7 +599,7 @@ public class FindAndRerankCollectionIntegrationTest extends AbstractCollectionIn
             """)
         .body("$", responseIsError())
         .body("errors[0].errorCode", is(SortException.Code.SORT_CLAUSE_PATH_UNINDEXED.name()))
-        .body("errors[0].message", containsString("Collection field 'name' is not indexed"));
+        .body("errors[0].message", containsString("collection field 'name' is not indexed"));
   }
 
   /**
