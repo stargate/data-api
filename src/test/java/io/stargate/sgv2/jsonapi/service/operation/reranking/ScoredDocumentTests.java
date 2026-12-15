@@ -231,6 +231,61 @@ public class ScoredDocumentTests {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
             "rankSource is BM25 but the document has similarity score id=\"id1\" has $similarity=0.75");
+
+    assertThatThrownBy(
+            () -> ScoredDocument.create(4, Rank.RankSource.FILTER, DOCUMENT, VECTORIZE_LOCATOR))
+        .as("vector score present when a filter ranking")
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "rankSource is FILTER but the document has similarity score id=\"id1\" has $similarity=0.75");
+  }
+
+  /**
+   * A document from a filter read gets the filter rank and an RRF score for it, and no vector or
+   * BM25 rank.
+   */
+  @Test
+  public void testCreateFilterRead() {
+    var document = baseDocument();
+    document.remove(VECTOR_FUNCTION_SIMILARITY_FIELD);
+
+    var scoredDocument =
+        ScoredDocument.create(3, Rank.RankSource.FILTER, document, VECTORIZE_LOCATOR);
+
+    assertThat(scoredDocument.scores().filterRank())
+        .as("filter rank from the rank")
+        .isEqualTo(Rank.filterRank(3));
+    assertThat(scoredDocument.scores().rrf())
+        .as("rrf score from the rank")
+        .isEqualTo(Score.RRFScore.create(3));
+    assertThat(scoredDocument.scores().vectorRank().exists()).as("no vector rank").isFalse();
+    assertThat(scoredDocument.scores().bm25Rank().exists()).as("no bm25 rank").isFalse();
+    assertThat(scoredDocument.scores().vector().exists()).as("no vector score").isFalse();
+    assertThat(scoredDocument.passage()).as("passage").contains(PASSAGE);
+  }
+
+  /**
+   * A document from a BM25 read gets the BM25 rank and an RRF score for it, and no vector or filter
+   * rank.
+   */
+  @Test
+  public void testCreateBm25Read() {
+    var document = baseDocument();
+    document.remove(VECTOR_FUNCTION_SIMILARITY_FIELD);
+
+    var scoredDocument =
+        ScoredDocument.create(2, Rank.RankSource.BM25, document, VECTORIZE_LOCATOR);
+
+    assertThat(scoredDocument.scores().bm25Rank())
+        .as("bm25 rank from the rank")
+        .isEqualTo(Rank.bm25Rank(2));
+    assertThat(scoredDocument.scores().rrf())
+        .as("rrf score from the rank")
+        .isEqualTo(Score.RRFScore.create(2));
+    assertThat(scoredDocument.scores().vectorRank().exists()).as("no vector rank").isFalse();
+    assertThat(scoredDocument.scores().filterRank().exists()).as("no filter rank").isFalse();
+    assertThat(scoredDocument.scores().vector().exists()).as("no vector score").isFalse();
+    assertThat(scoredDocument.passage()).as("passage").contains(PASSAGE);
   }
 
   /** Testing the various ways the passage is extracted */
@@ -284,33 +339,15 @@ public class ScoredDocumentTests {
         .hasValue("true");
 
     var docWithObjectPassage = baseDocument();
-    docWithObjectPassage.putObject(VECTOR_EMBEDDING_TEXT_FIELD);
-    assertThatThrownBy(
-            () ->
-                ScoredDocument.create(
-                    1, Rank.RankSource.VECTOR, docWithObjectPassage, VECTORIZE_LOCATOR))
-        .as("Cannot use object as passage node")
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage(
-            "Passage field %s is present but not null or a valueNode _id=%s , passageField=%s"
-                .formatted(
-                    VECTOR_EMBEDDING_TEXT_FIELD,
-                    ID_1,
-                    docWithObjectPassage.get(VECTOR_EMBEDDING_TEXT_FIELD)));
+    docWithObjectPassage.putObject(VECTOR_EMBEDDING_TEXT_FIELD).put("text", PASSAGE);
+    var objectField =
+        ScoredDocument.create(1, Rank.RankSource.VECTOR, docWithObjectPassage, VECTORIZE_LOCATOR);
+    assertThat(objectField.passage()).as("passage missing when field is an object").isEmpty();
 
     var docWithArrayPassage = baseDocument();
-    docWithArrayPassage.putArray(VECTOR_EMBEDDING_TEXT_FIELD);
-    assertThatThrownBy(
-            () ->
-                ScoredDocument.create(
-                    1, Rank.RankSource.VECTOR, docWithArrayPassage, VECTORIZE_LOCATOR))
-        .as("Cannot use array as passage node")
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage(
-            "Passage field %s is present but not null or a valueNode _id=%s , passageField=%s"
-                .formatted(
-                    VECTOR_EMBEDDING_TEXT_FIELD,
-                    ID_1,
-                    docWithArrayPassage.get(VECTOR_EMBEDDING_TEXT_FIELD)));
+    docWithArrayPassage.putArray(VECTOR_EMBEDDING_TEXT_FIELD).add(PASSAGE);
+    var arrayField =
+        ScoredDocument.create(1, Rank.RankSource.VECTOR, docWithArrayPassage, VECTORIZE_LOCATOR);
+    assertThat(arrayField.passage()).as("passage missing when field is an array").isEmpty();
   }
 }

@@ -13,6 +13,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -23,16 +24,22 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.smallrye.mutiny.Uni;
 import io.stargate.sgv2.jsonapi.TestConstants;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandContext;
+import io.stargate.sgv2.jsonapi.api.model.command.CommandError;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandName;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandStatus;
 import io.stargate.sgv2.jsonapi.api.model.command.ResponseData;
+import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression;
+import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.FieldSortExpression;
+import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.LexicalSortExpression;
+import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.VectorSortExpression;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.FindAndRerankCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.FindCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
 import io.stargate.sgv2.jsonapi.config.constants.RerankingConstants;
 import io.stargate.sgv2.jsonapi.exception.RequestException;
 import io.stargate.sgv2.jsonapi.exception.SchemaException;
+import io.stargate.sgv2.jsonapi.exception.SortException;
 import io.stargate.sgv2.jsonapi.service.cqldriver.executor.VectorizeDefinition;
 import io.stargate.sgv2.jsonapi.service.embedding.operation.EmbeddingProvider;
 import io.stargate.sgv2.jsonapi.service.embedding.operation.TestEmbeddingProvider;
@@ -78,8 +85,12 @@ class FindAndRerankOperationBuilderTest {
   /** The vector {@link TestEmbeddingProvider} returns for the text of {@link #VECTORIZE_STEP}. */
   private static final float[] VECTORIZED = {0.25f, 0.25f, 0.25f};
 
-  /** The text the lexical legs sort with. */
+  /** The text the lexical reads sort with. */
   private static final String LEXICAL_TEXT = "cows";
+
+  /** The field sorts of the filter reads that sort. */
+  private static final List<FieldSortExpression> FIELD_SORTS =
+      List.of(new FieldSortExpression("age", false), new FieldSortExpression("name", true));
 
   /** The vectorize step of the plans that vectorize. */
   private static final FindAndRerankPlan.VectorizeStep VECTORIZE_STEP =
@@ -118,7 +129,7 @@ class FindAndRerankOperationBuilderTest {
   void createsRerankingProviderFromRerankStep() throws Exception {
     var commandContext = commandContext();
 
-    build(commandContext, plan(null, vectorLeg(50)));
+    build(commandContext, plan(null, vectorReadPlan(50)));
 
     verify(commandContext.rerankingProviderFactory())
         .create(
@@ -144,8 +155,10 @@ class FindAndRerankOperationBuilderTest {
 
   static Stream<Arguments> plansWithoutVectorize() {
     return Stream.of(
-        Arguments.of("vector leg", plan(null, vectorLeg(50))),
-        Arguments.of("vector and lexical legs", plan(null, vectorLeg(50), lexicalLeg(25))));
+        Arguments.of("vector read", plan(null, vectorReadPlan(50))),
+        Arguments.of(
+            "vector and lexical reads", plan(null, vectorReadPlan(50), lexicalReadPlan(25))),
+        Arguments.of("filter read", plan(null, filterReadPlan(FIELD_SORTS, 50))));
   }
 
   /** The embedding provider for the vectorize step uses the service and dimension of the step. */
@@ -175,10 +188,11 @@ class FindAndRerankOperationBuilderTest {
 
   static Stream<Arguments> plansWithVectorize() {
     return Stream.of(
-        Arguments.of("vectorize, then the vector leg", plan(VECTORIZE_STEP, vectorizedLeg(50))),
         Arguments.of(
-            "vectorize, then the vector and lexical legs",
-            plan(VECTORIZE_STEP, vectorizedLeg(50), lexicalLeg(25))));
+            "vectorize, then the vector read", plan(VECTORIZE_STEP, vectorizeReadPlan(50))),
+        Arguments.of(
+            "vectorize, then the vector and lexical reads",
+            plan(VECTORIZE_STEP, vectorizeReadPlan(50), lexicalReadPlan(25))));
   }
 
   // ===========================================================================================
@@ -186,8 +200,8 @@ class FindAndRerankOperationBuilderTest {
   // ===========================================================================================
 
   /**
-   * The operation runs one inner find for each leg of the plan, with the sort and the read limit of
-   * the leg. The reads run in parallel, so the test does not check their order.
+   * The operation runs one inner find for each read of the plan, with the sort and the read limit
+   * of the read. The reads run in parallel, so the test does not check their order.
    */
   @ParameterizedTest(name = "{0}")
   @MethodSource("plansAndReads")
@@ -200,21 +214,87 @@ class FindAndRerankOperationBuilderTest {
 
   static Stream<Arguments> plansAndReads() {
     return Stream.of(
-        Arguments.of("vector leg", plan(null, vectorLeg(50)), List.of(vectorRead(VECTOR, 50))),
         Arguments.of(
-            "vector and lexical legs",
-            plan(null, vectorLeg(100), lexicalLeg(25)),
+            "vector read", plan(null, vectorReadPlan(50)), List.of(vectorRead(VECTOR, 50))),
+        Arguments.of(
+            "vector and lexical reads",
+            plan(null, vectorReadPlan(100), lexicalReadPlan(25)),
             List.of(vectorRead(VECTOR, 100), lexicalRead(25))),
         Arguments.of(
-            "vectorize, then the vector leg",
-            plan(VECTORIZE_STEP, vectorizedLeg(50)),
+            "vectorize, then the vector read",
+            plan(VECTORIZE_STEP, vectorizeReadPlan(50)),
             List.of(vectorRead(VECTORIZED, 50))),
         Arguments.of(
-            "vectorize, then the vector and lexical legs",
-            plan(VECTORIZE_STEP, vectorizedLeg(50), lexicalLeg(25)),
+            "vectorize, then the vector and lexical reads",
+            plan(VECTORIZE_STEP, vectorizeReadPlan(50), lexicalReadPlan(25)),
             List.of(vectorRead(VECTORIZED, 50), lexicalRead(25))),
         // the plan of a $lexical sort without $hybrid
-        Arguments.of("lexical leg", plan(null, lexicalLeg(25)), List.of(lexicalRead(25))));
+        Arguments.of("lexical read", plan(null, lexicalReadPlan(25)), List.of(lexicalRead(25))),
+        // the plans of a field sort and of no sort
+        Arguments.of(
+            "filter read with field sorts, in order",
+            plan(null, filterReadPlan(FIELD_SORTS, 70)),
+            List.of(new InnerRead("age=descending, name=ascending", 70, false, false))),
+        Arguments.of(
+            "filter read without field sorts",
+            plan(null, filterReadPlan(List.of(), 50)),
+            List.of(new InnerRead("", 50, false, false))));
+  }
+
+  /** The filter read uses the filter of the command, the same as the other reads. */
+  @Test
+  void filterReadUsesFilterOfCommand() throws Exception {
+    var commandContext = commandContext();
+    var command =
+        command(
+            """
+            {"findAndRerank": {"filter": {"country": "nz"}, "sort": {"age": -1}}}
+            """);
+    var emptyRead = readFinding(commandContext);
+    when(findCommandResolver.resolveCommand(eq(commandContext), any())).thenReturn(emptyRead);
+
+    var result =
+        build(commandContext, command, plan(null, filterReadPlan(FIELD_SORTS, 50)))
+            .execute(commandContext)
+            .await()
+            .indefinitely()
+            .get();
+
+    assertThat(result.errors()).isEmpty();
+    var findCommand = ArgumentCaptor.forClass(FindCommand.class);
+    verify(findCommandResolver).resolveCommand(eq(commandContext), findCommand.capture());
+    assertThat(findCommand.getValue().filterDefinition()).isSameAs(command.filterDefinition());
+  }
+
+  /**
+   * A field sort is an in-memory sort, so the read fails when the filter matches too many
+   * documents. The command returns the error of the read and does not rerank.
+   */
+  @Test
+  void returnsErrorOfFailedFilterRead() throws Exception {
+    var commandContext = commandContext();
+    var rerankingProvider = mock(RerankingProvider.class);
+    when(commandContext.rerankingProviderFactory().create(any(), any(), any(), any(), any(), any()))
+        .thenReturn(rerankingProvider);
+    var sortError =
+        SortException.Code.OVERLOADED_SORT_ROW_LIMIT.get(
+            Map.of("maxLimit", "100", "unit", "document"));
+    Operation<CollectionSchemaObject> failedRead = mock();
+    when(failedRead.execute(commandContext)).thenReturn(Uni.createFrom().failure(sortError));
+    when(findCommandResolver.resolveCommand(eq(commandContext), any())).thenReturn(failedRead);
+
+    var result =
+        build(commandContext, plan(null, filterReadPlan(FIELD_SORTS, 50)))
+            .execute(commandContext)
+            .await()
+            .indefinitely()
+            .get();
+
+    assertThat(result.errors())
+        .singleElement()
+        .extracting(CommandError::errorCode)
+        .isEqualTo(SortException.Code.OVERLOADED_SORT_ROW_LIMIT.name());
+    verify(rerankingProvider, never()).rerank(any(), anyList(), any());
   }
 
   /**
@@ -228,7 +308,7 @@ class FindAndRerankOperationBuilderTest {
     var plan =
         new FindAndRerankPlan(
             null,
-            List.of(vectorLeg(100), lexicalLeg(25)),
+            List.of(vectorReadPlan(100), lexicalReadPlan(25)),
             RERANK_STEP,
             includeScores,
             includeSortVector);
@@ -242,7 +322,7 @@ class FindAndRerankOperationBuilderTest {
   }
 
   /**
-   * The reranking task ranks each document by the leg that read it: the document from the vector
+   * The reranking task ranks each document by the read that found it: the document from the vector
    * read gets a vector rank and no BM25 rank, and the document from the lexical read gets the
    * opposite.
    */
@@ -282,12 +362,56 @@ class FindAndRerankOperationBuilderTest {
     // includeScores, so the response has the ranks of each document
     var plan =
         new FindAndRerankPlan(
-            null, List.of(vectorLeg(50), lexicalLeg(25)), RERANK_STEP, true, false);
+            null, List.of(vectorReadPlan(50), lexicalReadPlan(25)), RERANK_STEP, true, false);
     var result = build(commandContext, plan).execute(commandContext).await().indefinitely().get();
 
     assertThat(result.errors()).isEmpty();
     assertThat(ranksById(result))
         .isEqualTo(Map.of("from-vector", new Ranks(1, null), "from-lexical", new Ranks(null, 1)));
+  }
+
+  /**
+   * The documents of a filter read get an RRF score from the order of the read, and no vector or
+   * BM25 rank. The reranking scores are the same, so the RRF scores decide the order. The _ids sort
+   * the other way, so the test fails if the order falls back to the _id.
+   */
+  @Test
+  void ordersDocumentsOfFilterReadByReadOrderWhenRerankScoresAreEqual() throws Exception {
+    var commandContext =
+        TEST_CONSTANTS.collectionContext(
+            CommandName.FIND_AND_RERANK,
+            TEST_CONSTANTS.COLLECTION_SCHEMA_OBJECT,
+            new SimpleMeterRegistry());
+    var rerankingProvider = sameScoreRerankingProvider();
+    when(commandContext.rerankingProviderFactory().create(any(), any(), any(), any(), any(), any()))
+        .thenReturn(rerankingProvider);
+    var filterRead =
+        readFinding(
+            commandContext,
+            """
+            {"_id": "b-first", "body": "first passage"}
+            """,
+            """
+            {"_id": "a-second", "body": "second passage"}
+            """);
+    when(findCommandResolver.resolveCommand(eq(commandContext), any())).thenReturn(filterRead);
+
+    // includeScores, so the response has the scores of each document
+    var plan =
+        new FindAndRerankPlan(
+            null, List.of(filterReadPlan(FIELD_SORTS, 50)), RERANK_STEP, true, false);
+    var result = build(commandContext, plan).execute(commandContext).await().indefinitely().get();
+
+    assertThat(result.errors()).isEmpty();
+    var documentIds =
+        ((ResponseData.MultiResponseData) result.data())
+            .documents().stream().map(document -> document.get(DOC_ID).asText()).toList();
+    assertThat(documentIds).containsExactly("b-first", "a-second");
+    assertThat(ranksById(result))
+        .isEqualTo(Map.of("b-first", new Ranks(null, null), "a-second", new Ranks(null, null)));
+    // RRF is 1 / (60 + rank)
+    var rrfScores = scores(result).stream().map(scores -> scores.scores().rrf()).toList();
+    assertThat(rrfScores).containsExactly((float) (1.0 / 61), (float) (1.0 / 62));
   }
 
   // ===========================================================================================
@@ -304,7 +428,7 @@ class FindAndRerankOperationBuilderTest {
              "options": {"hybridLimits": {"$vector": 100, "$lexical": 25}}}}
             """);
 
-    build(commandContext, command, plan(null, vectorLeg(100), lexicalLeg(25)));
+    build(commandContext, command, plan(null, vectorReadPlan(100), lexicalReadPlan(25)));
 
     assertThat(commandContext.getHybridLimits().vectorLimit())
         .isEqualTo(RerankingConstants.HybridSearchLimits.MAX);
@@ -313,7 +437,7 @@ class FindAndRerankOperationBuilderTest {
 
   /**
    * A sort without $hybrid has no hybridLimits, so both limits on the command context are the read
-   * limit of its one leg. The read limits are not the hybridLimits default, so the test fails if
+   * limit of its one read. The read limits are not the hybridLimits default, so the test fails if
    * the builder copies the default.
    */
   @ParameterizedTest(name = "{0}")
@@ -344,15 +468,23 @@ class FindAndRerankOperationBuilderTest {
             """
             {"$vector": [0.1, 0.2, 0.3]}
             """,
-            plan(null, vectorLeg(80)),
+            plan(null, vectorReadPlan(80)),
             80),
         Arguments.of(
             "$lexical sort",
             """
             {"$lexical": "cows"}
             """,
-            plan(null, lexicalLeg(30)),
-            30));
+            plan(null, lexicalReadPlan(30)),
+            30),
+        Arguments.of(
+            "field sort",
+            """
+            {"age": -1, "name": 1}
+            """,
+            plan(null, filterReadPlan(FIELD_SORTS, 70)),
+            70),
+        Arguments.of("no sort", "null", plan(null, filterReadPlan(List.of(), 60)), 60));
   }
 
   // ===========================================================================================
@@ -400,7 +532,7 @@ class FindAndRerankOperationBuilderTest {
     assertThat(result.errors()).isEmpty();
 
     var findCommands = ArgumentCaptor.forClass(FindCommand.class);
-    verify(findCommandResolver, times(plan.legs().size()))
+    verify(findCommandResolver, times(plan.reads().size()))
         .resolveCommand(eq(commandContext), findCommands.capture());
     return findCommands.getAllValues().stream()
         .map(findCommand -> InnerRead.from(commandContext, findCommand))
@@ -453,11 +585,16 @@ class FindAndRerankOperationBuilderTest {
    */
   private record Ranks(Integer vectorRank, Integer bm25Rank) {}
 
-  /** The ranks in the response, by the _id of their document. */
+  /** The scores in the response, in the same order as the documents. */
   @SuppressWarnings("unchecked")
+  private static List<DocumentScoresDesc> scores(CommandResult result) {
+    return (List<DocumentScoresDesc>) result.status().get(CommandStatus.DOCUMENT_RESPONSES);
+  }
+
+  /** The ranks in the response, by the _id of their document. */
   private static Map<String, Ranks> ranksById(CommandResult result) {
     var documents = ((ResponseData.MultiResponseData) result.data()).documents();
-    var scores = (List<DocumentScoresDesc>) result.status().get(CommandStatus.DOCUMENT_RESPONSES);
+    var scores = scores(result);
     // the response lists the scores in the same order as the documents
     assertThat(scores).hasSameSizeAs(documents);
     return IntStream.range(0, documents.size())
@@ -487,30 +624,38 @@ class FindAndRerankOperationBuilderTest {
   }
 
   private static FindAndRerankPlan plan(
-      FindAndRerankPlan.VectorizeStep vectorizeStep, FindAndRerankPlan.RerankLeg... legs) {
-    return new FindAndRerankPlan(vectorizeStep, List.of(legs), RERANK_STEP, false, false);
+      FindAndRerankPlan.VectorizeStep vectorizeStep, FindAndRerankPlan.ReadPlan... reads) {
+    return new FindAndRerankPlan(vectorizeStep, List.of(reads), RERANK_STEP, false, false);
   }
 
-  /** A VECTOR_LEG that reads with {@link #VECTOR}. */
-  private static FindAndRerankPlan.RerankLeg vectorLeg(int readLimit) {
-    return new FindAndRerankPlan.RerankLeg(RerankLegType.VECTOR_LEG, VECTOR, null, readLimit);
+  /** A read with {@link #VECTOR}. */
+  private static FindAndRerankPlan.ReadPlan vectorReadPlan(int readLimit) {
+    return new FindAndRerankPlan.VectorReadPlan(new VectorSortExpression(VECTOR), readLimit);
   }
 
-  /** A VECTOR_LEG that reads with the vector from the vectorize step. */
-  private static FindAndRerankPlan.RerankLeg vectorizedLeg(int readLimit) {
-    return new FindAndRerankPlan.RerankLeg(RerankLegType.VECTOR_LEG, null, null, readLimit);
+  /** A read with the vector from the vectorize step. */
+  private static FindAndRerankPlan.ReadPlan vectorizeReadPlan(int readLimit) {
+    return new FindAndRerankPlan.VectorizeReadPlan(readLimit);
   }
 
-  private static FindAndRerankPlan.RerankLeg lexicalLeg(int readLimit) {
-    return new FindAndRerankPlan.RerankLeg(
-        RerankLegType.LEXICAL_LEG, null, LEXICAL_TEXT, readLimit);
+  /** A read with {@link #LEXICAL_TEXT}. */
+  private static FindAndRerankPlan.ReadPlan lexicalReadPlan(int readLimit) {
+    return new FindAndRerankPlan.LexicalReadPlan(
+        new LexicalSortExpression(LEXICAL_TEXT), readLimit);
+  }
+
+  /** A read with the field sorts. It does not sort when the list is empty. */
+  private static FindAndRerankPlan.ReadPlan filterReadPlan(
+      List<FieldSortExpression> sorts, int readLimit) {
+    return new FindAndRerankPlan.FilterReadPlan(sorts, readLimit);
   }
 
   /**
    * An inner find the operation ran.
    *
    * @param sort The sort expressions of the find as <code>path=value</code> text, so that a vector
-   *     compares by value.
+   *     compares by value. The value of a field sort is <code>ascending</code> or <code>descending
+   *     </code>.
    * @param limit The limit of the find.
    * @param includeSimilarity The <code>includeSimilarity</code> option of the find.
    * @param includeSortVector The <code>includeSortVector</code> option of the find.
@@ -522,26 +667,33 @@ class FindAndRerankOperationBuilderTest {
         CommandContext<CollectionSchemaObject> commandContext, FindCommand findCommand) {
       var sort =
           findCommand.sortClause(commandContext).sortExpressions().stream()
-              .map(
-                  expression ->
-                      expression.getPath()
-                          + "="
-                          + (expression.hasVector()
-                              ? Arrays.toString(expression.getVector())
-                              : expression.getLexicalQuery()))
+              .map(expression -> expression.getPath() + "=" + sortValue(expression))
               .collect(Collectors.joining(", "));
       var options = findCommand.options();
       return new InnerRead(
           sort, options.limit(), options.includeSimilarity(), options.includeSortVector());
     }
+
+    private static String sortValue(SortExpression expression) {
+      if (expression.hasVector()) {
+        return Arrays.toString(expression.getVector());
+      }
+      if (expression.isLexicalSort()) {
+        return expression.getLexicalQuery();
+      }
+      return expression.isAscending() ? "ascending" : "descending";
+    }
   }
 
-  /** The read for a VECTOR_LEG, without includeSimilarity and includeSortVector. */
+  /** The inner find for a vector read, without includeSimilarity and includeSortVector. */
   private static InnerRead vectorRead(float[] vector, int limit) {
     return new InnerRead(vectorSort(vector), limit, false, false);
   }
 
-  /** The read for {@link #lexicalLeg(int)}, without includeSimilarity and includeSortVector. */
+  /**
+   * The inner find for {@link #lexicalReadPlan(int)}, without includeSimilarity and
+   * includeSortVector.
+   */
   private static InnerRead lexicalRead(int limit) {
     return new InnerRead(lexicalSort(), limit, false, false);
   }

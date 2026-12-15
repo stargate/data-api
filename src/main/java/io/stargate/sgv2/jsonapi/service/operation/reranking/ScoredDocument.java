@@ -78,6 +78,7 @@ public class ScoredDocument implements Comparable<ScoredDocument> {
   static ScoredDocument create(
       int rank, Rank.RankSource rankSource, JsonNode document, PathMatchLocator passageLocator) {
 
+    Objects.requireNonNull(rankSource, "rankSource cannot be null");
     Objects.requireNonNull(document, "document cannot be null");
     Objects.requireNonNull(passageLocator, "passageLocator cannot be null");
 
@@ -89,39 +90,35 @@ public class ScoredDocument implements Comparable<ScoredDocument> {
           case JsonNode jsonNode -> jsonNode;
         };
 
-    DocumentScores vectorScores;
-    var similarityField = document.get(VECTOR_FUNCTION_SIMILARITY_FIELD);
-    if (rankSource == Rank.RankSource.VECTOR) {
-      if (similarityField == null) {
-        // this can happen when the scores are not going to be returned, OK we only need the rank
-        // for RRF
-        vectorScores = DocumentScores.fromVectorRead(rank);
-      } else if (similarityField instanceof NumericNode numberNode) {
-        vectorScores = DocumentScores.fromVectorRead(numberNode.floatValue(), rank);
-      } else {
-        throw new IllegalArgumentException(
-            "%s document field is not a number or is missing type=%s _id=%s"
-                .formatted(
-                    VECTOR_FUNCTION_SIMILARITY_FIELD,
-                    nodeTypeAsString(similarityField),
-                    documentId.asText()));
-      }
-    } else {
-      if (similarityField != null) {
-        throw new IllegalArgumentException(
-            "rankSource is %s but the document has similarity score id=%s has %s=%s"
-                .formatted(
-                    rankSource, documentId, VECTOR_FUNCTION_SIMILARITY_FIELD, similarityField));
-      }
-      vectorScores = DocumentScores.EMPTY;
+    // sanity check: only a vector read adds the similarity to the document
+    var similarityNode = document.get(VECTOR_FUNCTION_SIMILARITY_FIELD);
+    if (rankSource != Rank.RankSource.VECTOR && similarityNode != null) {
+      throw new IllegalArgumentException(
+          "rankSource is %s but the document has similarity score id=%s has %s=%s"
+              .formatted(rankSource, documentId, VECTOR_FUNCTION_SIMILARITY_FIELD, similarityNode));
     }
 
-    // if we dont have a vector score, then use the rank as the bm25 rank (it is one or the other)
-    // if we have a vector score, then the BM25 is Empty
-    var bm25Scores =
-        rankSource == Rank.RankSource.BM25
-            ? DocumentScores.fromBm25Read(rank)
-            : DocumentScores.EMPTY;
+    // The scores have the rank of the read for the rank source. A vector read also has the
+    // similarity as the vector score, but only when the command returns the scores. RRF needs only
+    // the rank.
+    var scores =
+        switch (rankSource) {
+          case VECTOR ->
+              switch (similarityNode) {
+                case null -> DocumentScores.fromVectorRead(rank);
+                case NumericNode numericNode ->
+                    DocumentScores.fromVectorRead(numericNode.floatValue(), rank);
+                case JsonNode other ->
+                    throw new IllegalArgumentException(
+                        "%s document field is not a number or is missing type=%s _id=%s"
+                            .formatted(
+                                VECTOR_FUNCTION_SIMILARITY_FIELD,
+                                nodeTypeAsString(other),
+                                documentId.asText()));
+              };
+          case BM25 -> DocumentScores.fromBm25Read(rank);
+          case FILTER -> DocumentScores.fromFilterRead(rank);
+        };
 
     var passageNode = passageLocator.findValueIn(document);
     var passage =
@@ -138,20 +135,16 @@ public class ScoredDocument implements Comparable<ScoredDocument> {
             // could be text, number, boolean, but not array or object
             yield valueNode.asText();
           }
-          default ->
-              throw new IllegalArgumentException(
-                  "Passage field %s is present but not null or a valueNode _id=%s , passageField=%s"
-                      .formatted(passageLocator.path(), documentId, passageNode));
+          default -> {
+            // an array or an object has no text to rerank on, default to null so it is dropped
+            yield null;
+          }
         };
 
-    // we will have one or the other of the vector or bm25 scores, merging handles this.
     // normalise passage to null, to make it easier to use optional.
     // cannot rerank on a blank passage
     return new ScoredDocument(
-        documentId,
-        document,
-        passage == null || passage.isBlank() ? null : passage,
-        vectorScores.merge(bm25Scores));
+        documentId, document, passage == null || passage.isBlank() ? null : passage, scores);
   }
 
   public JsonNode id() {

@@ -60,6 +60,48 @@ public class DocumentScoresTests {
   }
 
   @Test
+  public void testComparisonSameRerankingWithFilterOnly() {
+    // testing what happens with duplicates and only a filter read, the read order decides
+    var score1 = DocumentScores.fromReranking(-18.765f).merge(DocumentScores.fromFilterRead(1));
+    var score2 = DocumentScores.fromReranking(-18.765f).merge(DocumentScores.fromFilterRead(5));
+    var score3 = DocumentScores.fromReranking(-18.765f).merge(DocumentScores.fromFilterRead(10));
+
+    ScoreTests.threewayScoreComparison(score1, score2, score3);
+  }
+
+  /** A filter read gives the filter rank and an RRF score for it, and no vector or BM25 rank. */
+  @Test
+  public void testFilterReadFactory() {
+    var filterRead = DocumentScores.fromFilterRead(3);
+
+    assertThat(filterRead.filterRank())
+        .as("filter score has filter rank")
+        .isEqualTo(Rank.filterRank(3));
+    assertThat(filterRead.rrf()).as("filter score has rrf").isEqualTo(Score.RRFScore.create(3));
+    assertThat(filterRead.vector())
+        .as("filter score has empty vector score")
+        .isEqualTo(Score.EMPTY_VECTOR_SCORE);
+    assertThat(filterRead.vectorRank())
+        .as("filter score has empty vector rank")
+        .isEqualTo(Rank.EMPTY_VECTOR_RANK);
+    assertThat(filterRead.bm25Rank())
+        .as("filter score has empty bm25 rank")
+        .isEqualTo(Rank.EMPTY_BM25_RANK);
+    assertThat(filterRead.rerank())
+        .as("filter score has empty rerank")
+        .isEqualTo(Score.EMPTY_RERANK_SCORE);
+
+    var desc = filterRead.scoresDesc();
+    assertThat(desc.scores().filterRank()).as("description has filter rank").isEqualTo(3);
+    assertThat(desc.scores().rrf())
+        .as("description has rrf")
+        .isEqualTo(Score.RRFScore.create(3).score());
+    assertThat(desc.scores().vector()).as("description has null vector score").isNull();
+    assertThat(desc.scores().vectorRank()).as("description has null vector rank").isNull();
+    assertThat(desc.scores().bm25Rank()).as("description has null bm25 rank").isNull();
+  }
+
+  @Test
   public void testComparisonSameRerankingWithBoth() {
     // duplicate scores tend to be negative
     // testing what happens with duplicates reads from both
@@ -110,13 +152,23 @@ public class DocumentScoresTests {
     assertThat(desc.scores().bm25Rank())
         .as("description has bm25 rank")
         .isEqualTo(bm25Read.bm25Rank().rank());
+    assertThat(desc.scores().filterRank()).as("description has null filter rank").isNull();
 
-    // null when no ranking from the bm25 or vector reads
-    assertThat(rerank.scoresDesc().scores().vectorRank())
-        .as("description has null vector rank")
+    // null when no score or rank from the reads or the reranking
+    var rerankDesc = rerank.scoresDesc();
+    assertThat(rerankDesc.scores().vector()).as("description has null vector score").isNull();
+    assertThat(rerankDesc.scores().vectorRank()).as("description has null vector rank").isNull();
+    assertThat(rerankDesc.scores().bm25Rank()).as("description has null bm25 rank").isNull();
+    assertThat(rerankDesc.scores().filterRank()).as("description has null filter rank").isNull();
+    assertThat(rerankDesc.scores().rrf()).as("description has null rrf").isNull();
+    assertThat(DocumentScores.fromBm25Read(1).scoresDesc().scores().rerank())
+        .as("description has null rerank score")
         .isNull();
-    assertThat(rerank.scoresDesc().scores().bm25Rank())
-        .as("description has null bm25 rank")
+
+    // A document only from a BM25 read has no vector score. The description has null, not the
+    // value of the empty vector score.
+    assertThat(bm25Read.merge(rerank).scoresDesc().scores().vector())
+        .as("description has null vector score when only a BM25 read")
         .isNull();
   }
 
@@ -139,6 +191,20 @@ public class DocumentScoresTests {
     assertThat(allMerged.rrf()).as("all merged has rrf").isEqualTo(mergedRRF);
     assertThat(allMerged.rerank()).as("all merged has rerank").isEqualTo(Score.rerankScore(1.0f));
     assertThat(allMerged.bm25Rank()).as("all merged has bm25 rank").isEqualTo(Rank.bm25Rank(2));
+    assertThat(allMerged.filterRank())
+        .as("all merged has empty filter rank")
+        .isEqualTo(Rank.EMPTY_FILTER_RANK);
+
+    var filterMerged = DocumentScores.fromFilterRead(3).merge(rerank);
+    assertThat(filterMerged.filterRank())
+        .as("filter merged has filter rank")
+        .isEqualTo(Rank.filterRank(3));
+    assertThat(filterMerged.rrf())
+        .as("filter merged has rrf")
+        .isEqualTo(Score.RRFScore.create(3).merge(rerank.rrf()));
+    assertThat(filterMerged.rerank())
+        .as("filter merged has rerank")
+        .isEqualTo(Score.rerankScore(1.0f));
   }
 
   @Test
@@ -160,6 +226,9 @@ public class DocumentScoresTests {
     assertThat(vectorRead.bm25Rank())
         .as("vector score has empty bm25 rank")
         .isEqualTo(Rank.EMPTY_BM25_RANK);
+    assertThat(vectorRead.filterRank())
+        .as("vector score has empty filter rank")
+        .isEqualTo(Rank.EMPTY_FILTER_RANK);
 
     assertThat(bm25Read.vector())
         .as("bm25 score has empty vector score")
@@ -172,6 +241,9 @@ public class DocumentScoresTests {
         .as("bm25 score has empty rerank")
         .isEqualTo(Score.EMPTY_RERANK_SCORE);
     assertThat(bm25Read.bm25Rank()).as("bm25 score has bm25 rank").isEqualTo(Rank.bm25Rank(2));
+    assertThat(bm25Read.filterRank())
+        .as("bm25 score has empty filter rank")
+        .isEqualTo(Rank.EMPTY_FILTER_RANK);
 
     assertThat(rerank.vector())
         .as("rerank score has empty vector score")
@@ -184,6 +256,9 @@ public class DocumentScoresTests {
     assertThat(rerank.bm25Rank())
         .as("rerank score has empty bm25 rank")
         .isEqualTo(Rank.EMPTY_BM25_RANK);
+    assertThat(rerank.filterRank())
+        .as("rerank score has empty filter rank")
+        .isEqualTo(Rank.EMPTY_FILTER_RANK);
   }
 
   @Test
@@ -204,5 +279,9 @@ public class DocumentScoresTests {
         .contains("rerankScore=" + rerank.rerank().toString())
         .contains("bm25Rank=" + bm25Read.bm25Rank().toString())
         .contains("rrfScore=" + mergedRRF.toString());
+
+    assertThat(DocumentScores.fromFilterRead(3).toString())
+        .as("toString of a filter read")
+        .contains("filterRank=" + Rank.filterRank(3).toString());
   }
 }

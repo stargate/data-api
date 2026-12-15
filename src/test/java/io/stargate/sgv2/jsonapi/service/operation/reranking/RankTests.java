@@ -28,6 +28,14 @@ public class RankTests {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Cannot merge() ranks from different sources, got VECTOR and BM25");
 
+    var filterRank1 = Rank.filterRank(1);
+    assertThat(Rank.EMPTY_FILTER_RANK.merge(filterRank1))
+        .as("merging empty filter rank with filter rank")
+        .isEqualTo(filterRank1);
+    assertThatThrownBy(() -> filterRank1.merge(bm25Rank1))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Cannot merge() ranks from different sources, got FILTER and BM25");
+
     assertThatThrownBy(() -> vectorRank1.merge(vectorRank2))
         .as("cannot merge two existing ranks")
         .isInstanceOf(IllegalArgumentException.class)
@@ -38,8 +46,10 @@ public class RankTests {
   public void testToString() {
     var vectorRank = Rank.vectorRank(1);
     var bm25Rank = Rank.bm25Rank(1);
+    var filterRank = Rank.filterRank(1);
     var emptyVectorRank = Rank.EMPTY_VECTOR_RANK;
     var emptyBM25Rank = Rank.EMPTY_BM25_RANK;
+    var emptyFilterRank = Rank.EMPTY_FILTER_RANK;
 
     assertThat(vectorRank.toString())
         .as("vector rank toString")
@@ -53,6 +63,12 @@ public class RankTests {
     assertThat(emptyBM25Rank.toString())
         .as("empty BM25 rank toString")
         .isEqualTo("Rank{source=BM25, exists=false, rank=-1}");
+    assertThat(filterRank.toString())
+        .as("filter rank toString")
+        .isEqualTo("Rank{source=FILTER, exists=true, rank=1}");
+    assertThat(emptyFilterRank.toString())
+        .as("empty filter rank toString")
+        .isEqualTo("Rank{source=FILTER, exists=false, rank=-1}");
   }
 
   @Test
@@ -71,6 +87,13 @@ public class RankTests {
     assertThatThrownBy(() -> Rank.bm25Rank(-1))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("Rank must be greater than 0, got -1");
+
+    assertThatThrownBy(() -> Rank.filterRank(0))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Rank must be greater than 0, got 0");
+    assertThatThrownBy(() -> Rank.filterRank(-1))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Rank must be greater than 0, got -1");
   }
 
   @Test
@@ -78,8 +101,10 @@ public class RankTests {
 
     var vectorRank = Rank.vectorRank(1);
     var bm25Rank = Rank.bm25Rank(1);
+    var filterRank = Rank.filterRank(1);
     var emptyVectorRank = Rank.EMPTY_VECTOR_RANK;
     var emptyBM25Rank = Rank.EMPTY_BM25_RANK;
+    var emptyFilterRank = Rank.EMPTY_FILTER_RANK;
 
     assertThat(vectorRank.exists()).as("vector rank exists").isTrue();
     assertThat(vectorRank.rank()).as("vector rank").isEqualTo(1);
@@ -98,6 +123,16 @@ public class RankTests {
     assertThat(emptyBM25Rank.exists()).as("empty BM25 rank exists").isFalse();
     assertThat(emptyBM25Rank.rank()).as("empty BM25 rank").isEqualTo(Rank.NO_RANK);
     assertThat(emptyBM25Rank.source()).as("empty BM25 rank source").isEqualTo(Rank.RankSource.BM25);
+
+    assertThat(filterRank.exists()).as("filter rank exists").isTrue();
+    assertThat(filterRank.rank()).as("filter rank").isEqualTo(1);
+    assertThat(filterRank.source()).as("filter rank source").isEqualTo(Rank.RankSource.FILTER);
+
+    assertThat(emptyFilterRank.exists()).as("empty filter rank exists").isFalse();
+    assertThat(emptyFilterRank.rank()).as("empty filter rank").isEqualTo(Rank.NO_RANK);
+    assertThat(emptyFilterRank.source())
+        .as("empty filter rank source")
+        .isEqualTo(Rank.RankSource.FILTER);
   }
 
   @Test
