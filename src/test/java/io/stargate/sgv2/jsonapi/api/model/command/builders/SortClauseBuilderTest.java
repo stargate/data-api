@@ -37,7 +37,7 @@ class SortClauseBuilderTest {
   class Deserialize {
 
     @Test
-    public void happyPath() throws Exception {
+    void happyPath() throws Exception {
       String json =
           """
           {
@@ -56,7 +56,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void happyPathWithUnusualChars() throws Exception {
+    void happyPathWithUnusualChars() throws Exception {
       String json =
           """
               {
@@ -76,7 +76,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void happyPathWithEscapedChars() throws Exception {
+    void happyPathWithEscapedChars() throws Exception {
       // should have the escape character in the expression
       String json =
           """
@@ -100,7 +100,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void happyPathVectorSearch() throws Exception {
+    void happyPathVectorSearch() throws Exception {
       String json =
           """
         {
@@ -118,7 +118,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void vectorSearchBinaryObject() throws Exception {
+    void vectorSearchBinaryObject() throws Exception {
       String vectorString =
           Base64Util.encodeAsMimeBase64(
               CqlVectorUtil.floatsToBytes(new float[] {0.11f, 0.22f, 0.33f}));
@@ -140,7 +140,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void binaryVectorSearchTableColumn() throws Exception {
+    void binaryVectorSearchTableColumn() throws Exception {
       String vectorString =
           Base64Util.encodeAsMimeBase64(
               CqlVectorUtil.floatsToBytes(new float[] {0.11f, 0.22f, 0.33f}));
@@ -163,7 +163,7 @@ class SortClauseBuilderTest {
 
     @ParameterizedTest
     @MethodSource("invalidVectorAndVectorizeSorts")
-    public void invalidVectorAndVectorizeSort(
+    void invalidVectorAndVectorizeSort(
         String json, Class<? extends Throwable> expectedException, String expectedMessage) {
       Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
 
@@ -204,7 +204,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void vectorSearchInvalidSortClause() {
+    void vectorSearchInvalidSortClause() {
       String json =
           """
         {
@@ -221,7 +221,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void happyPathVectorizeSearch() throws Exception {
+    void happyPathVectorizeSearch() throws Exception {
       String json =
           """
         {
@@ -238,7 +238,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void vectorizeSearchWithOtherSort() {
+    void vectorizeSearchWithOtherSort() {
       String json =
           """
         {
@@ -257,7 +257,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void mustHandleNull() throws Exception {
+    void mustHandleNull() throws Exception {
       String json = "null";
 
       SortClause sortClause = deserializeSortClause(json);
@@ -268,7 +268,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void mustBeObject() {
+    void mustBeObject() {
       String json =
           """
                     ["primitive"]
@@ -280,7 +280,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void mustHandleBlankNotEmptyString() throws Exception {
+    void mustHandleBlankNotEmptyString() throws Exception {
       String json = "{\"   \": 1}";
       SortClause sortClause = deserializeSortClause(json);
       assertThat(sortClause.sortExpressions())
@@ -289,7 +289,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void mustNotContainEmptyString() {
+    void mustNotContainEmptyString() {
       String json =
           """
               {"": 1}
@@ -301,7 +301,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void invalidPathNameOperator() {
+    void invalidPathNameOperator() {
       String json =
           """
               {"$gt": 1}
@@ -316,7 +316,7 @@ class SortClauseBuilderTest {
 
     // [data-api#1967] - Not allowed to use "$hybrid"; either with 1/-1 or with String
     @Test
-    public void invalidPathNameHybridWithNumber() {
+    void invalidPathNameHybridWithNumber() {
       // First test with regular 1/-1 value
       Throwable t =
           catchThrowable(
@@ -334,7 +334,7 @@ class SortClauseBuilderTest {
 
     // [data-api#1967] - Not allowed to use "$hybrid"; either with 1/-1 or with String
     @Test
-    public void invalidPathNameHybridWithString() {
+    void invalidPathNameHybridWithString() {
       Throwable t =
           catchThrowable(
               () ->
@@ -350,7 +350,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void invalidEscapeUsage() {
+    void invalidEscapeUsage() {
       String json =
           """
           {"a&b": 1}
