@@ -107,7 +107,9 @@ class TableReadDBOperationBuilder<
 
     // the columns the user wants
     // NOTE: the TableProjection is doing double duty as the select and the operation projection
-    var projection = TableProjection.fromDefinition(commandContext, OBJECT_MAPPER, command);
+    var projection =
+        TableProjection.fromDefinition(
+            commandContext, OBJECT_MAPPER, command, orderByWithWarnings.target());
 
     taskBuilder.withSelect(WithWarnings.of(projection));
     taskBuilder.withProjection(projection);

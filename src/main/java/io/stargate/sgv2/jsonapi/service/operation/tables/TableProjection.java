@@ -19,6 +19,7 @@ import io.stargate.sgv2.jsonapi.exception.checked.MissingJSONCodecException;
 import io.stargate.sgv2.jsonapi.exception.checked.ToJSONCodecException;
 import io.stargate.sgv2.jsonapi.service.operation.OperationProjection;
 import io.stargate.sgv2.jsonapi.service.operation.filters.table.codecs.*;
+import io.stargate.sgv2.jsonapi.service.operation.query.OrderByCqlClause;
 import io.stargate.sgv2.jsonapi.service.operation.query.SelectCQLClause;
 import io.stargate.sgv2.jsonapi.service.schema.tables.ApiSupportDef;
 import io.stargate.sgv2.jsonapi.service.schema.tables.TableSchemaObject;
@@ -69,9 +70,14 @@ public class TableProjection implements SelectCQLClause, OperationProjection {
   /**
    * Factory method for construction projection instance, given a projection definition and table
    * schema.
+   *
+   * @param orderBy the resolved order by for the command, the similarity score uses its ANN vector
    */
   public static <CmdT extends Projectable> TableProjection fromDefinition(
-      CommandContext<TableSchemaObject> ctx, ObjectMapper objectMapper, CmdT command) {
+      CommandContext<TableSchemaObject> ctx,
+      ObjectMapper objectMapper,
+      CmdT command,
+      OrderByCqlClause orderBy) {
 
     TableSchemaObject table = ctx.schemaObject();
     Map<String, ColumnMetadata> columnsByName = new HashMap<>();
@@ -121,7 +127,7 @@ public class TableProjection implements SelectCQLClause, OperationProjection {
         table,
         columns,
         readApiColumns.getSchemaDescription(SchemaDescSource.DML_USAGE),
-        TableSimilarityFunction.from(ctx, command));
+        TableSimilarityFunction.from(ctx, command, orderBy));
   }
 
   @Override

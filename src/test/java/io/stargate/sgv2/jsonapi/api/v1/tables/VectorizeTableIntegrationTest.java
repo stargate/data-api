@@ -2,6 +2,9 @@ package io.stargate.sgv2.jsonapi.api.v1.tables;
 
 import static io.stargate.sgv2.jsonapi.api.v1.util.DataApiCommandSenders.assertTableCommand;
 import static io.stargate.sgv2.jsonapi.service.embedding.operation.test.CustomITEmbeddingProvider.SAMPLE_VECTORIZE_CONTENTS;
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.lessThan;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -211,6 +214,58 @@ public class VectorizeTableIntegrationTest extends AbstractTableIntegrationTestB
     } else {
       validator.hasSingleDocument();
     }
+  }
+
+  @ParameterizedTest
+  @MethodSource("findCommandNames")
+  void vectorizeSortIncludeSimilarity(CommandName commandName) throws JsonProcessingException {
+    // The row's vector is the embedding of the sort text, so the best match has a cosine
+    // similarity of 1.
+    var rowId = "rowId" + System.currentTimeMillis();
+    var vectorColumn =
+        VectorizeTableScenario.fieldName(
+            VectorizeTableScenario.INDEXED_VECTOR_COL_WITH_VECTORIZE_DEF_1);
+    var document =
+        Map.of(
+            vectorColumn,
+            CustomITEmbeddingProvider.TEST_DATA_DIMENSION_5.get(SAMPLE_VECTORIZE_CONTENT),
+            "id",
+            rowId);
+    assertTableCommand(keyspaceName, TABLE_NAME)
+        .templated()
+        .insertOne(objectMapper.writeValueAsString(document))
+        .wasSuccessful();
+
+    var sort = ImmutableMap.<String, Object>of(vectorColumn, SAMPLE_VECTORIZE_CONTENT);
+    var limit = 3;
+    Map<String, Object> options =
+        commandName == CommandName.FIND
+            ? ImmutableMap.of("limit", limit, "includeSimilarity", true)
+            : ImmutableMap.of("includeSimilarity", true);
+
+    var validator =
+        assertTableCommand(keyspaceName, TABLE_NAME)
+            .templated()
+            .find(commandName, null, null, sort, options)
+            .wasSuccessful();
+
+    var bestMatchSimilarity = allOf(greaterThan(0.999f), lessThan(1.001f));
+    if (commandName == CommandName.FIND) {
+      validator
+          .hasDocuments(limit)
+          .includeSimilarityScoreDocuments(true)
+          .body("data.documents[0].$similarity", bestMatchSimilarity);
+    } else {
+      validator
+          .hasSingleDocument()
+          .includeSimilarityScoreSingleDocument(true)
+          .body("data.document.$similarity", bestMatchSimilarity);
+    }
+
+    assertTableCommand(keyspaceName, TABLE_NAME)
+        .templated()
+        .delete(CommandName.DELETE_ONE, TemplateRunner.asJSON(ImmutableMap.of("id", rowId)))
+        .wasSuccessful();
   }
 
   private static Stream<Arguments> VECTORIZE_UPDATE_SET() {

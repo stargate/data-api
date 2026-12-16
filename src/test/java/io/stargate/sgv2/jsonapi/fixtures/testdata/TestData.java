@@ -1,5 +1,6 @@
 package io.stargate.sgv2.jsonapi.fixtures.testdata;
 
+import io.stargate.sgv2.jsonapi.service.operation.tables.AnnSortTestData;
 import io.stargate.sgv2.jsonapi.service.operation.tasks.BaseTaskTestData;
 import io.stargate.sgv2.jsonapi.service.operation.tasks.ReadDBTaskTestData;
 import io.stargate.sgv2.jsonapi.service.processor.CommandContextTestData;
@@ -95,5 +96,9 @@ public class TestData {
 
   public TableUpdateOperatorTestData tableUpdateOperator() {
     return getOrCache(TableUpdateOperatorTestData.class);
+  }
+
+  public AnnSortTestData annSort() {
+    return getOrCache(AnnSortTestData.class);
   }
 }
