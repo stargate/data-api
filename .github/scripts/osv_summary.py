@@ -12,20 +12,28 @@ def cell(value):
     return re.sub(r"[^a-zA-Z0-9 .:+_-]", lambda m: f"&#{ord(m[0])};", value)
 
 
-def group_counts(entries):
+def group_scores(entries):
     # OSV can list the same group under several packages or in a different ID order.
-    scores = defaultdict(float)
+    scores = {}
     for entry in entries:
         for group in entry.get("groups", []):
             ids = tuple(sorted(group["ids"]))
-            score = float(group.get("max_severity") or 0)
-            scores[ids] = max(scores[ids], score)
-    critical = sum(score >= 9.0 for score in scores.values())
-    high = sum(7.0 <= score < 9.0 for score in scores.values())
+            score = group.get("max_severity")
+            if score in (None, ""):
+                scores.setdefault(ids, None)
+            else:
+                scores[ids] = max(scores.get(ids) or 0, float(score))
+    return scores
+
+
+def group_counts(entries):
+    scores = group_scores(entries)
+    critical = sum(score >= 9.0 for score in scores.values() if score is not None)
+    high = sum(7.0 <= score < 9.0 for score in scores.values() if score is not None)
     return len(scores), critical, high
 
 
-def summary(report, arch):
+def group_packages(report):
     ecosystems = defaultdict(list)
     packages = defaultdict(list)
     for result in report["results"]:
@@ -41,7 +49,11 @@ def summary(report, arch):
 
     if not {"Maven", "Red Hat"}.issubset(ecosystems):
         raise ValueError("Expected both Maven and Red Hat packages in the JVM image")
+    return ecosystems, packages
 
+
+def summary(report, arch):
+    ecosystems, packages = group_packages(report)
     lines = [
         f"### OSV-Scanner (linux/{arch})",
         "",
