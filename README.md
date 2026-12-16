@@ -190,8 +190,9 @@ If you want to learn more about building container images, please consult [Conta
 ### Scanning the JVM image
 
 To scan `main` without publishing an image, select **Actions → OSV Image Scan → Run workflow** and choose `main`.
-The [workflow](.github/workflows/osv-scanner.yaml) also runs on pushes to `main` and on pull requests against `main` that change the workflow file itself.
-It builds temporary amd64 and arm64 images and reports package and advisory counts for each.
+The [workflow](.github/workflows/osv-scanner.yaml) also runs on pushes to `main` and on pull requests against `main` that change the workflow, its summary script or its tests.
+It builds temporary amd64 and arm64 images. Each job summary lists packages with matches first. Expand **Packages without matches** to see the rest.
+Each row combines all installed versions of a package in one ecosystem. Entries count how many times the scanner found it. An advisory can match several packages, so the row counts can add up to more than the ecosystem total.
 Findings are informational. The job fails if the scan fails or misses the Java or Red Hat package inventory.
 
 For details on your platform, install [OSV-Scanner](https://google.github.io/osv-scanner/installation/) and run these commands with Docker Buildx.
