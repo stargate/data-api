@@ -302,8 +302,8 @@ public class DocumentUpdaterTest {
           .isInstanceOf(UpdateException.class)
           .hasFieldOrPropertyWithValue(
               "code", UpdateException.Code.UNSUPPORTED_UPDATE_OPERATOR_FOR_DOC_ID.name())
-          .hasFieldOrPropertyWithValue("title", "Update operators cannot be used on _id field")
-          .hasMessageContaining("The command used the update operator: $set");
+          .hasFieldOrPropertyWithValue("title", "Update operators cannot be used on `_id` field")
+          .hasMessageContaining("The command used the update operator $set");
     }
 
     @Test
@@ -320,8 +320,8 @@ public class DocumentUpdaterTest {
           .isInstanceOf(UpdateException.class)
           .hasFieldOrPropertyWithValue(
               "code", UpdateException.Code.UNSUPPORTED_UPDATE_OPERATOR_FOR_DOC_ID.name())
-          .hasFieldOrPropertyWithValue("title", "Update operators cannot be used on _id field")
-          .hasMessageContaining("The command used the update operator: $unset");
+          .hasFieldOrPropertyWithValue("title", "Update operators cannot be used on `_id` field")
+          .hasMessageContaining("The command used the update operator $unset");
     }
 
     @Test
@@ -501,7 +501,7 @@ public class DocumentUpdaterTest {
           .hasFieldOrPropertyWithValue(
               "code", DocumentException.Code.DOCUMENT_REPLACE_DIFFERENT_DOCID.name())
           .hasMessageStartingWith(
-              "The replace document and document resolved using filter have different '_id's: StringId('2') (replace document) vs. StringId('1') (document that filter matches).");
+              "The replace document and document resolved using filter have different `_id` values: StringId('2') (replace document) vs. StringId('1') (document that filter matches).");
     }
 
     @Test
@@ -911,7 +911,7 @@ public class DocumentUpdaterTest {
           .isInstanceOf(DocumentException.class)
           .hasFieldOrPropertyWithValue(
               "code", DocumentException.Code.INVALID_VECTORIZE_VALUE_TYPE.name())
-          .hasMessageContaining("Invalid $vectorize value: needs to be String, not Number");
+          .hasMessageContaining("Invalid `$vectorize` value: needs to be String, not Number");
     }
   }
 
@@ -1085,7 +1085,7 @@ public class DocumentUpdaterTest {
           .isInstanceOf(DocumentException.class)
           .hasFieldOrPropertyWithValue(
               "code", DocumentException.Code.INVALID_VECTORIZE_VALUE_TYPE.name())
-          .hasMessageContaining("Invalid $vectorize value: needs to be String, not Number");
+          .hasMessageContaining("Invalid `$vectorize` value: needs to be String, not Number");
     }
 
     @Test

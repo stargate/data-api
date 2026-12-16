@@ -79,7 +79,7 @@ class GeneralResourceIntegrationTest extends AbstractKeyspaceIntegrationTestBase
                   "Command 'unknownCommand' is not a General Command recognized by Data API."))
           .body(
               "errors[0].message",
-              containsString("Data API supports following General Commands: [createKeyspace,"));
+              containsString("Data API supports the following General Commands: [createKeyspace,"));
     }
 
     @Test

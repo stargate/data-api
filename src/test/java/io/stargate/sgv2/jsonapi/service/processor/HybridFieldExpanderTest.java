@@ -187,7 +187,7 @@ public class HybridFieldExpanderTest {
                }
                """,
             RequestException.Code.HYBRID_FIELD_UNSUPPORTED_VALUE_TYPE,
-            "Unsupported JSON value type for '$hybrid' field: expected String, Object or `null` but received Number (Document 1 of 1)"),
+            "Unsupported JSON value type for `$hybrid` field: expected String, Object or `null` but received Number (Document 1 of 1)"),
         Arguments.of(
             """
                        {
@@ -196,7 +196,7 @@ public class HybridFieldExpanderTest {
                        }
                        """,
             RequestException.Code.HYBRID_FIELD_UNSUPPORTED_VALUE_TYPE,
-            "Unsupported JSON value type for '$hybrid' field: expected String, Object or `null` but received Array (Document 1 of 1)"),
+            "Unsupported JSON value type for `$hybrid` field: expected String, Object or `null` but received Array (Document 1 of 1)"),
         Arguments.of(
             """
                {
@@ -207,7 +207,7 @@ public class HybridFieldExpanderTest {
                }
                """,
             RequestException.Code.HYBRID_FIELD_UNKNOWN_SUBFIELDS,
-            "Unknown sub-field(s) for '$hybrid' field: expected '$lexical' and/or '$vectorize' but encountered: 'unknown' (Document 1 of 1)"),
+            "Unknown sub-field(s) for `$hybrid` field: expected '$lexical' and/or '$vectorize' but encountered: 'unknown' (Document 1 of 1)"),
         Arguments.of(
             """
                 {
@@ -218,7 +218,7 @@ public class HybridFieldExpanderTest {
                 }
                 """,
             RequestException.Code.HYBRID_FIELD_UNSUPPORTED_SUBFIELD_VALUE_TYPE,
-            "Unsupported JSON value type for '$hybrid' sub-field: expected String or `null` for '$lexical' but received Number (Document 1 of 1)"),
+            "Unsupported JSON value type for `$hybrid` sub-field: expected String or `null` for '$lexical' but received Number (Document 1 of 1)"),
         Arguments.of(
             """
                         {

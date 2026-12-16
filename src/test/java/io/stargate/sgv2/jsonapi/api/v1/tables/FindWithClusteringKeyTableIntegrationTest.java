@@ -92,7 +92,7 @@ public class FindWithClusteringKeyTableIntegrationTest extends AbstractTableInte
         .hasSingleApiError(
             SortException.Code.INVALID_REGULAR_SORT_EXPRESSION,
             SortException.class,
-            "The command attempted to use unsupported JSON expression `42` (type Number) for sort clause");
+            "The command attempted to use unsupported JSON expression `42` (type Number) for the sort clause");
   }
 
   @ParameterizedTest
@@ -355,7 +355,7 @@ public class FindWithClusteringKeyTableIntegrationTest extends AbstractTableInte
         .hasWarning(
             0,
             WarningException.Code.IN_MEMORY_SORTING_DUE_TO_PARTITION_KEY_NOT_RESTRICTED,
-            "When sorting by the partition sorting columns, partition keys needs to restricted by $eq in filter clause")
+            "When sorting by the partition sorting columns, partition keys need to be restricted by `$eq` in the filter clause")
         .hasWarning(
             1,
             WarningException.Code.ZERO_FILTER_OPERATIONS,
@@ -434,7 +434,7 @@ public class FindWithClusteringKeyTableIntegrationTest extends AbstractTableInte
       validator.hasWarning(
           0,
           WarningException.Code.IN_MEMORY_SORTING_DUE_TO_PARTITION_KEY_NOT_RESTRICTED,
-          "When sorting by the partition sorting columns, partition keys needs to restricted by $eq in filter clause");
+          "When sorting by the partition sorting columns, partition keys need to be restricted by `$eq` in the filter clause");
     } else {
       validator.hasNoWarnings();
     }

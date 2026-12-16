@@ -137,7 +137,7 @@ public class UDTTableIntegrationTest extends AbstractTableIntegrationTestBase {
           .hasSingleApiError(
               SchemaException.Code.INVALID_USER_DEFINED_TYPE_NAME,
               SchemaException.class,
-              "The user defined type name \"udtName\" must not be empty");
+              "The user-defined type name \"udtName\" must not be empty");
     }
 
     @Test
@@ -154,7 +154,7 @@ public class UDTTableIntegrationTest extends AbstractTableIntegrationTestBase {
           .hasSingleApiError(
               SchemaException.Code.INVALID_USER_DEFINED_TYPE_NAME,
               SchemaException.class,
-              "The user defined type name \"udtName\" must not be empty");
+              "The user-defined type name \"udtName\" must not be empty");
     }
 
     @Test
@@ -171,7 +171,7 @@ public class UDTTableIntegrationTest extends AbstractTableIntegrationTestBase {
           .hasSingleApiError(
               SchemaException.Code.INVALID_USER_DEFINED_TYPE_NAME,
               SchemaException.class,
-              "The user defined type name \"udtName\" must not be empty");
+              "The user-defined type name \"udtName\" must not be empty");
     }
 
     @Test

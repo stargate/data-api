@@ -82,10 +82,11 @@ class CreateCollectionTooManyTablesIntegrationTest extends AbstractKeyspaceInteg
         .body(
             "errors[0].message",
             containsString(
-                "Cannot create collection 'tooMany_49': the maximum number of collections per database is "
+                "Cannot create collection 'tooMany_49'. The maximum number of collections per database is "
                     + COLLECTIONS_TO_CREATE
-                    + ", database already has "
-                    + COLLECTIONS_TO_CREATE));
+                    + ", and the database already has "
+                    + COLLECTIONS_TO_CREATE
+                    + "."));
 
     // But then verify that re-creating an existing one should still succeed
     // (if using same settings)

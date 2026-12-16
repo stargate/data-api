@@ -289,7 +289,7 @@ class CreateCollectionCommandResolverTest {
                 SchemaException exception = (SchemaException) e;
                 assertThat(exception.getMessage())
                     .containsSequence(
-                        "'createCollection' indexing definition invalid: 'allow' and 'deny' cannot be used together");
+                        "`createCollection` indexing definition invalid: 'allow' and 'deny' cannot be used together");
                 assertThat(exception.code)
                     .isEqualTo(SchemaException.Code.INVALID_INDEXING_DEFINITION.name());
               });
@@ -313,7 +313,7 @@ class CreateCollectionCommandResolverTest {
           throwable,
           SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
           "The command attempted to create a Collection with a name that is not supported.",
-          "The supported Collection names must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
+          "The Collection name must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
           "The command used the unsupported Collection name: '(null)'.");
     }
 
@@ -336,7 +336,7 @@ class CreateCollectionCommandResolverTest {
           throwable,
           SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
           "The command attempted to create a Collection with a name that is not supported.",
-          "The supported Collection names must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
+          "The Collection name must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
           "The command used the unsupported Collection name: ''.");
     }
 
@@ -359,7 +359,7 @@ class CreateCollectionCommandResolverTest {
           throwable,
           SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
           "The command attempted to create a Collection with a name that is not supported.",
-          "The supported Collection names must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
+          "The Collection name must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
           "The command used the unsupported Collection name: ' '.");
     }
 
@@ -384,7 +384,7 @@ class CreateCollectionCommandResolverTest {
           throwable,
           SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
           "The command attempted to create a Collection with a name that is not supported.",
-          "The supported Collection names must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
+          "The Collection name must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
           "The command used the unsupported Collection name: '%s'.".formatted(name));
     }
 
@@ -407,7 +407,7 @@ class CreateCollectionCommandResolverTest {
           throwable,
           SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
           "The command attempted to create a Collection with a name that is not supported.",
-          "The supported Collection names must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
+          "The Collection name must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
           "The command used the unsupported Collection name: '!@-'.");
     }
   }

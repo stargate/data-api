@@ -325,7 +325,7 @@ public class UpdateOneWithLexicalCollectionIntegrationTest
           .body(
               "errors[0].errorCode",
               is(UpdateException.Code.UNSUPPORTED_UPDATE_OPERATOR_FOR_LEXICAL.name()))
-          .body("errors[0].title", is("Update operator cannot be used on $lexical field"))
+          .body("errors[0].title", is("Update operator cannot be used on `$lexical` field"))
           .body("errors[0].message", containsString("command used the update operator: " + opName));
     }
 

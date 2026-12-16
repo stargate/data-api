@@ -789,7 +789,7 @@ public class FindOneIntegrationTest extends AbstractCollectionIntegrationTestBas
           .body(
               "errors[0].message",
               containsString(
-                  "The command tried to get a Collection or Table no_such_collection that does not exist in the Keyspace"));
+                  "The command tried to get a collection or table no_such_collection that does not exist in the keyspace"));
     }
 
     @Test

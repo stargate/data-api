@@ -18,8 +18,12 @@ import io.stargate.sgv2.jsonapi.util.Base64Util;
 import io.stargate.sgv2.jsonapi.util.CqlVectorUtil;
 import jakarta.inject.Inject;
 import java.io.IOException;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 @QuarkusTest
 @TestProfile(NoGlobalResourcesTestProfile.Impl.class)
@@ -33,7 +37,7 @@ class SortClauseBuilderTest {
   class Deserialize {
 
     @Test
-    public void happyPath() throws Exception {
+    void happyPath() throws Exception {
       String json =
           """
           {
@@ -52,7 +56,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void happyPathWithUnusualChars() throws Exception {
+    void happyPathWithUnusualChars() throws Exception {
       String json =
           """
               {
@@ -72,7 +76,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void happyPathWithEscapedChars() throws Exception {
+    void happyPathWithEscapedChars() throws Exception {
       // should have the escape character in the expression
       String json =
           """
@@ -96,7 +100,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void happyPathVectorSearch() throws Exception {
+    void happyPathVectorSearch() throws Exception {
       String json =
           """
         {
@@ -114,7 +118,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void vectorSearchBinaryObject() throws Exception {
+    void vectorSearchBinaryObject() throws Exception {
       String vectorString =
           Base64Util.encodeAsMimeBase64(
               CqlVectorUtil.floatsToBytes(new float[] {0.11f, 0.22f, 0.33f}));
@@ -136,7 +140,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void binaryVectorSearchTableColumn() throws Exception {
+    void binaryVectorSearchTableColumn() throws Exception {
       String vectorString =
           Base64Util.encodeAsMimeBase64(
               CqlVectorUtil.floatsToBytes(new float[] {0.11f, 0.22f, 0.33f}));
@@ -157,74 +161,50 @@ class SortClauseBuilderTest {
           .containsExactly(new Float[] {0.11f, 0.22f, 0.33f});
     }
 
-    @Test
-    public void vectorSearchEmpty() {
-      String json =
-          """
-        {
-         "$vector" : []
-        }
-        """;
-
+    @ParameterizedTest
+    @MethodSource("invalidVectorAndVectorizeSorts")
+    void invalidVectorAndVectorizeSort(
+        String json, Class<? extends Throwable> expectedException, String expectedMessage) {
       Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
 
-      assertThat(throwable).isInstanceOf(DocumentException.class);
-      assertThat(throwable.getMessage()).contains("Bad $vector value: cannot be empty Array");
+      assertThat(throwable).isInstanceOf(expectedException);
+      assertThat(throwable.getMessage()).contains(expectedMessage);
+    }
+
+    static Stream<Arguments> invalidVectorAndVectorizeSorts() {
+      return Stream.of(
+          Arguments.of(
+              "{\"$vector\":[]}",
+              DocumentException.class,
+              "Bad `$vector` value: cannot be an empty array"),
+          Arguments.of(
+              "{\"$vector\":0.55}",
+              SortException.class,
+              "The value used for the sort expression on path '$vector' is not valid: vector sort expression needs to be Array value, not Number"),
+          Arguments.of(
+              "{\"$vector\":{}}",
+              SortException.class,
+              "The value used for the sort expression on path '$vector' is not valid: only binary vector object values are supported for sorting, not value: {}"),
+          Arguments.of(
+              "{\"$vector\":[0.11,\"abc\",true]}",
+              DocumentException.class,
+              "Bad `$vector` value: needs to be an array containing only numbers but has a String value (\"abc\")"),
+          Arguments.of(
+              "{\"$vectorize\":0.55}",
+              SortException.class,
+              "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String value, not Number"),
+          Arguments.of(
+              "{\"$vectorize\":{}}",
+              SortException.class,
+              "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String value, not Object"),
+          Arguments.of(
+              "{\"$vectorize\":\" \"}",
+              SortException.class,
+              "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String value"));
     }
 
     @Test
-    public void vectorSearchNonArray() {
-      String json =
-          """
-        {
-         "$vector" : 0.55
-        }
-        """;
-
-      Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
-
-      assertThat(throwable).isInstanceOf(SortException.class);
-      assertThat(throwable.getMessage())
-          .contains(
-              "Value used for sort expression on path '$vector' not valid: vector sort expression needs to be Array value, not Number");
-    }
-
-    @Test
-    public void vectorSearchNonArrayObject() {
-      String json =
-          """
-        {
-         "$vector" : {}
-        }
-        """;
-
-      Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
-
-      assertThat(throwable).isInstanceOf(SortException.class);
-      assertThat(throwable.getMessage())
-          .contains(
-              "Value used for sort expression on path '$vector' not valid: only binary vector object values are supported for sorting, not value: {}");
-    }
-
-    @Test
-    public void vectorSearchInvalidData() {
-      String json =
-          """
-        {
-         "$vector" : [0.11, "abc", true]
-        }
-        """;
-
-      Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
-
-      assertThat(throwable).isInstanceOf(DocumentException.class);
-      assertThat(throwable.getMessage())
-          .contains(
-              "Bad $vector value: needs to be an array containing only Numbers but has a String value (\"abc\")");
-    }
-
-    @Test
-    public void vectorSearchInvalidSortClause() {
+    void vectorSearchInvalidSortClause() {
       String json =
           """
         {
@@ -241,7 +221,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void happyPathVectorizeSearch() throws Exception {
+    void happyPathVectorizeSearch() throws Exception {
       String json =
           """
         {
@@ -258,58 +238,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void vectorizeSearchNonText() {
-      String json =
-          """
-        {
-         "$vectorize" : 0.55
-        }
-        """;
-
-      Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
-
-      assertThat(throwable).isInstanceOf(SortException.class);
-      assertThat(throwable.getMessage())
-          .contains(
-              "Value used for sort expression on path '$vectorize' not valid: vectorize sort expression needs to be non-blank String value, not Number");
-    }
-
-    @Test
-    public void vectorizeSearchObject() {
-      String json =
-          """
-        {
-         "$vectorize" : {}
-        }
-        """;
-
-      Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
-
-      assertThat(throwable).isInstanceOf(SortException.class);
-      assertThat(throwable.getMessage())
-          .contains(
-              "Value used for sort expression on path '$vectorize' not valid: vectorize sort expression needs to be non-blank String value, not Object");
-    }
-
-    @Test
-    public void vectorizeSearchBlank() {
-      String json =
-          """
-            {
-             "$vectorize" : " "
-            }
-            """;
-
-      Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
-
-      assertThat(throwable).isInstanceOf(SortException.class);
-      assertThat(throwable.getMessage())
-          .contains(
-              "Value used for sort expression on path '$vectorize' not valid: vectorize sort expression needs to be non-blank String value");
-    }
-
-    @Test
-    public void vectorizeSearchWithOtherSort() {
+    void vectorizeSearchWithOtherSort() {
       String json =
           """
         {
@@ -323,12 +252,12 @@ class SortClauseBuilderTest {
       assertThat(throwable).isInstanceOf(SortException.class);
       assertThat(throwable.getMessage())
           .contains(
-              "Sort clause used by command not valid.\n"
+              "The sort clause used by the command is not valid.\n"
                   + "Problem: vectorize sort (path '$vectorize') cannot be used with other sort expressions");
     }
 
     @Test
-    public void mustHandleNull() throws Exception {
+    void mustHandleNull() throws Exception {
       String json = "null";
 
       SortClause sortClause = deserializeSortClause(json);
@@ -339,7 +268,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void mustBeObject() {
+    void mustBeObject() {
       String json =
           """
                     ["primitive"]
@@ -351,7 +280,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void mustHandleBlankNotEmptyString() throws Exception {
+    void mustHandleBlankNotEmptyString() throws Exception {
       String json = "{\"   \": 1}";
       SortClause sortClause = deserializeSortClause(json);
       assertThat(sortClause.sortExpressions())
@@ -360,7 +289,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void mustNotContainEmptyString() {
+    void mustNotContainEmptyString() {
       String json =
           """
               {"": 1}
@@ -372,7 +301,7 @@ class SortClauseBuilderTest {
     }
 
     @Test
-    public void invalidPathNameOperator() {
+    void invalidPathNameOperator() {
       String json =
           """
               {"$gt": 1}
@@ -382,12 +311,12 @@ class SortClauseBuilderTest {
       assertThat(throwable).isInstanceOf(SortException.class);
       assertThat(throwable)
           .hasMessageContaining(
-              "Path '$gt' used in sort clause not valid: path cannot start with '$' (except for pseudo-fields");
+              "The path '$gt' used in the sort clause is not valid: path cannot start with '$' (except for pseudo-fields");
     }
 
     // [data-api#1967] - Not allowed to use "$hybrid"; either with 1/-1 or with String
     @Test
-    public void invalidPathNameHybridWithNumber() {
+    void invalidPathNameHybridWithNumber() {
       // First test with regular 1/-1 value
       Throwable t =
           catchThrowable(
@@ -400,12 +329,12 @@ class SortClauseBuilderTest {
       assertThat(t).isInstanceOf(SortException.class);
       assertThat(t)
           .hasMessageContaining(
-              "Path '$hybrid' used in sort clause not valid: path cannot start with '$' (except for pseudo-fields '$lexical', '$vector' and '$vectorize')");
+              "The path '$hybrid' used in the sort clause is not valid: path cannot start with '$' (except for pseudo-fields '$lexical', '$vector' and '$vectorize')");
     }
 
     // [data-api#1967] - Not allowed to use "$hybrid"; either with 1/-1 or with String
     @Test
-    public void invalidPathNameHybridWithString() {
+    void invalidPathNameHybridWithString() {
       Throwable t =
           catchThrowable(
               () ->
@@ -417,11 +346,11 @@ class SortClauseBuilderTest {
       assertThat(t).isInstanceOf(SortException.class);
       assertThat(t)
           .hasMessageContaining(
-              "Path '$hybrid' used in sort clause not valid: path cannot start with '$' (except for pseudo-fields ");
+              "The path '$hybrid' used in the sort clause is not valid: path cannot start with '$' (except for pseudo-fields ");
     }
 
     @Test
-    public void invalidEscapeUsage() {
+    void invalidEscapeUsage() {
       String json =
           """
           {"a&b": 1}
@@ -431,7 +360,7 @@ class SortClauseBuilderTest {
       assertThat(throwable).isInstanceOf(SortException.class);
       assertThat(throwable)
           .hasMessageContaining(
-              "Path 'a&b' used in sort clause not valid: The ampersand character '&' at position 1 must be followed by either '&' or '.' to form a valid escape sequence");
+              "The path 'a&b' used in the sort clause is not valid: The ampersand character '&' at position 1 must be followed by either '&' or '.' to form a valid escape sequence");
     }
   }
 

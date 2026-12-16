@@ -951,7 +951,7 @@ class CreateTableIntegrationTest extends AbstractTableIntegrationTestBase {
                   }
                   """,
                   SchemaException.Code.INVALID_CREATE_COLLECTION_OPTIONS,
-                  "'createCollection' command option(s) invalid: Service provider 'invalid_service' is not supported")));
+                  "`createCollection` command option(s) invalid: Service provider 'invalid_service' is not supported")));
 
       // vector type with invalid model name config
       testCases.add(
@@ -983,7 +983,7 @@ class CreateTableIntegrationTest extends AbstractTableIntegrationTestBase {
                   }
                   """,
                   SchemaException.Code.INVALID_CREATE_COLLECTION_OPTIONS,
-                  "'createCollection' command option(s) invalid: Model name 'mistral-embed-invalid' for provider 'mistral' is not supported")));
+                  "`createCollection` command option(s) invalid: Model name 'mistral-embed-invalid' for provider 'mistral' is not supported")));
 
       // vector type with deprecated model
       testCases.add(
@@ -1073,7 +1073,7 @@ class CreateTableIntegrationTest extends AbstractTableIntegrationTestBase {
                     }
                     """,
                   SchemaException.Code.INVALID_CREATE_COLLECTION_OPTIONS,
-                  "'createCollection' command option(s) invalid: The provided dimension value '1536' doesn't match the model's supported dimension value '1024'")));
+                  "`createCollection` command option(s) invalid: The provided dimension value '1536' doesn't match the model's supported dimension value '1024'")));
 
       // unspecified dimension with unspecified vectorize
       testCases.add(
@@ -1095,7 +1095,7 @@ class CreateTableIntegrationTest extends AbstractTableIntegrationTestBase {
                            }
                     """,
                   SchemaException.Code.MISSING_DIMENSION_IN_VECTOR_COLUMN,
-                  "The dimension is required for vector columns if the embedding service is not specified.")));
+                  "The dimension is required for `vector` columns if the embedding service is not specified.")));
 
       // table name is empty
       testCases.add(

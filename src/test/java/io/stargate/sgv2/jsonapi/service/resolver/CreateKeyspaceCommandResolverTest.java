@@ -233,7 +233,7 @@ class CreateKeyspaceCommandResolverTest {
           throwable,
           SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
           "The command attempted to create a Keyspace with a name that is not supported.",
-          "The supported Keyspace names must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
+          "The Keyspace name must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
           "The command used the unsupported Keyspace name: '(null)'.");
     }
 
@@ -255,7 +255,7 @@ class CreateKeyspaceCommandResolverTest {
           throwable,
           SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
           "The command attempted to create a Keyspace with a name that is not supported.",
-          "The supported Keyspace names must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
+          "The Keyspace name must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
           "The command used the unsupported Keyspace name: ''.");
     }
 
@@ -277,7 +277,7 @@ class CreateKeyspaceCommandResolverTest {
           throwable,
           SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
           "The command attempted to create a Keyspace with a name that is not supported.",
-          "The supported Keyspace names must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
+          "The Keyspace name must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
           "The command used the unsupported Keyspace name: ' '.");
     }
 
@@ -301,7 +301,7 @@ class CreateKeyspaceCommandResolverTest {
           throwable,
           SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
           "The command attempted to create a Keyspace with a name that is not supported.",
-          "The supported Keyspace names must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
+          "The Keyspace name must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
           "The command used the unsupported Keyspace name: '%s'.".formatted(name));
     }
 
@@ -323,7 +323,7 @@ class CreateKeyspaceCommandResolverTest {
           throwable,
           SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
           "The command attempted to create a Keyspace with a name that is not supported.",
-          "The supported Keyspace names must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
+          "The Keyspace name must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
           "The command used the unsupported Keyspace name: 'a b'.");
     }
 
@@ -345,7 +345,7 @@ class CreateKeyspaceCommandResolverTest {
           throwable,
           SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
           "The command attempted to create a Keyspace with a name that is not supported.",
-          "The supported Keyspace names must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
+          "The Keyspace name must not be empty, more than 48 characters long, or contain non-alphanumeric-underscore characters.",
           "The command used the unsupported Keyspace name: '!@-'.");
     }
   }
