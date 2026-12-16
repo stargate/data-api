@@ -16,12 +16,6 @@ public record RerankingCredentials(Tenant tenant, String apiKey) {
 
   public RerankingCredentials {
     Objects.requireNonNull(tenant, "tenant must not be null");
-    requireNonBlank(apiKey, "apiKey");
-  }
-
-  @Override
-  public String toString() {
-    // the key is a secret, do not print it
-    return "RerankingCredentials{tenant=%s, apiKey='REDACTED'}".formatted(tenant);
+    requireNonBlank(apiKey, "apiKey must not be null or blank");
   }
 }
