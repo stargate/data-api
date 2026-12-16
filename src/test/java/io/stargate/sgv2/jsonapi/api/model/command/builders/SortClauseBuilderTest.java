@@ -18,8 +18,12 @@ import io.stargate.sgv2.jsonapi.util.Base64Util;
 import io.stargate.sgv2.jsonapi.util.CqlVectorUtil;
 import jakarta.inject.Inject;
 import java.io.IOException;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 @QuarkusTest
 @TestProfile(NoGlobalResourcesTestProfile.Impl.class)
@@ -157,70 +161,46 @@ class SortClauseBuilderTest {
           .containsExactly(new Float[] {0.11f, 0.22f, 0.33f});
     }
 
-    @Test
-    public void vectorSearchEmpty() {
-      String json =
-          """
-        {
-         "$vector" : []
-        }
-        """;
-
+    @ParameterizedTest
+    @MethodSource("invalidVectorAndVectorizeSorts")
+    public void invalidVectorAndVectorizeSort(
+        String json, Class<? extends Throwable> expectedException, String expectedMessage) {
       Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
 
-      assertThat(throwable).isInstanceOf(DocumentException.class);
-      assertThat(throwable.getMessage()).contains("Bad `$vector` value: cannot be an empty array");
+      assertThat(throwable).isInstanceOf(expectedException);
+      assertThat(throwable.getMessage()).contains(expectedMessage);
     }
 
-    @Test
-    public void vectorSearchNonArray() {
-      String json =
-          """
-        {
-         "$vector" : 0.55
-        }
-        """;
-
-      Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
-
-      assertThat(throwable).isInstanceOf(SortException.class);
-      assertThat(throwable.getMessage())
-          .contains(
-              "The value used for the sort expression on path '$vector' is not valid: vector sort expression needs to be Array value, not Number");
-    }
-
-    @Test
-    public void vectorSearchNonArrayObject() {
-      String json =
-          """
-        {
-         "$vector" : {}
-        }
-        """;
-
-      Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
-
-      assertThat(throwable).isInstanceOf(SortException.class);
-      assertThat(throwable.getMessage())
-          .contains(
-              "The value used for the sort expression on path '$vector' is not valid: only binary vector object values are supported for sorting, not value: {}");
-    }
-
-    @Test
-    public void vectorSearchInvalidData() {
-      String json =
-          """
-        {
-         "$vector" : [0.11, "abc", true]
-        }
-        """;
-
-      Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
-
-      assertThat(throwable).isInstanceOf(DocumentException.class);
-      assertThat(throwable.getMessage())
-          .contains(
-              "Bad `$vector` value: needs to be an array containing only numbers but has a String value (\"abc\")");
+    static Stream<Arguments> invalidVectorAndVectorizeSorts() {
+      return Stream.of(
+          Arguments.of(
+              "{\"$vector\":[]}",
+              DocumentException.class,
+              "Bad `$vector` value: cannot be an empty array"),
+          Arguments.of(
+              "{\"$vector\":0.55}",
+              SortException.class,
+              "The value used for the sort expression on path '$vector' is not valid: vector sort expression needs to be Array value, not Number"),
+          Arguments.of(
+              "{\"$vector\":{}}",
+              SortException.class,
+              "The value used for the sort expression on path '$vector' is not valid: only binary vector object values are supported for sorting, not value: {}"),
+          Arguments.of(
+              "{\"$vector\":[0.11,\"abc\",true]}",
+              DocumentException.class,
+              "Bad `$vector` value: needs to be an array containing only numbers but has a String value (\"abc\")"),
+          Arguments.of(
+              "{\"$vectorize\":0.55}",
+              SortException.class,
+              "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String value, not Number"),
+          Arguments.of(
+              "{\"$vectorize\":{}}",
+              SortException.class,
+              "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String value, not Object"),
+          Arguments.of(
+              "{\"$vectorize\":\" \"}",
+              SortException.class,
+              "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String value"));
     }
 
     @Test
@@ -255,57 +235,6 @@ class SortClauseBuilderTest {
       assertThat(sortClause.sortExpressions()).hasSize(1);
       assertThat(sortClause.sortExpressions().get(0).getPath()).isEqualTo("$vectorize");
       assertThat(sortClause.sortExpressions().get(0).getVectorize()).isEqualTo("test data");
-    }
-
-    @Test
-    public void vectorizeSearchNonText() {
-      String json =
-          """
-        {
-         "$vectorize" : 0.55
-        }
-        """;
-
-      Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
-
-      assertThat(throwable).isInstanceOf(SortException.class);
-      assertThat(throwable.getMessage())
-          .contains(
-              "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String value, not Number");
-    }
-
-    @Test
-    public void vectorizeSearchObject() {
-      String json =
-          """
-        {
-         "$vectorize" : {}
-        }
-        """;
-
-      Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
-
-      assertThat(throwable).isInstanceOf(SortException.class);
-      assertThat(throwable.getMessage())
-          .contains(
-              "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String value, not Object");
-    }
-
-    @Test
-    public void vectorizeSearchBlank() {
-      String json =
-          """
-            {
-             "$vectorize" : " "
-            }
-            """;
-
-      Throwable throwable = catchThrowable(() -> deserializeSortClause(json));
-
-      assertThat(throwable).isInstanceOf(SortException.class);
-      assertThat(throwable.getMessage())
-          .contains(
-              "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String value");
     }
 
     @Test
