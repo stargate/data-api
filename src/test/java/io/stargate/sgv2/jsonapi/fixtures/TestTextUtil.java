@@ -1,6 +1,6 @@
 package io.stargate.sgv2.jsonapi.fixtures;
 
-import com.github.javafaker.Faker;
+import net.datafaker.Faker;
 
 /** Helper methods for generating textual data for use in the tests. */
 public class TestTextUtil {
