@@ -82,9 +82,18 @@
 # see https://catalog.redhat.com/en/software/containers/ubi9/openjdk-21-runtime/6501ce769a0d86945c422d5f
 # See https://catalog.redhat.com/en/software/containers/ubi9/openjdk-21/6501cdb5c34ae048c44f7814#overview
 #
-# Last updated: 2026-12-02 / aaron
+# Last updated: 2026-12-16 / eric
 #
-FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:1.24-5.1795165349
+FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:1.24-6
+
+# The 1.24-6 image predates these security fixes. Recheck the list on the next base image update.
+USER root
+RUN microdnf -y --setopt=install_weak_deps=0 update \
+        glibc glibc-common glibc-minimal-langpack \
+        dbus-libs expat glib2 gnupg2 libzstd openssl-libs \
+        python3 python3-libs rpm rpm-libs \
+    && microdnf clean all
+USER 185
 
 ENV LANGUAGE='en_US:en'
 
@@ -95,6 +104,5 @@ COPY --chown=185 target/quarkus-app/app/ /deployments/app/
 COPY --chown=185 target/quarkus-app/quarkus/ /deployments/quarkus/
 
 EXPOSE 8181
-USER 185
 ENV JAVA_APP_JAR="/deployments/quarkus-run.jar"
 
