@@ -346,8 +346,7 @@ class FindAndRerankPlanner {
    *
    * <p>The credentials the user sent for the reranking provider are always used. Without them, the
    * auth token of the request is used only when the provider supports {@link
-   * AuthenticationType#NONE}. The auth token must never go to any other provider, because that is a
-   * service we do not host.
+   * AuthenticationType#NONE}. The auth token must never go to any third-party provider.
    *
    * <p>Throws {@link SchemaException.Code#RERANKING_PROVIDER_AUTHENTICATION_KEY_NOT_PROVIDED} when
    * there is no key to use.
