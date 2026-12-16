@@ -1,11 +1,13 @@
 package io.stargate.sgv2.jsonapi.service.operation;
 
 import io.stargate.sgv2.jsonapi.api.model.command.*;
-import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression;
 import io.stargate.sgv2.jsonapi.service.cqldriver.executor.CqlPagingState;
+import io.stargate.sgv2.jsonapi.service.operation.query.OrderByCqlClause;
+import io.stargate.sgv2.jsonapi.service.operation.tables.TableOrderByANNCqlClause;
 import io.stargate.sgv2.jsonapi.service.operation.tasks.*;
 import io.stargate.sgv2.jsonapi.service.schema.tables.TableBasedSchemaObject;
 import io.stargate.sgv2.jsonapi.service.schema.tables.TableSchemaObject;
+import io.stargate.sgv2.jsonapi.service.shredding.CqlVectorNamedValue;
 import java.util.*;
 
 /**
@@ -16,18 +18,16 @@ public class ReadDBTaskPage<SchemaT extends TableBasedSchemaObject>
     extends DBTaskPage<ReadDBTask<SchemaT>, SchemaT> {
 
   private final CqlPagingState pagingState;
-  private final boolean includeSortVector;
+  // null when the sort vector is not returned
   private final float[] sortVector;
 
   private ReadDBTaskPage(
       TaskGroup<ReadDBTask<SchemaT>, SchemaT> tasks,
       CommandResultBuilder resultBuilder,
       CqlPagingState pagingState,
-      boolean includeSortVector,
       float[] sortVector) {
     super(tasks, resultBuilder);
     this.pagingState = pagingState;
-    this.includeSortVector = includeSortVector;
     this.sortVector = sortVector;
   }
 
@@ -41,7 +41,7 @@ public class ReadDBTaskPage<SchemaT extends TableBasedSchemaObject>
 
     super.buildCommandResult();
 
-    if (includeSortVector && sortVector != null) {
+    if (sortVector != null) {
       resultBuilder.addStatus(CommandStatus.SORT_VECTOR, sortVector);
     }
     pagingState.getPagingStateString().ifPresent(resultBuilder::nextPageState);
@@ -88,8 +88,8 @@ public class ReadDBTaskPage<SchemaT extends TableBasedSchemaObject>
       extends TaskAccumulator<ReadDBTask<SchemaT>, SchemaT> {
 
     private boolean singleResponse = false;
-    private boolean includeSortVector;
-    private float[] sortVector;
+    // null when the sort vector is not returned
+    private CqlVectorNamedValue returnedSortVector = null;
 
     protected Accumulator() {}
 
@@ -98,29 +98,17 @@ public class ReadDBTaskPage<SchemaT extends TableBasedSchemaObject>
       return this;
     }
 
-    private Accumulator<SchemaT> includeSortVector(boolean includeSortVector) {
-      this.includeSortVector = includeSortVector;
-      return this;
-    }
-
-    private Accumulator<SchemaT> sortVector(float[] sortVector) {
-      this.sortVector = sortVector;
-      return this;
-    }
-
+    /**
+     * Returns the vector of the ANN sort in the status when the command asks for it.
+     *
+     * @param orderBy the resolved order by for the command, not the command's sort clause, because
+     *     a vectorize sort only gets its vector when the embedding task runs.
+     */
     public <CmdT extends VectorSortable> Accumulator<SchemaT> mayReturnVector(
-        CommandContext<?> commandContext, CmdT command) {
-      var includeVector = command.includeSortVector().orElse(false);
-      if (includeVector) {
-        var requestedVector =
-            command
-                .vectorSortExpression(commandContext)
-                .map(SortExpression::getVector)
-                .orElse(null);
-        if (requestedVector != null) {
-          this.includeSortVector = true;
-          this.sortVector = requestedVector;
-        }
+        CmdT command, OrderByCqlClause orderBy) {
+      if (command.includeSortVector().orElse(false)
+          && orderBy instanceof TableOrderByANNCqlClause annOrderBy) {
+        returnedSortVector = annOrderBy.sortVector();
       }
       return this;
     }
@@ -150,7 +138,9 @@ public class ReadDBTaskPage<SchemaT extends TableBasedSchemaObject>
               ? CommandResult.singleDocumentBuilder(requestTracing)
               : CommandResult.multiDocumentBuilder(requestTracing);
 
-      return new ReadDBTaskPage<>(tasks, resultBuilder, pagingState, includeSortVector, sortVector);
+      // the tasks have run, so any vectorize sort has been embedded
+      var sortVector = returnedSortVector == null ? null : (float[]) returnedSortVector.value();
+      return new ReadDBTaskPage<>(tasks, resultBuilder, pagingState, sortVector);
     }
   }
 }

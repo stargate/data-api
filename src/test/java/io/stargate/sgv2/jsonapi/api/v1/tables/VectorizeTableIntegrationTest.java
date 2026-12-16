@@ -2,6 +2,7 @@ package io.stargate.sgv2.jsonapi.api.v1.tables;
 
 import static io.stargate.sgv2.jsonapi.api.v1.util.DataApiCommandSenders.assertTableCommand;
 import static io.stargate.sgv2.jsonapi.service.embedding.operation.test.CustomITEmbeddingProvider.SAMPLE_VECTORIZE_CONTENTS;
+import static org.hamcrest.Matchers.contains;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -186,6 +187,33 @@ public class VectorizeTableIntegrationTest extends AbstractTableIntegrationTestB
     commands.add(Arguments.of(CommandName.FIND));
     commands.add(Arguments.of(CommandName.FIND_ONE));
     return commands.stream();
+  }
+
+  @ParameterizedTest
+  @MethodSource("findCommandNames")
+  void vectorizeSortIncludeSortVector(CommandName commandName) {
+    var sort =
+        ImmutableMap.<String, Object>of(
+            VectorizeTableScenario.fieldName(
+                VectorizeTableScenario.INDEXED_VECTOR_COL_WITH_VECTORIZE_DEF_1),
+            SAMPLE_VECTORIZE_CONTENT);
+    Map<String, Object> options =
+        commandName == CommandName.FIND
+            ? ImmutableMap.of("limit", 3, "includeSortVector", true)
+            : ImmutableMap.of("includeSortVector", true);
+
+    // the sort vector is the embedding of the sort text
+    var embedding = CustomITEmbeddingProvider.TEST_DATA_DIMENSION_5.get(SAMPLE_VECTORIZE_CONTENT);
+    var expectedSortVector = new Float[embedding.length];
+    for (int i = 0; i < embedding.length; i++) {
+      expectedSortVector[i] = embedding[i];
+    }
+
+    assertTableCommand(keyspaceName, TABLE_NAME)
+        .templated()
+        .find(commandName, null, null, sort, options)
+        .wasSuccessful()
+        .body("status.sortVector", contains(expectedSortVector));
   }
 
   @ParameterizedTest
