@@ -7,9 +7,19 @@ on:
     branches: [ "main" ]
     paths:
       - .github/workflows/osv-scanner.yaml
+      - .github/scripts/osv_html.py
       - .github/scripts/osv_summary.py
+      - .github/scripts/test_osv_html.py
       - .github/scripts/test_osv_summary.py
+  schedule:
+    # Check for new advisories at 10:17 UTC even when main has no new commits.
+    - cron: '17 10 * * *'
   workflow_dispatch:
+    inputs:
+      image:
+        description: 'Public Data API image on Docker Hub or IBM Container Registry. Leave blank to build from source.'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -20,6 +30,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
+      # Keep both reports even if one architecture has High or Critical findings.
       fail-fast: false
       matrix:
         include:
@@ -36,10 +47,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test the OSV summary
-        run: python3 -B -m unittest discover -s .github/scripts -p test_osv_summary.py
+      - name: Test the OSV reports
+        run: python3 -B -m unittest discover -s .github/scripts
 
+      # Only a manual run can supply an image and skip the build.
       - name: Set up JDK 21
+        if: inputs.image == ''
         uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
@@ -47,9 +60,11 @@ jobs:
           cache: maven
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: inputs.image == ''
 
-      # Build the JVM image directly into an archive. No registry login or push is needed.
+      # Both paths write a Docker archive. OSV scans it without starting a container.
       - name: Build the Data API image
+        if: inputs.image == ''
         env:
           MAVEN_OPTS: '-Xmx4g'
         run: |
@@ -59,6 +74,26 @@ jobs:
             --file src/main/docker/Dockerfile.jvm \
             --output "type=docker,dest=$RUNNER_TEMP/data-api.tar" .
 
+      - name: Pull the published Data API image
+        if: inputs.image != ''
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          # Accept tags and digests from the two public Data API repositories.
+          case "$IMAGE" in
+            stargateio/data-api[:@]*|docker.io/stargateio/data-api[:@]*|\
+            icr.io/cpopen/ibm-ds-mission-control/data-api[:@]*) ;;
+            *)
+              echo "::error::Use a tag or digest for stargateio/data-api or icr.io/cpopen/ibm-ds-mission-control/data-api."
+              exit 1
+              ;;
+          esac
+          platform="linux/${{ matrix.arch }}"
+          docker pull --platform "$platform" "$IMAGE"
+          docker image save --platform "$platform" --output "$RUNNER_TEMP/data-api.tar" "$IMAGE"
+          printf 'Published image **%s**\n\n' "$IMAGE" >> "$GITHUB_STEP_SUMMARY"
+
+      # Update both architecture checksums in the matrix when changing OSV_VERSION.
       - name: Download and verify OSV-Scanner
         env:
           OSV_VERSION: v2.7.1
@@ -70,19 +105,79 @@ jobs:
           echo "${{ matrix.scanner_sha256 }}  osv-scanner" | sha256sum --check
           chmod +x osv-scanner
 
-      # Keep the raw report, advisory IDs and paths out of the public logs and summary.
+      # Keep raw JSON and scanner logs on the runner. Publish advisory details in the HTML.
       - name: Scan the image
+        id: scan
         shell: bash
         run: |
           cd "$RUNNER_TEMP"
-          rc=0
-          ./osv-scanner scan image --archive --offline --download-offline-databases \
-            --all-packages --format=json --output-file=osv.json data-api.tar >osv.log 2>&1 || rc=$?
-          # OSV exits 1 for any match. The summary checks severity before failing the job.
-          if [ "$rc" -gt 1 ]; then
-            echo "::error::OSV-Scanner failed with exit code $rc."
-            exit "$rc"
-          fi
+          scan_image() {
+            local rc=0
+            ./osv-scanner scan image --archive --offline "$@" data-api.tar >>osv.log 2>&1 || rc=$?
+            # OSV exits 1 for any match. The summary checks severity after the upload.
+            if [ "$rc" -gt 1 ]; then
+              echo "::error::OSV-Scanner failed with exit code $rc."
+              exit "$rc"
+            fi
+          }
 
+          # Reuse the same archive and advisory databases for both formats.
+          scan_image --download-offline-databases --all-packages --format=json --output-file=osv.json
+          scan_image --format=html --output-file=osv.html
+          python3 "$GITHUB_WORKSPACE/.github/scripts/osv_html.py" osv.html \
+            < osv.json > "osv-linux-${{ matrix.arch }}.html"
+
+      # Upload the single HTML file before High or Critical findings can fail the job.
+      - name: Upload the HTML report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/osv-linux-${{ matrix.arch }}.html
+          archive: false
+          if-no-files-found: error
+
+      - name: Summarize findings and check severity
+        if: ${{ !cancelled() && steps.scan.outcome == 'success' }}
+        shell: bash
+        run: |
           python3 "$GITHUB_WORKSPACE/.github/scripts/osv_summary.py" "${{ matrix.arch }}" \
-            < osv.json | tee -a "$GITHUB_STEP_SUMMARY"
+            < "$RUNNER_TEMP/osv.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Keep write access out of the build. This job only reads the two HTML files.
+  publish-pr-reports:
+    name: Publish OSV reports on the pull request
+    needs: scan
+    # Publish even when findings fail the scan. Fork and Dependabot runs have read-only tokens.
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: osv-linux-*.html
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Attach the reports to the scanned commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          status=0
+          for report in osv-linux-amd64.html osv-linux-arm64.html; do
+            if [ ! -s "$report" ]; then
+              echo "::error::Missing $report"
+              status=1
+              continue
+            fi
+            gh api --method PUT --silent \
+              -H 'X-GitHub-Api-Version: 2026-03-10' \
+              "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/artifacts/$report" \
+              -f type=embedded_html -f "commit_oid=$PR_HEAD" -F "body=@$report" || status=1
+          done
+          exit "$status"

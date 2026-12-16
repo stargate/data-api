@@ -189,9 +189,15 @@ If you want to learn more about building container images, please consult [Conta
 
 ### Scanning the JVM image
 
-To scan `main` without publishing an image, select **Actions → OSV Image Scan → Run workflow** and choose `main`.
-The [workflow](.github/workflows/osv-scanner.yaml) also runs on pushes to `main` and on pull requests against `main` that change the workflow, its summary script or its tests.
-It builds temporary amd64 and arm64 images. Each job summary lists packages with matches first. Expand **Packages without matches** to see the rest.
+Select **Actions → OSV Image Scan → Run workflow** and choose a branch. Leave `image` blank to build from that branch without publishing anything. To scan a release, enter a full image reference such as `stargateio/data-api:v1.0.58` or `icr.io/cpopen/ibm-ds-mission-control/data-api:v1.0.58`. The tag or digest must include both linux/amd64 and linux/arm64.
+
+The [workflow](.github/workflows/osv-scanner.yaml) builds and scans `main` daily at 10:17 UTC and on every push to `main`. It also runs on pull requests against `main` that change the workflow, either report script or their tests.
+
+Download `osv-linux-amd64.html` or `osv-linux-arm64.html` from **Artifacts** on the workflow run. Each file opens offline in a browser and includes the advisory IDs, package paths and image layers. The reports remain available when findings fail the job.
+
+For pull requests from this repository, open the PR’s **Artifacts** tab to view both reports for the scanned commit. You may need to enable [Pull Request Artifacts](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/adding-artifacts-to-a-pull-request) in GitHub’s feature preview settings. Fork and Dependabot runs provide the workflow downloads only.
+
+Each architecture has its own job summary. It lists packages with matches first. Expand **Packages without matches** to see the rest.
 Each row combines all installed versions of a package in one ecosystem. Entries count how many times the scanner found it. An advisory can match several packages, so the row counts can add up to more than the ecosystem total.
 The job fails if any advisory group has a High (CVSS 7.0 to 8.9) or Critical (9.0 or higher) score. Lower and unscored findings still appear in the totals. The job also fails if the scan fails or misses the Java or Red Hat package inventory.
 
