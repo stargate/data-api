@@ -344,9 +344,10 @@ class FindAndRerankPlanner {
   /**
    * Resolves the credentials to call the reranking service with.
    *
-   * <p>The key the user sent for the reranking provider is always used. Without it, the auth token
-   * of the request is used only when the provider supports {@link AuthenticationType#NONE}. The
-   * auth token must never go to any other provider, because that is a service we do not host.
+   * <p>The credentials the user sent for the reranking provider are always used. Without them, the
+   * auth token of the request is used only when the provider supports {@link
+   * AuthenticationType#NONE}. The auth token must never go to any other provider, because that is a
+   * service we do not host.
    *
    * <p>Throws {@link SchemaException.Code#RERANKING_PROVIDER_AUTHENTICATION_KEY_NOT_PROVIDED} when
    * there is no key to use.
@@ -360,9 +361,9 @@ class FindAndRerankPlanner {
       CommandContext<CollectionSchemaObject> commandContext) {
 
     var requestContext = commandContext.requestContext();
-    var rerankingApiKey = requestContext.rerankingApiKey();
-    if (rerankingApiKey.isPresent()) {
-      return new RerankingCredentials(requestContext.tenant(), rerankingApiKey.get());
+    var userCredentials = requestContext.getRerankingCredentials();
+    if (userCredentials.isPresent()) {
+      return userCredentials.get();
     }
 
     var providerConfig =

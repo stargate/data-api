@@ -19,29 +19,31 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-/** Tests for how {@link RequestContext} reads the key for the reranking provider. */
+/** Tests for how {@link RequestContext} reads the credentials for the reranking provider. */
 class RequestContextTest {
 
   private static final TestConstants TEST_CONSTANTS = new TestConstants();
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("constructors")
-  void readsRerankingApiKeyFromHeader(
+  void readsRerankingCredentialsFromHeader(
       String description, Function<RoutingContext, RequestContext> constructor) {
     var requestContext = constructor.apply(routingContext("user-key"));
 
-    assertThat(requestContext.rerankingApiKey()).as(description).contains("user-key");
+    assertThat(requestContext.getRerankingCredentials())
+        .as(description)
+        .contains(new RerankingCredentials(TEST_CONSTANTS.TENANT, "user-key"));
   }
 
   /** The request has an auth token, so this fails if the auth token is used as the key. */
   @ParameterizedTest(name = "{0}, header=''{2}''")
   @MethodSource("constructorsAndMissingKeys")
-  void hasNoRerankingApiKeyWithoutHeader(
+  void hasNoRerankingCredentialsWithoutHeader(
       String description, Function<RoutingContext, RequestContext> constructor, String header) {
     var requestContext = constructor.apply(routingContext(header));
 
     assertThat(requestContext.authToken()).as(description).isEqualTo(TEST_CONSTANTS.AUTH_TOKEN);
-    assertThat(requestContext.rerankingApiKey()).as(description).isEmpty();
+    assertThat(requestContext.getRerankingCredentials()).as(description).isEmpty();
   }
 
   static Stream<Arguments> constructorsAndMissingKeys() {

@@ -49,8 +49,8 @@ public class RequestContext implements LoggingMDCContext {
   private final HttpHeaderAccess httpHeaders;
 
   private final EmbeddingCredentials embeddingCredentials;
-  // null when the request does not have a key for the reranking provider
-  private final String rerankingApiKey;
+  // null when the user did not send credentials for the reranking provider
+  private final RerankingCredentials rerankingCredentials;
 
   // created on demand, otherwise we need to read from config too early when
   // or we create things that are normally not needed for a request.
@@ -70,7 +70,7 @@ public class RequestContext implements LoggingMDCContext {
     this.userAgent = userAgent;
     this.tenant = tenant;
     this.embeddingCredentials = null;
-    this.rerankingApiKey = null;
+    this.rerankingCredentials = null;
     this.httpHeaders = null;
   }
 
@@ -100,8 +100,10 @@ public class RequestContext implements LoggingMDCContext {
     this.embeddingCredentials =
         embeddingCredentialsResolver.get().resolveEmbeddingCredentials(tenant, routingContext);
 
-    this.rerankingApiKey =
-        HeaderBasedRerankingKeyResolver.resolveRerankingKey(routingContext).orElse(null);
+    this.rerankingCredentials =
+        HeaderBasedRerankingKeyResolver.resolveRerankingKey(routingContext)
+            .map(apiKey -> new RerankingCredentials(tenant, apiKey))
+            .orElse(null);
   }
 
   @Inject
@@ -123,8 +125,10 @@ public class RequestContext implements LoggingMDCContext {
     this.embeddingCredentials =
         embeddingCredentialsResolver.get().resolveEmbeddingCredentials(tenant, routingContext);
 
-    this.rerankingApiKey =
-        HeaderBasedRerankingKeyResolver.resolveRerankingKey(routingContext).orElse(null);
+    this.rerankingCredentials =
+        HeaderBasedRerankingKeyResolver.resolveRerankingKey(routingContext)
+            .map(apiKey -> new RerankingCredentials(tenant, apiKey))
+            .orElse(null);
   }
 
   private static String generateRequestId() {
@@ -163,12 +167,13 @@ public class RequestContext implements LoggingMDCContext {
   }
 
   /**
-   * The key the user sent for the reranking provider, see {@link HeaderBasedRerankingKeyResolver}.
+   * The credentials the user sent for the reranking provider, see {@link
+   * HeaderBasedRerankingKeyResolver}.
    *
-   * <p>It is empty when the user did not send one. It is never the {@link #authToken()}.
+   * <p>It is empty when the user did not send them. It never has the {@link #authToken()}.
    */
-  public Optional<String> rerankingApiKey() {
-    return Optional.ofNullable(rerankingApiKey);
+  public Optional<RerankingCredentials> getRerankingCredentials() {
+    return Optional.ofNullable(rerankingCredentials);
   }
 
   public HttpHeaderAccess getHttpHeaders() {

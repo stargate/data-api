@@ -688,17 +688,17 @@ class FindAndRerankPlannerTest {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("authenticationTypes")
-  void usesKeyOfUserForAnyProvider(
+  void usesCredentialsOfUserForAnyProvider(
       String description, Map<AuthenticationType, AuthenticationConfig> supportedAuthentications)
       throws Exception {
+    var userCredentials = new RerankingCredentials(TEST_CONSTANTS.TENANT, "user-key");
     var commandContext = commandContext(supportedAuthentications);
-    when(commandContext.requestContext().rerankingApiKey()).thenReturn(Optional.of("user-key"));
+    when(commandContext.requestContext().getRerankingCredentials())
+        .thenReturn(Optional.of(userCredentials));
 
     var plan = FindAndRerankPlanner.plan(command(VECTOR_SORT, RERANK_OPTIONS), commandContext);
 
-    assertThat(plan.rerankStep().rerankingCredentials())
-        .as(description)
-        .isEqualTo(new RerankingCredentials(TEST_CONSTANTS.TENANT, "user-key"));
+    assertThat(plan.rerankStep().rerankingCredentials()).as(description).isEqualTo(userCredentials);
   }
 
   static Stream<Arguments> authenticationTypes() {
