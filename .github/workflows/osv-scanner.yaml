@@ -24,11 +24,12 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: ubuntu-24.04
-            sha256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+            runner: ubuntu-latest
+            scanner_sha256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
           - arch: arm64
+            # GitHub only offers versioned Ubuntu labels for native ARM runners.
             runner: ubuntu-24.04-arm
-            sha256: 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81
+            scanner_sha256: 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81
 
     steps:
       - uses: actions/checkout@v7
@@ -66,7 +67,7 @@ jobs:
           curl --fail --silent --show-error --retry 3 --location --proto '=https' --proto-redir '=https' \
             "https://github.com/google/osv-scanner/releases/download/$OSV_VERSION/osv-scanner_linux_${{ matrix.arch }}" \
             -o osv-scanner
-          echo "${{ matrix.sha256 }}  osv-scanner" | sha256sum --check
+          echo "${{ matrix.scanner_sha256 }}  osv-scanner" | sha256sum --check
           chmod +x osv-scanner
 
       # Keep the raw report, advisory IDs and paths out of the public logs and summary.
@@ -77,7 +78,7 @@ jobs:
           rc=0
           ./osv-scanner scan image --archive --offline --download-offline-databases \
             --all-packages --format=json --output-file=osv.json data-api.tar >osv.log 2>&1 || rc=$?
-          # Exit 1 means the scan completed with findings. Other nonzero codes are failures.
+          # OSV exits 1 for any match. The summary checks severity before failing the job.
           if [ "$rc" -gt 1 ]; then
             echo "::error::OSV-Scanner failed with exit code $rc."
             exit "$rc"

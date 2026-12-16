@@ -19,8 +19,9 @@ class SummaryTest(unittest.TestCase):
             entry("Red Hat", "lib", "1", ["C"]),
             entry("Red Hat", "other", "3", ["C"]),
         ]
-        text = summary({"results": [{"packages": packages}]}, "amd64")
-        self.assertIn("| Red Hat | 4 | 2 |", text)
+        text, failed = summary({"results": [{"packages": packages}]}, "amd64")
+        self.assertFalse(failed)
+        self.assertIn("| Red Hat | 4 | 2 | 0 | 0 |", text)
         self.assertEqual(text.count("| lib | Red Hat |"), 1)
         self.assertIn("| lib | Red Hat | 1, 2 | 3 | 2 |", text)
         self.assertIn("| other | Red Hat | 3 | 1 | 1 |", text)
@@ -34,7 +35,8 @@ class SummaryTest(unittest.TestCase):
             for name in ("one", "two")
         ]
         results.append({"packages": [entry("Red Hat", "rpm", "1")]})
-        text = summary({"results": results}, "arm64")
+        text, failed = summary({"results": results}, "arm64")
+        self.assertFalse(failed)
         self.assertIn("Packages without matches (3)", text)
         self.assertIn("one.jar", text)
         self.assertIn("two.jar", text)
@@ -46,9 +48,42 @@ class SummaryTest(unittest.TestCase):
             entry("Maven", "a|b\n::warning::", "<tag>", ["GHSA-private"]),
             entry("Red Hat", "rpm", "1"),
         ]
-        text = summary({"results": [{"packages": packages}]}, "arm64")
+        text, _ = summary({"results": [{"packages": packages}]}, "arm64")
         for unsafe in ("GHSA-private", "a|b", "\n::warning::", "<tag>"):
             self.assertNotIn(unsafe, text)
+
+    def test_only_high_and_critical_scores_fail_the_scan(self):
+        for score, critical, high in [
+            ("", 0, 0),
+            ("3.9", 0, 0),
+            ("6.9", 0, 0),
+            ("7.0", 0, 1),
+            ("8.9", 0, 1),
+            ("9.0", 1, 0),
+            ("10.0", 1, 0),
+        ]:
+            with self.subTest(score=score):
+                lib = entry("Maven", "lib", "1", ["GHSA-private"])
+                lib["groups"][0]["max_severity"] = score
+                packages = [lib, entry("Red Hat", "rpm", "1")]
+                text, failed = summary({"results": [{"packages": packages}]}, "amd64")
+                self.assertEqual(failed, bool(critical or high))
+                self.assertIn(f"| Maven | 1 | 1 | {critical} | {high} |", text)
+                self.assertIn(f"| lib | Maven | 1 | 1 | 1 | {critical} | {high} |", text)
+                self.assertNotIn("GHSA-private", text)
+
+    def test_counts_a_repeated_group_once_at_its_highest_score(self):
+        first = entry("Red Hat", "lib", "1", ["A", "B"], ["C"])
+        first["groups"][0]["max_severity"] = "9.1"
+        first["groups"][1]["max_severity"] = "7.0"
+        second = entry("Red Hat", "other", "2", ["B", "A"])
+        second["groups"][0]["max_severity"] = "7.5"
+        packages = [entry("Maven", "lib", "1"), first, second]
+        text, failed = summary({"results": [{"packages": packages}]}, "arm64")
+        self.assertTrue(failed)
+        self.assertIn("| Red Hat | 2 | 2 | 1 | 1 |", text)
+        self.assertIn("| lib | Red Hat | 1 | 1 | 2 | 1 | 1 |", text)
+        self.assertIn("| other | Red Hat | 2 | 1 | 1 | 0 | 1 |", text)
 
     def test_rejects_incomplete_inventories(self):
         for ecosystem in ("Maven", "Red Hat"):

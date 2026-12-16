@@ -12,9 +12,17 @@ def cell(value):
     return re.sub(r"[^a-zA-Z0-9 .:+_-]", lambda m: f"&#{ord(m[0])};", value)
 
 
-def group_count(entries):
+def group_counts(entries):
     # OSV can list the same group under several packages or in a different ID order.
-    return len({tuple(sorted(g["ids"])) for p in entries for g in p.get("groups", [])})
+    scores = defaultdict(float)
+    for entry in entries:
+        for group in entry.get("groups", []):
+            ids = tuple(sorted(group["ids"]))
+            score = float(group.get("max_severity") or 0)
+            scores[ids] = max(scores[ids], score)
+    critical = sum(score >= 9.0 for score in scores.values())
+    high = sum(7.0 <= score < 9.0 for score in scores.values())
+    return len(scores), critical, high
 
 
 def summary(report, arch):
@@ -37,41 +45,56 @@ def summary(report, arch):
     lines = [
         f"### OSV-Scanner (linux/{arch})",
         "",
-        "| Ecosystem | Scan entries | Distinct advisory groups |",
-        "| --- | ---: | ---: |",
+        "| Ecosystem | Scan entries | Distinct advisory groups | Critical | High |",
+        "| --- | ---: | ---: | ---: | ---: |",
     ]
+    failed = False
     for ecosystem, entries in sorted(ecosystems.items()):
-        lines.append(f"| {cell(ecosystem)} | {len(entries)} | {group_count(entries)} |")
+        count, critical, high = group_counts(entries)
+        if critical or high:
+            failed = True
+        lines.append(f"| {cell(ecosystem)} | {len(entries)} | {count} | {critical} | {high} |")
 
     lines += [
         "",
+        "**Failed on Critical or High findings (CVSS 7.0 or higher).**"
+        if failed
+        else "No Critical or High findings.",
+        "",
         "An advisory can match several packages. Red Hat matches can include other products and releases.",
-        "Findings are informational.",
         "",
     ]
     rows = []
     for (ecosystem, name), entries in packages.items():
         versions = sorted({p["package"]["version"] for p in entries})
-        rows.append((group_count(entries), ecosystem, name, versions, len(entries)))
+        installed = ", ".join(map(cell, versions))
+        count, critical, high = group_counts(entries)
+        row = (
+            f"| {cell(name)} | {cell(ecosystem)} | {installed} | {len(entries)} |"
+            f" {count} | {critical} | {high} |"
+        )
+        rows.append((count, ecosystem, name, row))
     rows.sort(key=lambda row: (-row[0], row[1], row[2]))
 
     for matched, label in [(True, "Packages with matches"), (False, "Packages without matches")]:
-        section = [row for row in rows if bool(row[0]) == matched]
+        section = [row for count, _, _, row in rows if bool(count) == matched]
         if not section:
             continue
         lines += [
             "<details open>" if matched else "<details>",
             f"<summary>{label} ({len(section)})</summary>",
             "",
-            "| Package | Ecosystem | Installed versions | Entries | Advisory groups |",
-            "| --- | --- | --- | ---: | ---: |",
+            "| Package | Ecosystem | Installed versions | Entries | Advisory groups | Critical | High |",
+            "| --- | --- | --- | ---: | ---: | ---: | ---: |",
+            *section,
+            "",
+            "</details>",
+            "",
         ]
-        for count, ecosystem, name, versions, entries in section:
-            installed = ", ".join(map(cell, versions))
-            lines.append(f"| {cell(name)} | {cell(ecosystem)} | {installed} | {entries} | {count} |")
-        lines += ["", "</details>", ""]
-    return "\n".join(lines)
+    return "\n".join(lines), failed
 
 
 if __name__ == "__main__":
-    print(summary(json.load(sys.stdin), sys.argv[1]))
+    text, failed = summary(json.load(sys.stdin), sys.argv[1])
+    print(text)
+    sys.exit(int(failed))

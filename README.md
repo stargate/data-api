@@ -193,7 +193,7 @@ To scan `main` without publishing an image, select **Actions → OSV Image Scan 
 The [workflow](.github/workflows/osv-scanner.yaml) also runs on pushes to `main` and on pull requests against `main` that change the workflow, its summary script or its tests.
 It builds temporary amd64 and arm64 images. Each job summary lists packages with matches first. Expand **Packages without matches** to see the rest.
 Each row combines all installed versions of a package in one ecosystem. Entries count how many times the scanner found it. An advisory can match several packages, so the row counts can add up to more than the ecosystem total.
-Findings are informational. The job fails if the scan fails or misses the Java or Red Hat package inventory.
+The job fails if any advisory group has a High (CVSS 7.0 to 8.9) or Critical (9.0 or higher) score. Lower and unscored findings still appear in the totals. The job also fails if the scan fails or misses the Java or Red Hat package inventory.
 
 For details on your platform, install [OSV-Scanner](https://google.github.io/osv-scanner/installation/) and run these commands with Docker Buildx.
 
@@ -204,7 +204,7 @@ osv-scanner scan image --archive --offline --download-offline-databases \
   --format=html --output-file=target/osv.html target/data-api.tar
 ```
 
-OSV-Scanner downloads advisory databases and matches packages locally. Exit code 1 means it found matches.
+OSV-Scanner downloads advisory databases and matches packages locally. The local command exits with code 1 for a match at any severity.
 Open `target/osv.html` to review them. Check the affected product and release before acting on a Red Hat advisory.
 
 ## Quarkus Extensions
