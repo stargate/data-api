@@ -17,6 +17,7 @@ Specifications and design documents for this service are defined in the [docs](d
     * [Packaging and running the application](#packaging-and-running-the-application)
     * [Creating a native executable](#creating-a-native-executable)
     * [Creating a docker image](#creating-a-docker-image)
+    * [Scanning the JVM image](#scanning-the-jvm-image)
 * [Quarkus Extensions](#quarkus-extensions)
 
 ## Quick Start
@@ -185,6 +186,34 @@ You can create a JVM-based Docker image (`stargateio/jsonapi-profiling`) with ad
 ```
 
 If you want to learn more about building container images, please consult [Container images](https://quarkus.io/guides/container-image).
+
+### Scanning the JVM image
+
+Select **Actions → OSV Image Scan → Run workflow** and choose a branch. Leave `image` blank to build from that branch without publishing anything. To scan a release, enter a full image reference such as `stargateio/data-api:v1.0.58` or `icr.io/cpopen/ibm-ds-mission-control/data-api:v1.0.58`. The tag or digest must include both linux/amd64 and linux/arm64.
+
+The [workflow](.github/workflows/osv-scanner.yaml) builds and scans `main` daily at 10:17 UTC and on every push to `main`. It also runs on pull requests against `main` that change the workflow, its scripts or their tests.
+
+Download `osv-linux-amd64.html` or `osv-linux-arm64.html` from **Artifacts** on the workflow run. Each file opens offline in a browser and includes the advisory IDs, package paths and image layers. The reports remain available when findings fail the job.
+
+For pull requests from this repository, open the PR’s **Artifacts** tab to see only new findings, resolved findings and changes in CVSS scores. Each architecture compares the proposed merge with the PR’s base commit on `main` using the same advisory databases. A finding stays open across version upgrades if the same advisory group still matches the package in that ecosystem.
+
+You may need to enable [Pull Request Artifacts](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/adding-artifacts-to-a-pull-request) in GitHub’s feature preview settings. Fork and Dependabot runs provide the workflow downloads only.
+
+Each architecture has its own job summary. It lists packages with matches first. Expand **Packages without matches** to see the rest.
+Each row combines all installed versions of a package in one ecosystem. Entries count how many times the scanner found it. An advisory can match several packages, so the row counts can add up to more than the ecosystem total.
+The job fails if any advisory group has a High (CVSS 7.0 to 8.9) or Critical (9.0 or higher) score. Lower and unscored findings still appear in the totals. The job also fails if the scan fails or misses the Java or Red Hat package inventory.
+
+For details on your platform, install [OSV-Scanner](https://google.github.io/osv-scanner/installation/) and run these commands with Docker Buildx.
+
+```shell
+./mvnw -B -ntp clean package -DskipTests -Dquarkus.container-image.build=false -Dquarkus.container-image.push=false
+docker buildx build -f src/main/docker/Dockerfile.jvm --output type=docker,dest=target/data-api.tar .
+osv-scanner scan image --archive --offline --download-offline-databases \
+  --format=html --output-file=target/osv.html target/data-api.tar
+```
+
+OSV-Scanner downloads advisory databases and matches packages locally. The local command exits with code 1 for a match at any severity.
+Open `target/osv.html` to review them. Check the affected product and release before acting on a Red Hat advisory.
 
 ## Quarkus Extensions
 
