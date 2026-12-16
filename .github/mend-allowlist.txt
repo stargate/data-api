@@ -1,0 +1,8 @@
+# Reviewed exceptions for the IBM Mend SCA scan (.github/workflows/ibm-mend.yaml).
+# One CVE ID per line, as the first word; the rest of the line and lines starting with # are ignored.
+# Listed CVEs do not fail the build, so give the reason and the date, and remove the entry once fixed.
+
+# 16-Dec-2026: handlebars 4.3.1 path traversal in FileTemplateLoader. Test scope only, through
+# WireMock 3.x, which needs handlebars 4.3.x (4.4+ removed classes it uses) and never uses
+# FileTemplateLoader. Not part of the shipped application. Remove when moving to WireMock 4.
+CVE-2026-55760

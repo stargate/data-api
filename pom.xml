@@ -13,7 +13,10 @@
     <!-- 01-Dec-2026, eric: Updated to latest 3.40 platform release [data-api#2691] -->
     <quarkus.platform.version>3.40.1.2</quarkus.platform.version>
     <!-- miscellaneous -->
-    <wiremock.version>3.4.2</wiremock.version>
+    <!-- 16-Dec-2026: WireMock 3.13.3 on Jetty 12 (wiremock-jetty12), since Jetty 11 is EOL and
+       has unfixed CVEs on Maven Central
+      -->
+    <wiremock.version>3.13.3</wiremock.version>
     <!-- 17-Oct-2025, tatu: Although quarkus-bom provides for Mockito version,
        matching property is NOT available when we import it (instead of using as parent pom.
        But we need version for "maven-surefire-plugin" config! So we have no choice
@@ -75,6 +78,15 @@
       <!-- 14-Oct-2025, tatu: No more jackson-bom; we rely on Quarkus
            to select compatible and recent Jackson version
         -->
+      <!-- 16-Dec-2026: Override Guava from Quarkus BOM 3.40.1.2 (33.6.0-jre) to address CVE-2026-102554.
+           Quarkus 3.40.2 brings the same version, so drop this once we're on it.
+           Must stay above the Quarkus BOM import, since the first declaration wins.
+        -->
+      <dependency>
+        <groupId>com.google.guava</groupId>
+        <artifactId>guava</artifactId>
+        <version>33.7.2-jre</version>
+      </dependency>
       <!-- Use Quarkus BOM for version alignment -->
       <dependency>
         <groupId>${quarkus.platform.group-id}</groupId>
@@ -288,9 +300,12 @@
     </dependency>
     <!-- Test dependencies -->
     <dependency>
-      <groupId>com.github.javafaker</groupId>
-      <artifactId>javafaker</artifactId>
-      <version>1.0.2</version>
+      <!-- 16-Dec-2026: datafaker replaces the unmaintained javafaker, which brought in
+           SnakeYAML 1.23 (CVE-2022-1471 and others)
+        -->
+      <groupId>net.datafaker</groupId>
+      <artifactId>datafaker</artifactId>
+      <version>3.0.0</version>
       <scope>test</scope>
     </dependency>
     <dependency>
@@ -353,7 +368,7 @@
     </dependency>
     <dependency>
       <groupId>org.wiremock</groupId>
-      <artifactId>wiremock</artifactId>
+      <artifactId>wiremock-jetty12</artifactId>
       <scope>test</scope>
       <version>${wiremock.version}</version>
     </dependency>
