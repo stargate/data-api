@@ -1,5 +1,6 @@
 package io.stargate.sgv2.jsonapi;
 
+import static io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfig.RerankingProviderConfig.ModelConfig.RequestProperties.TruncateOption.NONE;
 import static io.stargate.sgv2.jsonapi.util.CqlIdentifierUtil.cqlIdentifierFromUserInput;
 import static io.stargate.sgv2.jsonapi.util.CqlIdentifierUtil.cqlIdentifierToCQL;
 import static org.mockito.Mockito.mock;
@@ -497,7 +498,7 @@ public class TestConstants {
         false,
         "https://example.com/rerank",
         new RerankingProvidersConfigImpl.RerankingProviderConfigImpl.ModelConfigImpl
-            .RequestPropertiesImpl(3, 10, 100, 100, 0.5, 10));
+            .RequestPropertiesImpl(3, 10, 100, 100, 0.5, 10, NONE));
   }
 
   // ====================================================
