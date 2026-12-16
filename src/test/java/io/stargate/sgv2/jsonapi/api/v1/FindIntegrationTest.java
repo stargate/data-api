@@ -137,7 +137,7 @@ public class FindIntegrationTest extends AbstractCollectionIntegrationTestBase {
           .body(
               "errors[0].message",
               containsString(
-                  "The command tried to use a Keyspace that does not exist in the Database"))
+                  "The command tried to use a keyspace that does not exist in the database"))
           .body("errors[0].errorCode", is(SchemaException.Code.UNKNOWN_KEYSPACE.name()));
     }
 
@@ -160,7 +160,7 @@ public class FindIntegrationTest extends AbstractCollectionIntegrationTestBase {
           .body(
               "errors[0].message",
               containsString(
-                  "Sort clause used by command not valid.\nProblem: 'pageState' is not supported with non-empty sort clause"));
+                  "The sort clause used by the command is not valid.\nProblem: 'pageState' is not supported with non-empty sort clause"));
     }
 
     @Test
@@ -1061,7 +1061,7 @@ public class FindIntegrationTest extends AbstractCollectionIntegrationTestBase {
           .body(
               "errors[0].message",
               containsString(
-                  "Filter has 65 fields, exceeds maximum allowed ("
+                  "Filter has 65 fields, which exceeds the maximum allowed ("
                       + OperationsConfig.DEFAULT_MAX_FILTER_SIZE
                       + ")"));
     }

@@ -247,7 +247,7 @@ public class FindAndRerankCollectionIntegrationTest extends AbstractCollectionIn
         .body(
             "errors[0].message",
             containsString(
-                "findAndRerank command is missing the text to use as the query with the reranking"));
+                "The `findAndRerank` command is missing the text to use as the query with the reranking model."));
   }
 
   /** Every kind of sort can run on it: vectorize, lexical and reranking are all enabled. */

@@ -279,7 +279,7 @@ class FindCollectionsIntegrationTest extends AbstractKeyspaceIntegrationTestBase
           .body(
               "errors[0].message",
               containsString(
-                  "The command tried to use a Keyspace that does not exist in the Database"));
+                  "The command tried to use a keyspace that does not exist in the database"));
     }
 
     @Test

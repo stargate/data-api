@@ -120,7 +120,7 @@ public class UdtCqlUnsupportedIntegrationTest extends AbstractTableIntegrationTe
         .hasSingleApiError(
             ProjectionException.Code.UNSUPPORTED_COLUMN_TYPES,
             ProjectionException.class,
-            "The command included the following columns cannot be read: col_for_type_udtWithUdtField(UNSUPPORTED).");
+            "The command included the following columns that cannot be read: col_for_type_udtWithUdtField(UNSUPPORTED).");
 
     var insertDoc =
         """
@@ -168,7 +168,7 @@ public class UdtCqlUnsupportedIntegrationTest extends AbstractTableIntegrationTe
         .hasSingleApiError(
             ProjectionException.Code.UNSUPPORTED_COLUMN_TYPES,
             ProjectionException.class,
-            "The command included the following columns cannot be read: col_for_type_udtWithListField(UNSUPPORTED).");
+            "The command included the following columns that cannot be read: col_for_type_udtWithListField(UNSUPPORTED).");
 
     var insertDoc =
         """
@@ -212,7 +212,7 @@ public class UdtCqlUnsupportedIntegrationTest extends AbstractTableIntegrationTe
         .hasSingleApiError(
             ProjectionException.Code.UNSUPPORTED_COLUMN_TYPES,
             ProjectionException.class,
-            "The command included the following columns cannot be read: col_for_type_udtWithSetField(UNSUPPORTED).");
+            "The command included the following columns that cannot be read: col_for_type_udtWithSetField(UNSUPPORTED).");
 
     var insertDoc =
         """
@@ -256,7 +256,7 @@ public class UdtCqlUnsupportedIntegrationTest extends AbstractTableIntegrationTe
         .hasSingleApiError(
             ProjectionException.Code.UNSUPPORTED_COLUMN_TYPES,
             ProjectionException.class,
-            "The command included the following columns cannot be read: col_for_type_udtWithMapField(UNSUPPORTED).");
+            "The command included the following columns that cannot be read: col_for_type_udtWithMapField(UNSUPPORTED).");
 
     var insertDoc =
         """
@@ -301,7 +301,7 @@ public class UdtCqlUnsupportedIntegrationTest extends AbstractTableIntegrationTe
         .hasSingleApiError(
             ProjectionException.Code.UNSUPPORTED_COLUMN_TYPES,
             ProjectionException.class,
-            "The command included the following columns cannot be read: col_for_type_udtWithVectorField(UNSUPPORTED).");
+            "The command included the following columns that cannot be read: col_for_type_udtWithVectorField(UNSUPPORTED).");
 
     var insertDoc =
         """

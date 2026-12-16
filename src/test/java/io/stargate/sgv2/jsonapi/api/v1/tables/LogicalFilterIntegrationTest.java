@@ -160,7 +160,7 @@ public class LogicalFilterIntegrationTest extends AbstractTableIntegrationTestBa
         .hasWarning(
             0,
             WarningException.Code.NOT_EQUALS_UNSUPPORTED_BY_INDEXING,
-            "The filter uses $ne (not equals) on columns that, while indexed, are still inefficient to filter on using not equals.")
+            "The filter uses `$ne` (not equals) on columns that, while indexed, are still inefficient to filter on using `$ne`.")
         .hasNoErrors();
   }
 }

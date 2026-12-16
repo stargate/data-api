@@ -57,7 +57,7 @@ public class AnnSortTableIntegrationTest extends AbstractTableIntegrationTestBas
         .hasSingleApiError(
             SortException.Code.CANNOT_VECTOR_SORT_NON_INDEXED_VECTOR_COLUMNS,
             SortException.class,
-            "And has indexes on the vector columns: %s.\nThe command attempted to sort vector columns: %s"
+            "And has indexes on the `vector` columns: %s.\nThe command attempted to sort `vector` columns: %s."
                 .formatted(
                     SCENARIO.fieldName(VectorDimension5TableScenario.INDEXED_VECTOR_COL),
                     SCENARIO.fieldName(VectorDimension5TableScenario.UNINDEXED_VECTOR_COL)));
@@ -227,7 +227,7 @@ public class AnnSortTableIntegrationTest extends AbstractTableIntegrationTestBas
             SortException.Code.CANNOT_VECTOR_SORT_WITH_LIMIT_EXCEEDS_MAX,
             SortException.class,
             "Vector sorting is limited to a maximum of 1000 rows.",
-            "The command attempted to sort the vector column: %s with a limit of %s."
+            "The command attempted to sort the `vector` column: %s with a limit of %s."
                 .formatted(
                     SCENARIO.fieldName(VectorDimension5TableScenario.INDEXED_VECTOR_COL), limit));
   }
@@ -250,6 +250,6 @@ public class AnnSortTableIntegrationTest extends AbstractTableIntegrationTestBas
         .hasSingleApiError(
             SortException.Code.CANNOT_VECTOR_SORT_ON_MISMATCHED_VECTOR_DIMENSIONS,
             SortException.class,
-            "The command attempted to vector sort vector columns with a mismatched vector dimension");
+            "The command attempted to vector sort `vector` columns with a mismatched vector dimension");
   }
 }

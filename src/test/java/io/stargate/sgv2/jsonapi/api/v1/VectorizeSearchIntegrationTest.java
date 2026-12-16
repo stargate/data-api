@@ -210,7 +210,7 @@ public class VectorizeSearchIntegrationTest extends AbstractKeyspaceIntegrationT
           .body(
               "errors[0].message",
               containsString(
-                  "Invalid $vectorize value: needs to be String, not Array (issue in document at position 1)"));
+                  "Invalid `$vectorize` value: needs to be String, not Array (issue in document at position 1)"));
     }
 
     @Test
@@ -238,7 +238,7 @@ public class VectorizeSearchIntegrationTest extends AbstractKeyspaceIntegrationT
               "errors[0].errorCode", is(DocumentException.Code.INVALID_VECTORIZE_VALUE_TYPE.name()))
           .body(
               "errors[0].message",
-              containsString("Invalid $vectorize value: needs to be String, not Number"));
+              containsString("Invalid `$vectorize` value: needs to be String, not Number"));
     }
   }
 
@@ -506,7 +506,7 @@ public class VectorizeSearchIntegrationTest extends AbstractKeyspaceIntegrationT
           .body(
               "errors[0].message",
               startsWith(
-                  "Value used for sort expression on path '$vectorize' not valid: vectorize sort expression needs to be non-blank String"));
+                  "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String"));
     }
 
     @Test
@@ -607,7 +607,7 @@ public class VectorizeSearchIntegrationTest extends AbstractKeyspaceIntegrationT
           .body(
               "errors[0].message",
               startsWith(
-                  "Value used for sort expression on path '$vectorize' not valid: vectorize sort expression needs to be non-blank String"));
+                  "The value used for the sort expression on path '$vectorize' is not valid: vectorize sort expression needs to be non-blank String"));
     }
   }
 

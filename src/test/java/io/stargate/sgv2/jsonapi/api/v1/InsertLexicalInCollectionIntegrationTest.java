@@ -228,7 +228,8 @@ public class InsertLexicalInCollectionIntegrationTest
               is(SchemaException.Code.LEXICAL_NOT_ENABLED_FOR_COLLECTION.name()))
           .body(
               "errors[0].message",
-              containsString("only be used on collections for which Lexical feature is enabled"));
+              containsString(
+                  "lexical filtering and sorting can only be used, on collections for which the lexical feature is enabled"));
 
       // And finally, drop the collection after use
       deleteCollection(COLLECTION_WITHOUT_LEXICAL);
@@ -371,7 +372,7 @@ public class InsertLexicalInCollectionIntegrationTest
           .body(
               "errors[0].message",
               containsString(
-                  "Unsupported JSON value type for '$hybrid' field: expected String, Object or `null` but received Array"));
+                  "Unsupported JSON value type for `$hybrid` field: expected String, Object or `null` but received Array"));
     }
 
     @Test
@@ -399,7 +400,7 @@ public class InsertLexicalInCollectionIntegrationTest
           .body(
               "errors[0].message",
               containsString(
-                  "Unknown sub-field(s) for '$hybrid' field: expected '$lexical' and/or '$vectorize' but encountered: 'extra', 'stuff' (Document 1 of 1)"));
+                  "Unknown sub-field(s) for `$hybrid` field: expected '$lexical' and/or '$vectorize' but encountered: 'extra', 'stuff' (Document 1 of 1)"));
     }
 
     @Test

@@ -141,7 +141,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               containsString(
-                  "Collection 'simple_collection' already exists but with settings different from ones passed with 'createCollection' command"));
+                  "Collection 'simple_collection' already exists but with settings different from ones passed with `createCollection` command"));
 
       deleteCollection("simple_collection");
     }
@@ -165,7 +165,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               containsString(
-                  "Collection 'simple_collection' already exists but with settings different from ones passed with 'createCollection' command"));
+                  "Collection 'simple_collection' already exists but with settings different from ones passed with `createCollection` command"));
 
       deleteCollection("simple_collection");
     }
@@ -185,7 +185,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               containsString(
-                  "Collection 'simple_collection' already exists but with settings different from ones passed with 'createCollection' command"));
+                  "Collection 'simple_collection' already exists but with settings different from ones passed with `createCollection` command"));
 
       // create another vector collection with the same name but different function setting
       givenHeadersPostJsonThenOk(createVectorCollectionWithOtherFunctionSettings)
@@ -196,7 +196,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               containsString(
-                  "Collection 'simple_collection' already exists but with settings different from ones passed with 'createCollection' command"));
+                  "Collection 'simple_collection' already exists but with settings different from ones passed with `createCollection` command"));
 
       deleteCollection("simple_collection");
     }
@@ -325,7 +325,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               containsString(
-                  "'createCollection' indexing definition invalid: 'allow' and 'deny' cannot be used together"));
+                  "`createCollection` indexing definition invalid: 'allow' and 'deny' cannot be used together"));
     }
   }
 
@@ -353,7 +353,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               containsString(
-                  "'createCollection' indexing definition invalid: 'allow' cannot contain duplicates"));
+                  "`createCollection` indexing definition invalid: 'allow' cannot contain duplicates"));
     }
 
     @Test
@@ -378,7 +378,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               containsString(
-                  "'createCollection' indexing definition invalid: 'allow' and 'deny' cannot be used together"));
+                  "`createCollection` indexing definition invalid: 'allow' and 'deny' cannot be used together"));
 
       deleteCollection("simple_collection");
     }
@@ -405,7 +405,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               containsString(
-                  "'createCollection' indexing definition invalid: path ('$in') must not start with '$'"));
+                  "`createCollection` indexing definition invalid: path ('$in') must not start with '$'"));
     }
 
     @Test
@@ -428,7 +428,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               containsString(
-                  "'createCollection' indexing definition invalid: path must be represented as a non-empty string"));
+                  "`createCollection` indexing definition invalid: path must be represented as a non-empty string"));
     }
 
     @Test
@@ -451,7 +451,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               containsString(
-                  "'createCollection' indexing definition invalid: indexing path ('pricing.price&usd') is not a valid path"));
+                  "`createCollection` indexing definition invalid: indexing path ('pricing.price&usd') is not a valid path"));
     }
 
     @Test
@@ -475,7 +475,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command referenced unrecognized field(s): No option \"InDex\" exists"));
+                  "`createCollection` command referenced unrecognized field(s): No option \"InDex\" exists"));
     }
 
     @Test
@@ -501,7 +501,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command referenced unrecognized field(s): Unrecognized field \"unknown\""));
+                  "`createCollection` command referenced unrecognized field(s): Unrecognized field \"unknown\""));
     }
 
     @Test
@@ -527,7 +527,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command referenced unrecognized field(s): Unrecognized field \"unknown\""));
+                  "`createCollection` command referenced unrecognized field(s): Unrecognized field \"unknown\""));
     }
 
     @Test
@@ -553,7 +553,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command referenced unrecognized field(s): Unrecognized field \"unknown\""));
+                  "`createCollection` command referenced unrecognized field(s): Unrecognized field \"unknown\""));
     }
 
     // [data-api#2401]: name with "${...}" should produce UNSUPPORTED_SCHEMA_NAME, not HTTP 500
@@ -648,7 +648,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: Service provider 'test' is not supported"));
+                  "`createCollection` command option(s) invalid: Service provider 'test' is not supported"));
     }
 
     @Test
@@ -683,7 +683,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: Model name 'testModel' for provider 'azureOpenAI' is not supported"));
+                  "`createCollection` command option(s) invalid: Model name 'testModel' for provider 'azureOpenAI' is not supported"));
     }
   }
 
@@ -817,7 +817,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: The 'dimension' can not be null if 'service' is not provided"));
+                  "`createCollection` command option(s) invalid: The 'dimension' can not be null if 'service' is not provided"));
     }
 
     @Test
@@ -848,7 +848,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: The provided dimension value '123' doesn't match the model's supported dimension value '1024'"));
+                  "`createCollection` command option(s) invalid: The provided dimension value '123' doesn't match the model's supported dimension value '1024'"));
     }
 
     @Test
@@ -967,7 +967,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: The provided dimension value (1) is not within the supported numeric range [2, 1536]"));
+                  "`createCollection` command option(s) invalid: The provided dimension value (1) is not within the supported numeric range [2, 1536]"));
 
       // create a collection with a dimension higher than the min
       givenHeadersPostJsonThenOk(
@@ -995,7 +995,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: The provided dimension value (2000) is not within the supported numeric range [2, 1536]"));
+                  "`createCollection` command option(s) invalid: The provided dimension value (2000) is not within the supported numeric range [2, 1536]"));
     }
   }
 
@@ -1059,7 +1059,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: Service provider 'nvidia' does not support authentication key 'providerKey'"));
+                  "`createCollection` command option(s) invalid: Service provider 'nvidia' does not support authentication key 'providerKey'"));
     }
 
     @Test
@@ -1089,7 +1089,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: Service provider 'huggingface' does not support either 'NONE' or 'HEADER' authentication types."));
+                  "`createCollection` command option(s) invalid: Service provider 'huggingface' does not support either 'NONE' or 'HEADER' authentication types."));
     }
 
     @Test
@@ -1122,7 +1122,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: Service provider 'openai' does not support authentication key 'test'"));
+                  "`createCollection` command option(s) invalid: Service provider 'openai' does not support authentication key 'test'"));
     }
 
     @Test
@@ -1239,7 +1239,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: Required parameter 'resourceName' for the provider 'azureOpenAI' missing"));
+                  "`createCollection` command option(s) invalid: Required parameter 'resourceName' for the provider 'azureOpenAI' missing"));
     }
 
     @Test
@@ -1273,7 +1273,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: Unexpected parameter 'test' for the provider 'azureOpenAI' provided"));
+                  "`createCollection` command option(s) invalid: Unexpected parameter 'test' for the provider 'azureOpenAI' provided"));
     }
 
     @Test
@@ -1306,7 +1306,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: Unexpected parameter 'test' for the provider 'openai' provided"));
+                  "`createCollection` command option(s) invalid: Unexpected parameter 'test' for the provider 'openai' provided"));
     }
 
     @Test
@@ -1341,7 +1341,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: The provided parameter 'resourceName' type is incorrect. Expected: 'string'"));
+                  "`createCollection` command option(s) invalid: The provided parameter 'resourceName' type is incorrect. Expected: 'string'"));
     }
 
     @Test
@@ -1374,7 +1374,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: Required parameter 'autoTruncate' for the provider 'vertexai' missing"));
+                  "`createCollection` command option(s) invalid: Required parameter 'autoTruncate' for the provider 'vertexai' missing"));
     }
 
     @Test
@@ -1410,7 +1410,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: Unexpected parameter 'vectorDimension' for the provider 'azureOpenAI' provided"));
+                  "`createCollection` command option(s) invalid: Unexpected parameter 'vectorDimension' for the provider 'azureOpenAI' provided"));
     }
 
     @Test
@@ -1445,7 +1445,7 @@ class CreateCollectionIntegrationTest extends AbstractKeyspaceIntegrationTestBas
           .body(
               "errors[0].message",
               startsWith(
-                  "'createCollection' command option(s) invalid: The provided parameter 'deploymentId' type is incorrect. Expected: 'string'"));
+                  "`createCollection` command option(s) invalid: The provided parameter 'deploymentId' type is incorrect. Expected: 'string'"));
     }
   }
 

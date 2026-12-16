@@ -358,7 +358,7 @@ public class InsertInCollectionIntegrationTest extends AbstractCollectionIntegra
           .body(
               "errors[0].message",
               startsWith(
-                  "Cannot insert the document: a document already exists with given '_id' ('duplicate')."));
+                  "Cannot insert the document: a document already exists with given `_id` ('duplicate')."));
 
       givenHeadersPostJsonThenOkNoErrors(
               """
@@ -648,7 +648,7 @@ public class InsertInCollectionIntegrationTest extends AbstractCollectionIntegra
           .body("errors[0].errorCode", is(DocumentException.Code.SHRED_BAD_DOCID_TYPE.name()))
           .body(
               "errors[0].message",
-              containsString("Bad type for '_id' field: unrecognized JSON extension type"));
+              containsString("Bad type for `_id` field: unrecognized JSON extension type"));
     }
 
     // [#2366] Sending _id as a plain (non-EJSON) Object should give a clear error, not
@@ -1186,7 +1186,7 @@ public class InsertInCollectionIntegrationTest extends AbstractCollectionIntegra
           .body(
               "errors[0].message",
               startsWith(
-                  "Cannot insert the document: a document already exists with given '_id' ('doc4')"));
+                  "Cannot insert the document: a document already exists with given `_id` ('doc4')"));
 
       verifyDocCount(2);
     }
@@ -1422,7 +1422,7 @@ public class InsertInCollectionIntegrationTest extends AbstractCollectionIntegra
           .body(
               "errors[0].message",
               startsWith(
-                  "Cannot insert the document: a document already exists with given '_id' ('doc4')"));
+                  "Cannot insert the document: a document already exists with given `_id` ('doc4')"));
 
       verifyDocCount(1);
     }
@@ -1449,7 +1449,7 @@ public class InsertInCollectionIntegrationTest extends AbstractCollectionIntegra
           .body(
               "errors[0].message",
               startsWith(
-                  "Cannot insert the document: a document already exists with given '_id' ('doc1')"))
+                  "Cannot insert the document: a document already exists with given `_id` ('doc1')"))
           .body("insertedIds", is(nullValue()))
           .body("status.documentResponses", hasSize(3))
           .body("status.documentResponses[0]", is(Map.of("_id", "doc1", "status", "OK")))
@@ -1529,19 +1529,19 @@ public class InsertInCollectionIntegrationTest extends AbstractCollectionIntegra
           .body("errors[0].errorCode", is(DocumentException.Code.DOCUMENT_ALREADY_EXISTS.name()))
           .body(
               "errors[0].message",
-              startsWith("Cannot insert the document: a document already exists with given '_id'"))
+              startsWith("Cannot insert the document: a document already exists with given `_id`"))
           .body("errors[1].errorCode", is(DocumentException.Code.DOCUMENT_ALREADY_EXISTS.name()))
           .body(
               "errors[1].message",
-              startsWith("Cannot insert the document: a document already exists with given '_id'"))
+              startsWith("Cannot insert the document: a document already exists with given `_id`"))
           .body("errors[2].errorCode", is(DocumentException.Code.DOCUMENT_ALREADY_EXISTS.name()))
           .body(
               "errors[2].message",
-              startsWith("Cannot insert the document: a document already exists with given '_id'"))
+              startsWith("Cannot insert the document: a document already exists with given `_id`"))
           .body("errors[3].errorCode", is(DocumentException.Code.DOCUMENT_ALREADY_EXISTS.name()))
           .body(
               "errors[3].message",
-              startsWith("Cannot insert the document: a document already exists with given '_id'"));
+              startsWith("Cannot insert the document: a document already exists with given `_id`"));
 
       verifyDocCount(2);
     }
@@ -1699,7 +1699,7 @@ public class InsertInCollectionIntegrationTest extends AbstractCollectionIntegra
           .body(
               "errors[0].message",
               containsString(
-                  "The command tried to use a Keyspace that does not exist in the Database"));
+                  "The command tried to use a keyspace that does not exist in the database"));
     }
 
     @Test

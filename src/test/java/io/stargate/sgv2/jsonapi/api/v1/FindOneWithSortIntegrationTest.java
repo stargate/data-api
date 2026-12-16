@@ -223,7 +223,7 @@ public class FindOneWithSortIntegrationTest extends AbstractCollectionIntegratio
           .body(
               "errors[0].message",
               startsWith(
-                  "Path '' used in sort clause not valid: path must be represented as a non-empty string"));
+                  "The path '' used in the sort clause is not valid: path must be represented as a non-empty string"));
     }
 
     @Test
@@ -237,7 +237,7 @@ public class FindOneWithSortIntegrationTest extends AbstractCollectionIntegratio
           .body(
               "errors[0].message",
               startsWith(
-                  "Path '$gt' used in sort clause not valid: path cannot start with '$' (except for pseudo-fields"));
+                  "The path '$gt' used in the sort clause is not valid: path cannot start with '$' (except for pseudo-fields"));
     }
 
     @Test
@@ -251,7 +251,7 @@ public class FindOneWithSortIntegrationTest extends AbstractCollectionIntegratio
           .body(
               "errors[0].message",
               startsWith(
-                  "Path 'a&b' used in sort clause not valid: The ampersand character '&' at position 1 must be followed by"));
+                  "The path 'a&b' used in the sort clause is not valid: The ampersand character '&' at position 1 must be followed by"));
     }
   }
 }
