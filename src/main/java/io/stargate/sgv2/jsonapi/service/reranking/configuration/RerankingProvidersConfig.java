@@ -30,8 +30,7 @@ public interface RerankingProvidersConfig {
       /**
        * The user does not need to send a key, the provider accepts the auth token of the request.
        *
-       * <p><b>NOTE:</b> enable this only for a service that we host. For any other service it sends
-       * the auth token of the user to a third party.
+       * <p><b>NOTE:</b> enable this only for a service that we host.
        */
       NONE,
       /** The user must send the key for the provider in the reranking-api-key header. */
