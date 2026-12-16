@@ -5,24 +5,18 @@ import io.vertx.core.http.HttpServerRequest;
 import io.vertx.ext.web.RoutingContext;
 import java.util.Optional;
 
-/**
- * We need to store both Data API token and Reranking Token in the RerankingCredentials record.
- *
- * <p>For Astra self-hosted Nvidia reranking in the GPU plane, it requires the AstraCS token to
- * access, so Data API in Astra will resolve the AstraCS token from the request header
- * 'reranking-api-key'. If it is not present, then cassandra token will be used as the reranking api
- * key. see {@link RequestContext}
- *
- * <p>For Data API in non-astra environment, since the token is also used for backend
- * authentication, user needs to pass the reranking API key in the request header
- * 'reranking-api-key'.
- */
+/** Reads the key for the reranking provider from the request headers. */
 public class HeaderBasedRerankingKeyResolver {
 
+  /**
+   * Reads the key from the <code>reranking-api-key</code> header.
+   *
+   * @return The key, or empty when the header is missing or blank.
+   */
   public static Optional<String> resolveRerankingKey(RoutingContext context) {
     HttpServerRequest request = context.request();
     String rerankingApiKey =
         request.getHeader(HttpConstants.RERANKING_AUTHENTICATION_TOKEN_HEADER_NAME);
-    return Optional.ofNullable(rerankingApiKey);
+    return Optional.ofNullable(rerankingApiKey).filter(key -> !key.isBlank());
   }
 }

@@ -31,6 +31,8 @@ public class SubdomainTenantResolverTests {
 
   @BeforeEach
   public void initTenantFactory() {
+    // a test class that ran before may have initialized the factory and not reset it
+    TenantFactory.reset();
     TenantFactory.initialize(DatabaseType.ASTRA);
   }
 

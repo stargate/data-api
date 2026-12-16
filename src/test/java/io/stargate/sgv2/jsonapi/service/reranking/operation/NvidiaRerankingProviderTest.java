@@ -1,19 +1,15 @@
 package io.stargate.sgv2.jsonapi.service.reranking.operation;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
-import io.smallrye.mutiny.helpers.test.UniAssertSubscriber;
 import io.stargate.sgv2.jsonapi.TestConstants;
 import io.stargate.sgv2.jsonapi.api.request.RerankingCredentials;
-import io.stargate.sgv2.jsonapi.exception.SchemaException;
 import io.stargate.sgv2.jsonapi.service.provider.ApiModelSupport;
 import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfig;
 import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfigImpl;
 import io.stargate.sgv2.jsonapi.testresource.NoGlobalResourcesTestProfile;
-import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
@@ -38,32 +34,6 @@ public class NvidiaRerankingProviderTest {
           false,
           "https://us-west-2.api-dev.ai.datastax.com/nvidia/v1/ranking",
           REQUEST_PROPERTIES);
-
-  @Test
-  void testEmptyApiKeyThrowsException() {
-    NvidiaRerankingProvider provider = new NvidiaRerankingProvider(MODEL_CONFIG);
-
-    RerankingCredentials emptyApiKeyCredentials =
-        new RerankingCredentials(testConstants.TENANT, "");
-
-    assertThatThrownBy(
-            () ->
-                provider
-                    .rerank(
-                        1, "test query", List.of("passage1", "passage2"), emptyApiKeyCredentials)
-                    .subscribe()
-                    .withSubscriber(UniAssertSubscriber.create())
-                    .awaitItem())
-        .isInstanceOf(SchemaException.class)
-        .satisfies(
-            exception -> {
-              SchemaException schemaException = (SchemaException) exception;
-              assertThat(schemaException.code)
-                  .isEqualTo(
-                      SchemaException.Code.RERANKING_PROVIDER_AUTHENTICATION_KEY_NOT_PROVIDED
-                          .name());
-            });
-  }
 
   @Test
   void testTenantIdIsExtractedFromCredentials() {

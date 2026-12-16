@@ -18,6 +18,7 @@ import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.Fi
 import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.LexicalSortExpression;
 import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.VectorSortExpression;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.FindAndRerankCommand;
+import io.stargate.sgv2.jsonapi.api.request.RerankingCredentials;
 import io.stargate.sgv2.jsonapi.config.IntConfigWithBounds;
 import io.stargate.sgv2.jsonapi.config.OperationsConfig;
 import io.stargate.sgv2.jsonapi.config.constants.RerankingConstants;
@@ -30,10 +31,17 @@ import io.stargate.sgv2.jsonapi.exception.SortException;
 import io.stargate.sgv2.jsonapi.exception.UpdateException;
 import io.stargate.sgv2.jsonapi.service.operation.reranking.RerankingQuery;
 import io.stargate.sgv2.jsonapi.service.provider.ApiModelSupport;
+import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfig.RerankingProviderConfig.AuthenticationConfig;
+import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfig.RerankingProviderConfig.AuthenticationType;
+import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfigImpl;
+import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfigImpl.RerankingProviderConfigImpl.AuthenticationConfigImpl;
 import io.stargate.sgv2.jsonapi.service.schema.collections.CollectionRerankDef;
 import io.stargate.sgv2.jsonapi.service.schema.collections.CollectionSchemaObject;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -73,6 +81,14 @@ class FindAndRerankPlannerTest {
    * default, so a case fails if a sort without $hybrid reads with the hybridLimits default.
    */
   private static final int DEFAULT_CANDIDATE_LIMIT = 40;
+
+  private static final AuthenticationConfig ENABLED = new AuthenticationConfigImpl(true, List.of());
+  private static final AuthenticationConfig DISABLED =
+      new AuthenticationConfigImpl(false, List.of());
+
+  /** The authentication types of a provider that needs a key from the user. */
+  private static final Map<AuthenticationType, AuthenticationConfig> HEADER_ONLY =
+      Map.of(AuthenticationType.NONE, DISABLED, AuthenticationType.HEADER, ENABLED);
 
   // The lines of the errors that name the collection, formatted with the keyspace and collection
   private static final String NO_VECTOR_LINE =
@@ -664,6 +680,94 @@ class FindAndRerankPlannerTest {
     assertThat(plan.rerankStep().rerankServiceDef().provider()).isEqualTo("nvidia");
     assertThat(plan.rerankStep().rerankServiceDef().modelName())
         .isEqualTo(TestConstants.RERANK_MODEL);
+  }
+
+  // ===========================================================================================
+  // Reranking credentials
+  // ===========================================================================================
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("authenticationTypes")
+  void usesKeyOfUserForAnyProvider(
+      String description, Map<AuthenticationType, AuthenticationConfig> supportedAuthentications)
+      throws Exception {
+    var commandContext = commandContext(supportedAuthentications);
+    when(commandContext.requestContext().rerankingApiKey()).thenReturn(Optional.of("user-key"));
+
+    var plan = FindAndRerankPlanner.plan(command(VECTOR_SORT, RERANK_OPTIONS), commandContext);
+
+    assertThat(plan.rerankStep().rerankingCredentials())
+        .as(description)
+        .isEqualTo(new RerankingCredentials(TEST_CONSTANTS.TENANT, "user-key"));
+  }
+
+  static Stream<Arguments> authenticationTypes() {
+    return Stream.of(
+        Arguments.of("NONE enabled", Map.of(AuthenticationType.NONE, ENABLED)),
+        Arguments.of("only HEADER enabled", HEADER_ONLY));
+  }
+
+  @Test
+  void usesAuthTokenWhenProviderSupportsNone() throws Exception {
+    var commandContext = commandContext(Map.of(AuthenticationType.NONE, ENABLED));
+
+    var plan = FindAndRerankPlanner.plan(command(VECTOR_SORT, RERANK_OPTIONS), commandContext);
+
+    assertThat(plan.rerankStep().rerankingCredentials())
+        .isEqualTo(new RerankingCredentials(TEST_CONSTANTS.TENANT, TEST_CONSTANTS.AUTH_TOKEN));
+  }
+
+  /** The request has an auth token, so these cases fail if the planner sends it to the provider. */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("authenticationTypesThatNeedKey")
+  void rejectsMissingKey(
+      String description, Map<AuthenticationType, AuthenticationConfig> supportedAuthentications)
+      throws Exception {
+    assertMissingKey(
+        description,
+        command(VECTOR_SORT, RERANK_OPTIONS),
+        commandContext(supportedAuthentications),
+        "nvidia");
+  }
+
+  static Stream<Arguments> authenticationTypesThatNeedKey() {
+    return Stream.of(
+        Arguments.of("NONE disabled, HEADER enabled", HEADER_ONLY),
+        Arguments.of("NONE not in the config", Map.of(AuthenticationType.HEADER, ENABLED)),
+        Arguments.of("no authentication types", Map.of()));
+  }
+
+  @Test
+  void rejectsMissingKeyWhenRequestHasNoAuthToken() throws Exception {
+    var commandContext = commandContext(Map.of(AuthenticationType.NONE, ENABLED));
+    when(commandContext.requestContext().authToken()).thenReturn("");
+
+    assertMissingKey(
+        "no auth token", command(VECTOR_SORT, RERANK_OPTIONS), commandContext, "nvidia");
+  }
+
+  /**
+   * The provider of the collection accepts the auth token, but the provider of the rerank option
+   * does not, so the command needs a key.
+   */
+  @Test
+  void rejectsMissingKeyForProviderOfRerankOption() throws Exception {
+    var model =
+        rerankingModelConfig(TestConstants.RERANK_MODEL, ApiModelSupport.SupportStatus.SUPPORTED);
+    var providers = new HashMap<>(rerankingProvidersConfig("nvidia", true, model).providers());
+    providers.putAll(rerankingProvidersConfig("external", true, HEADER_ONLY, model).providers());
+    var commandContext = commandContext(Collection.VECTOR_LEXICAL);
+    when(commandContext.rerankingProviderFactory().getRerankingConfig())
+        .thenReturn(new RerankingProvidersConfigImpl(providers));
+    var options =
+            """
+        {"rerankQuery": "q", "rerankOn": "body",
+         "rerank": {"provider": "external", "modelName": "%s"}}
+        """
+            .formatted(TestConstants.RERANK_MODEL);
+
+    assertMissingKey(
+        "provider of the rerank option", command(VECTOR_SORT, options), commandContext, "external");
   }
 
   // ===========================================================================================
@@ -1346,6 +1450,27 @@ class FindAndRerankPlannerTest {
   // Helpers / no more tests below
   // ===========================================================================================
 
+  /** Asserts planning fails because the provider needs a key and the request does not have one. */
+  private static void assertMissingKey(
+      String description,
+      FindAndRerankCommand command,
+      CommandContext<CollectionSchemaObject> commandContext,
+      String provider) {
+    var ex =
+        assertThrowsExactly(
+            SchemaException.class,
+            () -> FindAndRerankPlanner.plan(command, commandContext),
+            description);
+
+    assertThat(ex.code)
+        .as(description)
+        .isEqualTo(SchemaException.Code.RERANKING_PROVIDER_AUTHENTICATION_KEY_NOT_PROVIDED.name());
+    assertThat(ex.body)
+        .as(description)
+        .contains("The reranking provider is: %s.".formatted(provider))
+        .contains("The header for the API key is: reranking-api-key.");
+  }
+
   /** Asserts planning fails with the exception and code, returns the exception for more checks. */
   private APIException assertPlanFails(
       String description,
@@ -1406,6 +1531,21 @@ class FindAndRerankPlannerTest {
         .thenReturn(
             rerankingProvidersConfig(
                 "nvidia", true, rerankingModelConfig(TestConstants.RERANK_MODEL, modelStatus)));
+    return commandContext;
+  }
+
+  /** A context where the provider of the collection has these authentication types. */
+  private CommandContext<CollectionSchemaObject> commandContext(
+      Map<AuthenticationType, AuthenticationConfig> supportedAuthentications) {
+    var commandContext = commandContext(Collection.VECTOR_LEXICAL);
+    when(commandContext.rerankingProviderFactory().getRerankingConfig())
+        .thenReturn(
+            rerankingProvidersConfig(
+                "nvidia",
+                true,
+                supportedAuthentications,
+                rerankingModelConfig(
+                    TestConstants.RERANK_MODEL, ApiModelSupport.SupportStatus.SUPPORTED)));
     return commandContext;
   }
 

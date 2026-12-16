@@ -24,6 +24,7 @@ import jakarta.inject.Inject;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.List;
+import java.util.Optional;
 import org.slf4j.MDC;
 
 /**
@@ -48,7 +49,8 @@ public class RequestContext implements LoggingMDCContext {
   private final HttpHeaderAccess httpHeaders;
 
   private final EmbeddingCredentials embeddingCredentials;
-  private final RerankingCredentials rerankingCredentials;
+  // null when the request does not have a key for the reranking provider
+  private final String rerankingApiKey;
 
   // created on demand, otherwise we need to read from config too early when
   // or we create things that are normally not needed for a request.
@@ -68,7 +70,7 @@ public class RequestContext implements LoggingMDCContext {
     this.userAgent = userAgent;
     this.tenant = tenant;
     this.embeddingCredentials = null;
-    this.rerankingCredentials = null;
+    this.rerankingApiKey = null;
     this.httpHeaders = null;
   }
 
@@ -98,10 +100,8 @@ public class RequestContext implements LoggingMDCContext {
     this.embeddingCredentials =
         embeddingCredentialsResolver.get().resolveEmbeddingCredentials(tenant, routingContext);
 
-    this.rerankingCredentials =
-        HeaderBasedRerankingKeyResolver.resolveRerankingKey(routingContext)
-            .map(s -> new RerankingCredentials(tenant, normalizeOptionalString(s)))
-            .orElseGet(() -> new RerankingCredentials(tenant, authToken));
+    this.rerankingApiKey =
+        HeaderBasedRerankingKeyResolver.resolveRerankingKey(routingContext).orElse(null);
   }
 
   @Inject
@@ -123,12 +123,8 @@ public class RequestContext implements LoggingMDCContext {
     this.embeddingCredentials =
         embeddingCredentialsResolver.get().resolveEmbeddingCredentials(tenant, routingContext);
 
-    // user specified the reranking key in the request header, use that.
-    // fall back to whatever they provided as the auth token for the API
-    this.rerankingCredentials =
-        HeaderBasedRerankingKeyResolver.resolveRerankingKey(routingContext)
-            .map(s -> new RerankingCredentials(tenant, normalizeOptionalString(s)))
-            .orElseGet(() -> new RerankingCredentials(tenant, authToken));
+    this.rerankingApiKey =
+        HeaderBasedRerankingKeyResolver.resolveRerankingKey(routingContext).orElse(null);
   }
 
   private static String generateRequestId() {
@@ -166,8 +162,13 @@ public class RequestContext implements LoggingMDCContext {
     return embeddingCredentials;
   }
 
-  public RerankingCredentials getRerankingCredentials() {
-    return rerankingCredentials;
+  /**
+   * The key the user sent for the reranking provider, see {@link HeaderBasedRerankingKeyResolver}.
+   *
+   * <p>It is empty when the user did not send one. It is never the {@link #authToken()}.
+   */
+  public Optional<String> rerankingApiKey() {
+    return Optional.ofNullable(rerankingApiKey);
   }
 
   public HttpHeaderAccess getHttpHeaders() {

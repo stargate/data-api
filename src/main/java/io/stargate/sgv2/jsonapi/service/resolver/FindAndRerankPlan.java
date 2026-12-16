@@ -3,6 +3,7 @@ package io.stargate.sgv2.jsonapi.service.resolver;
 import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.FieldSortExpression;
 import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.LexicalSortExpression;
 import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.VectorSortExpression;
+import io.stargate.sgv2.jsonapi.api.request.RerankingCredentials;
 import io.stargate.sgv2.jsonapi.service.cqldriver.executor.VectorizeDefinition;
 import io.stargate.sgv2.jsonapi.service.operation.reranking.Rank;
 import io.stargate.sgv2.jsonapi.service.operation.reranking.RerankingQuery;
@@ -187,13 +188,15 @@ record FindAndRerankPlan(
    * @param passageLocator Finds the passage to rerank in each document.
    * @param projector The projection for the documents returned.
    * @param limit The maximum number of documents to return.
+   * @param rerankingCredentials The credentials to call the reranking service with.
    */
   record RerankStep(
       CollectionRerankDef.RerankServiceDef rerankServiceDef,
       RerankingQuery rerankingQuery,
       PathMatchLocator passageLocator,
       DocumentProjector projector,
-      int limit) {
+      int limit,
+      RerankingCredentials rerankingCredentials) {
 
     RerankStep {
       Objects.requireNonNull(rerankServiceDef, "rerankServiceDef must not be null");
@@ -203,6 +206,7 @@ record FindAndRerankPlan(
       if (limit < 1) {
         throw new IllegalArgumentException("limit must be at least 1, limit=" + limit);
       }
+      Objects.requireNonNull(rerankingCredentials, "rerankingCredentials must not be null");
     }
   }
 

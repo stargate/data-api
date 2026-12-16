@@ -22,11 +22,19 @@ public interface RerankingProvidersConfig {
     @JsonProperty
     boolean enabled();
 
+    /** The authentication types of the provider. A type that is not in the map is not supported. */
     @JsonProperty
     Map<AuthenticationType, AuthenticationConfig> supportedAuthentications();
 
     enum AuthenticationType {
+      /**
+       * The user does not need to send a key, the provider accepts the auth token of the request.
+       *
+       * <p><b>NOTE:</b> enable this only for a service that we host. For any other service it sends
+       * the auth token of the user to a third party.
+       */
       NONE,
+      /** The user must send the key for the provider in the reranking-api-key header. */
       HEADER,
       SHARED_SECRET
     }

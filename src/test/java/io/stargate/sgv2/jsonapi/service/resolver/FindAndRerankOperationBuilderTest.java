@@ -36,6 +36,7 @@ import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.Ve
 import io.stargate.sgv2.jsonapi.api.model.command.impl.FindAndRerankCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.FindCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
+import io.stargate.sgv2.jsonapi.api.request.RerankingCredentials;
 import io.stargate.sgv2.jsonapi.config.constants.RerankingConstants;
 import io.stargate.sgv2.jsonapi.exception.RequestException;
 import io.stargate.sgv2.jsonapi.exception.SchemaException;
@@ -100,13 +101,17 @@ class FindAndRerankOperationBuilderTest {
   private static final CollectionRerankDef.RerankServiceDef RERANK_SERVICE =
       new CollectionRerankDef.RerankServiceDef("nvidia", TestConstants.RERANK_MODEL, null, null);
 
+  private static final RerankingCredentials RERANKING_CREDENTIALS =
+      new RerankingCredentials(new TestConstants().TENANT, "rerank-key");
+
   private static final FindAndRerankPlan.RerankStep RERANK_STEP =
       new FindAndRerankPlan.RerankStep(
           RERANK_SERVICE,
           mock(RerankingQuery.class),
           PathMatchLocator.forPath("body"),
           DocumentProjector.defaultProjector(),
-          10);
+          10,
+          RERANKING_CREDENTIALS);
 
   /** The builder only reads the filter, the sort and the hybridLimits of the command. */
   private static final String EMPTY_COMMAND =
@@ -139,6 +144,35 @@ class FindAndRerankOperationBuilderTest {
             eq(RERANK_SERVICE.modelName()),
             any(),
             any());
+  }
+
+  @Test
+  void callsRerankingProviderWithCredentialsOfRerankStep() throws Exception {
+    var commandContext =
+        TEST_CONSTANTS.collectionContext(
+            CommandName.FIND_AND_RERANK,
+            TEST_CONSTANTS.COLLECTION_SCHEMA_OBJECT,
+            new SimpleMeterRegistry());
+    var rerankingProvider = sameScoreRerankingProvider();
+    when(commandContext.rerankingProviderFactory().create(any(), any(), any(), any(), any(), any()))
+        .thenReturn(rerankingProvider);
+    var read =
+        readFinding(
+            commandContext,
+            """
+            {"_id": "1", "body": "passage"}
+            """);
+    when(findCommandResolver.resolveCommand(eq(commandContext), any())).thenReturn(read);
+
+    var result =
+        build(commandContext, plan(null, vectorReadPlan(50)))
+            .execute(commandContext)
+            .await()
+            .indefinitely()
+            .get();
+
+    assertThat(result.errors()).isEmpty();
+    verify(rerankingProvider).rerank(any(), anyList(), eq(RERANKING_CREDENTIALS));
   }
 
   /** A plan that reads with the vector from the command has nothing to vectorize. */

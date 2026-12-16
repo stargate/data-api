@@ -13,13 +13,16 @@ import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.Le
 import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.VectorSortExpression;
 import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.VectorizeSortExpression;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.FindAndRerankCommand;
+import io.stargate.sgv2.jsonapi.api.request.RerankingCredentials;
 import io.stargate.sgv2.jsonapi.config.IntConfigWithBounds;
 import io.stargate.sgv2.jsonapi.config.OperationsConfig;
+import io.stargate.sgv2.jsonapi.config.constants.HttpConstants;
 import io.stargate.sgv2.jsonapi.exception.RequestException;
 import io.stargate.sgv2.jsonapi.exception.SchemaException;
 import io.stargate.sgv2.jsonapi.exception.SortException;
 import io.stargate.sgv2.jsonapi.service.cqldriver.executor.VectorColumnDefinition;
 import io.stargate.sgv2.jsonapi.service.operation.reranking.RerankingQuery;
+import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfig.RerankingProviderConfig.AuthenticationType;
 import io.stargate.sgv2.jsonapi.service.schema.collections.CollectionRerankDef;
 import io.stargate.sgv2.jsonapi.service.schema.collections.CollectionSchemaObject;
 import io.stargate.sgv2.jsonapi.util.PathMatchLocator;
@@ -61,6 +64,7 @@ class FindAndRerankPlanner {
     var rerankCandidateLimit = resolveRerankCandidateLimit(command, operationsConfig);
 
     var rerankServiceDef = resolveRerankServiceDef(command, commandContext);
+    var rerankingCredentials = resolveRerankingCredentials(rerankServiceDef, commandContext);
     var rerankingQuery = buildRerankingQuery(command);
     var passageLocator = buildPassageLocator(command);
     var projector = command.buildProjector();
@@ -90,7 +94,12 @@ class FindAndRerankPlanner {
         vectorizeStep,
         reads,
         new FindAndRerankPlan.RerankStep(
-            rerankServiceDef, rerankingQuery, passageLocator, projector, limit),
+            rerankServiceDef,
+            rerankingQuery,
+            passageLocator,
+            projector,
+            limit,
+            rerankingCredentials),
         getOrDefault(command.options(), FindAndRerankCommand.Options::includeScores, false),
         getOrDefault(command.options(), FindAndRerankCommand.Options::includeSortVector, false));
   }
@@ -330,6 +339,49 @@ class FindAndRerankPlanner {
     var serviceDef = commandContext.schemaObject().rerankDef().rerankServiceDef();
     CollectionRerankDef.checkExistingModelStatus(rerankingProvidersConfig, serviceDef);
     return serviceDef;
+  }
+
+  /**
+   * Resolves the credentials to call the reranking service with.
+   *
+   * <p>The key the user sent for the reranking provider is always used. Without it, the auth token
+   * of the request is used only when the provider supports {@link AuthenticationType#NONE}. The
+   * auth token must never go to any other provider, because that is a service we do not host.
+   *
+   * <p>Throws {@link SchemaException.Code#RERANKING_PROVIDER_AUTHENTICATION_KEY_NOT_PROVIDED} when
+   * there is no key to use.
+   *
+   * @param rerankServiceDef The reranking service, its provider must be in the config.
+   * @param commandContext Context for the command, it has the request and the config.
+   * @return The credentials for the provider of the service.
+   */
+  private static RerankingCredentials resolveRerankingCredentials(
+      CollectionRerankDef.RerankServiceDef rerankServiceDef,
+      CommandContext<CollectionSchemaObject> commandContext) {
+
+    var requestContext = commandContext.requestContext();
+    var rerankingApiKey = requestContext.rerankingApiKey();
+    if (rerankingApiKey.isPresent()) {
+      return new RerankingCredentials(requestContext.tenant(), rerankingApiKey.get());
+    }
+
+    var providerConfig =
+        commandContext
+            .rerankingProviderFactory()
+            .getRerankingConfig()
+            .providers()
+            .get(rerankServiceDef.provider());
+    var noneAuthentication = providerConfig.supportedAuthentications().get(AuthenticationType.NONE);
+    var acceptsAuthToken = noneAuthentication != null && noneAuthentication.enabled();
+    if (acceptsAuthToken && !requestContext.authToken().isBlank()) {
+      return new RerankingCredentials(requestContext.tenant(), requestContext.authToken());
+    }
+
+    throw SchemaException.Code.RERANKING_PROVIDER_AUTHENTICATION_KEY_NOT_PROVIDED.get(
+        "modelProvider",
+        rerankServiceDef.provider(),
+        "authHeader",
+        HttpConstants.RERANKING_AUTHENTICATION_TOKEN_HEADER_NAME);
   }
 
   /**
