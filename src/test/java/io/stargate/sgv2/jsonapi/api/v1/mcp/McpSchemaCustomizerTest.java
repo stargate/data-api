@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.victools.jsonschema.generator.Option;
 import com.github.victools.jsonschema.generator.OptionPreset;
 import com.github.victools.jsonschema.generator.SchemaGenerator;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.Test;
  */
 class McpSchemaCustomizerTest {
   private static final String COMPONENT_REF = "#/components/schemas/CustomizerTestSchema";
+  private static final ObjectMapper MAPPER = new ObjectMapper();
 
   record PropertyNames(
       @JsonProperty("wireName") String javaName,
@@ -43,6 +45,8 @@ class McpSchemaCustomizerTest {
       @Schema(description = " ") String blank,
       String plain,
       DescribedType typed) {}
+
+  record NullableFields(@Schema(nullable = true) String nullable, String plain) {}
 
   @Schema(name = "CustomizerTestSchema")
   record NamedType(String javaField) {}
@@ -79,6 +83,15 @@ class McpSchemaCustomizerTest {
     assertEquals("Type description", properties.path("typed").path("description").asText());
     assertFalse(properties.path("blank").has("description"));
     assertFalse(properties.path("plain").has("description"));
+  }
+
+  @Test
+  void nullableFieldsAcceptNull() throws Exception {
+    var properties = schemaFor(NullableFields.class).path("properties");
+
+    assertEquals(
+        MAPPER.readTree("[\"string\", \"null\"]"), properties.path("nullable").path("type"));
+    assertEquals("string", properties.path("plain").path("type").asText());
   }
 
   @Test
