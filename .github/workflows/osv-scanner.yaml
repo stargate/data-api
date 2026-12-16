@@ -1,0 +1,93 @@
+name: OSV Image Scan
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: OSV-Scanner (linux/${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            sha256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            sha256: 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: maven
+
+      - uses: docker/setup-buildx-action@v4
+
+      # Build the JVM image directly into an archive. No registry login or push is needed.
+      - name: Build the Data API image
+        env:
+          MAVEN_OPTS: '-Xmx4g'
+        run: |
+          ./mvnw -B -ntp clean package -DskipTests \
+            -Dquarkus.container-image.build=false -Dquarkus.container-image.push=false
+          docker buildx build --platform linux/${{ matrix.arch }} \
+            --file src/main/docker/Dockerfile.jvm \
+            --output "type=docker,dest=$RUNNER_TEMP/data-api.tar" .
+
+      - name: Download and verify OSV-Scanner
+        env:
+          OSV_VERSION: v2.7.1
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --retry 3 --location \
+            "https://github.com/google/osv-scanner/releases/download/$OSV_VERSION/osv-scanner_linux_${{ matrix.arch }}" \
+            -o osv-scanner
+          echo "${{ matrix.sha256 }}  osv-scanner" | sha256sum --check
+          chmod +x osv-scanner
+
+      # Match packages locally. Only counts go into this public workflow's logs and summary.
+      - name: Scan the image
+        run: |
+          cd "$RUNNER_TEMP"
+          rc=0
+          ./osv-scanner scan image --archive --offline --download-offline-databases \
+            --all-packages --format=json --output-file=osv.json data-api.tar >osv.log 2>&1 || rc=$?
+          # Exit 1 means the scan completed with findings. Other nonzero codes are failures.
+          if [ "$rc" -gt 1 ]; then
+            echo "::error::OSV-Scanner failed with exit code $rc."
+            exit "$rc"
+          fi
+
+          rows=$(jq -er '
+            [.results[].packages[]]
+            | if any(.package.ecosystem == "Maven") and any(.package.ecosystem == "Red Hat")
+              then .
+              else error("Expected both Maven and Red Hat packages in the JVM image")
+              end
+            | group_by(.package.ecosystem)[]
+            | ([.[].groups[]?.ids | sort] | unique | length) as $advisories
+            | "| \(.[0].package.ecosystem) | \(length) | \($advisories) |"
+          ' osv.json)
+          {
+            echo "### OSV-Scanner (linux/${{ matrix.arch }})"
+            echo "| Ecosystem | Packages scanned | Distinct advisory groups |"
+            echo "| --- | ---: | ---: |"
+            echo "$rows"
+            echo
+            echo "Findings are informational. Red Hat matches can include other products and releases."
+          } | tee -a "$GITHUB_STEP_SUMMARY"

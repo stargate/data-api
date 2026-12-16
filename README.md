@@ -17,6 +17,7 @@ Specifications and design documents for this service are defined in the [docs](d
     * [Packaging and running the application](#packaging-and-running-the-application)
     * [Creating a native executable](#creating-a-native-executable)
     * [Creating a docker image](#creating-a-docker-image)
+    * [Scanning the JVM image](#scanning-the-jvm-image)
 * [Quarkus Extensions](#quarkus-extensions)
 
 ## Quick Start
@@ -185,6 +186,25 @@ You can create a JVM-based Docker image (`stargateio/jsonapi-profiling`) with ad
 ```
 
 If you want to learn more about building container images, please consult [Container images](https://quarkus.io/guides/container-image).
+
+### Scanning the JVM image
+
+To scan `main` without publishing an image, select **Actions → OSV Image Scan → Run workflow** and choose `main`.
+The [workflow](.github/workflows/osv-scanner.yaml) also runs on pushes to `main`, independently of image publishing.
+It builds temporary amd64 and arm64 images and reports package and advisory counts for each.
+Findings are informational. The job fails if the scan fails or misses the Java or Red Hat package inventory.
+
+For details on your platform, install [OSV-Scanner](https://google.github.io/osv-scanner/installation/) and run these commands with Docker Buildx.
+
+```shell
+./mvnw -B -ntp clean package -DskipTests -Dquarkus.container-image.build=false -Dquarkus.container-image.push=false
+docker buildx build -f src/main/docker/Dockerfile.jvm --output type=docker,dest=target/data-api.tar .
+osv-scanner scan image --archive --offline --download-offline-databases \
+  --format=html --output-file=target/osv.html target/data-api.tar
+```
+
+OSV-Scanner downloads advisory databases and matches packages locally. Exit code 1 means it found matches.
+Open `target/osv.html` to review them. Check the affected product and release before acting on a Red Hat advisory.
 
 ## Quarkus Extensions
 
