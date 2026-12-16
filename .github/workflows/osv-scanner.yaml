@@ -3,6 +3,9 @@ name: OSV Image Scan
 on:
   push:
     branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+    paths: [ ".github/workflows/osv-scanner.yaml" ]
   workflow_dispatch:
 
 permissions:
