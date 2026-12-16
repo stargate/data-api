@@ -170,7 +170,7 @@ public class RequestContext implements LoggingMDCContext {
    * The credentials the user sent for the reranking provider, see {@link
    * HeaderBasedRerankingKeyResolver}.
    *
-   * <p>It is empty when the user did not send them. It never has the {@link #authToken()}.
+   * <p>It is empty when the user did not send them.
    */
   public Optional<RerankingCredentials> getRerankingCredentials() {
     return Optional.ofNullable(rerankingCredentials);
