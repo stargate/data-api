@@ -21,6 +21,7 @@ public interface ErrorConstants {
     String SCHEMA_TYPE = "schemaType";
     String KEYSPACE = "keyspace";
     String TABLE = "table";
+    String KEYSPACE_AND_TABLE = "keyspaceAndTable";
     String ERROR_CLASS = "errorClass";
     String ERROR_MESSAGE = "errorMessage";
   }
