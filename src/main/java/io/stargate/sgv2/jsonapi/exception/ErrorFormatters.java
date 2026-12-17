@@ -158,10 +158,11 @@ public abstract class ErrorFormatters {
 
     Map<String, String> map = new HashMap<>();
 
-    map.put(TemplateVars.KEYSPACE, cqlIdentifierToMessageString(name.keyspace()));
-    map.put(
-        TemplateVars.TABLE,
-        name.objectName() == null ? "" : cqlIdentifierToMessageString(name.objectName()));
+    String keyspace = cqlIdentifierToMessageString(name.keyspace());
+    String table = name.objectName() == null ? "" : cqlIdentifierToMessageString(name.objectName());
+    map.put(TemplateVars.KEYSPACE, keyspace);
+    map.put(TemplateVars.TABLE, table);
+    putKeyspaceAndTable(map, keyspace, table);
 
     if (consumer != null) {
       consumer.accept(map);
@@ -203,10 +204,12 @@ public abstract class ErrorFormatters {
     Map<String, String> map = new HashMap<>();
     if (schemaObject != null) {
       map.put(TemplateVars.SCHEMA_TYPE, schemaObject.type().name());
-      map.put(
-          TemplateVars.KEYSPACE,
-          cqlIdentifierToMessageString(schemaObject.identifier().keyspace()));
-      map.put(TemplateVars.TABLE, cqlIdentifierToMessageString(schemaObject.identifier().table()));
+      String keyspace = cqlIdentifierToMessageString(schemaObject.identifier().keyspace());
+      CqlIdentifier tableIdentifier = schemaObject.identifier().table();
+      String table = tableIdentifier == null ? "" : cqlIdentifierToMessageString(tableIdentifier);
+      map.put(TemplateVars.KEYSPACE, keyspace);
+      map.put(TemplateVars.TABLE, table);
+      putKeyspaceAndTable(map, keyspace, table);
     }
     if (exception != null) {
       map.put(TemplateVars.ERROR_CLASS, exception.getClass().getSimpleName());
@@ -223,13 +226,21 @@ public abstract class ErrorFormatters {
       TableMetadata table, Consumer<Map<String, String>> consumer) {
 
     Map<String, String> map = new HashMap<>();
-    map.put(
-        TemplateVars.KEYSPACE, CqlIdentifierUtil.cqlIdentifierToMessageString(table.getKeyspace()));
-    map.put(TemplateVars.TABLE, CqlIdentifierUtil.cqlIdentifierToMessageString(table.getName()));
+    String keyspace = CqlIdentifierUtil.cqlIdentifierToMessageString(table.getKeyspace());
+    String tableName = CqlIdentifierUtil.cqlIdentifierToMessageString(table.getName());
+    map.put(TemplateVars.KEYSPACE, keyspace);
+    map.put(TemplateVars.TABLE, tableName);
+    putKeyspaceAndTable(map, keyspace, tableName);
     if (consumer != null) {
       consumer.accept(map);
     }
 
     return map;
+  }
+
+  private static void putKeyspaceAndTable(Map<String, String> map, String keyspace, String table) {
+    map.put(
+        TemplateVars.KEYSPACE_AND_TABLE,
+        table == null || table.isEmpty() ? keyspace : keyspace + "." + table);
   }
 }
