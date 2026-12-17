@@ -246,7 +246,7 @@ request-errors:
       The commands supported by tables are: ${tableCommands}.
       The commands supported by collections are: ${collectionCommands}.
       
-      The unsupported command ran against the table: ${keyspace}.${table}
+      The unsupported command ran against the table: ${keyspaceAndTable}
       The unsupported command was: ${unsupportedCommand}.
       
       Resend using one of the supported commands.
@@ -262,7 +262,7 @@ request-errors:
       The commands supported by collections are: ${collectionCommands}.
       The commands supported by tables are: ${tableCommands}.
       
-      The unsupported command ran against the collection: ${keyspace}.${table}
+      The unsupported command ran against the collection: ${keyspaceAndTable}
       The unsupported command was: ${unsupportedCommand}.
       
       Resend using one of the supported commands. 
@@ -377,7 +377,7 @@ request-errors:
       
       The authentication details provided with the command do not allow it to perform the action is was attempting, such as reading or writing data. 
       
-      The command used the keyspace and table or collection: ${keyspace}.${table}.
+      The command used the keyspace and table or collection: ${keyspaceAndTable}.
       
       Resend the command using the correct authentication details.
 
@@ -424,7 +424,7 @@ request-errors:
     body: |-
       All primary key columns must be provided when inserting a document into a table. 
       
-      The table ${keyspace}.${table} defines the primary key columns: ${primaryKeys}.
+      The table ${keyspaceAndTable} defines the primary key columns: ${primaryKeys}.
       
       The command included values for primary key columns: ${providedKeys}.
       The command did not include values for primary key columns: ${missingKeys}.
@@ -504,7 +504,7 @@ request-errors:
     body: |-
       Only columns defined in the table schema can be included when inserted a document into a table.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command included the following unknown columns: ${unknownColumns}.
       
       ${SNIPPET.RESEND_USING_ONLY_DEFINED_COLUMNS}
@@ -515,7 +515,7 @@ request-errors:
     body: |-
       Only supported column types can be included when inserting a document into a table.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command included the following columns that have unsupported data types: ${unsupportedColumns}.
       
       Resend the command using only supported column types.
@@ -526,7 +526,7 @@ request-errors:
     body: |-
       Only values that are supported by the column data type can be included when inserting a document into a table.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command included the following columns that had invalid values: ${invalidColumns}.
       
       Resend the command using only supported column values.
@@ -551,7 +551,7 @@ request-errors:
       
       ${SNIPPET.ADD_VECTORIZE_CONFIG}
       
-      The table ${keyspace}.${table} defines the vector columns with vectorize definition: ${validVectorizeColumns}.
+      The table ${keyspaceAndTable} defines the vector columns with vectorize definition: ${validVectorizeColumns}.
       The command included the following vector columns without vectorize definition: ${invalidVectorizeColumns}.
       
       Resend the command using only vector columns with a vectorize definition.
@@ -564,7 +564,7 @@ request-errors:
       
       ${SNIPPET.ADD_VECTORIZE_CONFIG}
       
-      The table ${keyspace}.${table} defines the vector columns with vectorize definition: ${validVectorizeColumns}.
+      The table ${keyspaceAndTable} defines the vector columns with vectorize definition: ${validVectorizeColumns}.
       The command included the following vector columns without vectorize definition: ${invalidVectorizeColumns}.
       
       Resend the command using only vector columns with a vectorize definition.
@@ -575,7 +575,7 @@ request-errors:
     body: |-
       The command attempted to insert or update the `$lexical` field with content that exceeds the maximum allowed length. 
       
-      The collection: ${keyspace}.${table}.
+      The collection: ${keyspaceAndTable}.
       
       Resend the command using a smaller value for the `$lexical` field.
 
@@ -585,7 +585,7 @@ request-errors:
     body: |-
       The command attempted to update or find using `$vector`, using a vector that has a length different to the declared '$vector' dimension for the Collection.
       
-      The collection was: ${keyspace}.${table}.
+      The collection was: ${keyspaceAndTable}.
       The configured vector dimension is: ${configVectorLength}.
       
       Resend the command using a vector of the correct length.
@@ -602,7 +602,7 @@ request-errors:
       
       Lexical filtering is only supported on columns that have been text-indexed.
       
-      The table ${keyspace}.${table} has text indexes on columns: ${indexedColumns}.
+      The table ${keyspaceAndTable} has text indexes on columns: ${indexedColumns}.
       The command attempted to filter column(s): ${filterColumns}.
       
       Resend the command using indexed column(s).
@@ -670,7 +670,7 @@ request-errors:
     body: |-
       Only columns defined in the table schema can be filtered on.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The filter included the following unknown columns: ${unknownColumns}.
       
       ${SNIPPET.RESEND_USING_ONLY_DEFINED_COLUMNS}
@@ -681,7 +681,7 @@ request-errors:
     body: |-
       Only values that are supported by the column data type can be included when filtering.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command included the column ${invalidColumn} that has ${columnType} type defined.
       
       Resend the command using only supported column values.
@@ -712,7 +712,7 @@ request-errors:
       
       ${SNIPPET.CURRENTLY_UNSUPPORTED}
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The request included the following columns that have unsupported data types: ${unsupportedColumns}.
       
       Resend the command using only supported column types.  
@@ -725,7 +725,7 @@ request-errors:
       
       ${SNIPPET.CURRENTLY_UNSUPPORTED}
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The request included unsupported filters on the columns: ${complexColumns}.
       
       Resend the command using only supported column types.  
@@ -736,7 +736,7 @@ request-errors:
     body: |-
       Filtering using the comparison operations ($lt, $gt, $lte, $gte) is not supported against `duration` column types.
     
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The request used a comparison operation on duration columns: ${durationFilters}.
       
       Resend the command using only supported operations on `duration` columns. 
@@ -751,7 +751,7 @@ request-errors:
       
       Note: using the `deleteMany` command without a filter truncates all rows from the table.
       
-      The table ${keyspace}.${table} defines the primary keys: ${primaryKeyColumns}.
+      The table ${keyspaceAndTable} defines the primary keys: ${primaryKeyColumns}.
       
       Resend the command using a filter.
 
@@ -771,7 +771,7 @@ request-errors:
     body: |-
       The Update or delete commands can only filter using columns that are part of the primary key.
       
-      The table ${keyspace}.${table} defines the primaryKeys: ${primaryKeyColumns}.
+      The table ${keyspaceAndTable} defines the primaryKeys: ${primaryKeyColumns}.
       The filter used the non primary key columns: ${nonPrimaryKeyFilters}
       
       Resend the command using with a filter that only uses the primary key columns.
@@ -782,7 +782,7 @@ request-errors:
     body: |-
       The `updateOne` and `deleteOne`commands can only filter using the fully specify the primary key for the table.
 
-      The table ${keyspace}.${table} defines the primaryKeys: ${primaryKeyColumns}.
+      The table ${keyspaceAndTable} defines the primaryKeys: ${primaryKeyColumns}.
       The filter was missing the primary key columns: ${missingPrimaryKeyFilters}.
       
       Resend the command using a filter that fully specifies the primary key to identify a single row.
@@ -795,7 +795,7 @@ request-errors:
       
       If a partition sort key is excluded, then all following partition sort keys must be excluded. 
       
-      The table ${keyspace}.${table} defines the primary keys: ${primaryKeys}.
+      The table ${keyspaceAndTable} defines the primary keys: ${primaryKeys}.
       
       The filter has the following issues: 
         - Missing Partition Keys: ${missingPartitionKeys}.
@@ -813,7 +813,7 @@ request-errors:
     body: |-
       Only columns defined in the table schema can be updated.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The update included the following unknown columns: ${unknownColumns}.
       
       ${SNIPPET.RESEND_USING_ONLY_DEFINED_COLUMNS}
@@ -824,7 +824,7 @@ request-errors:
     body: |-
       Only values that are supported by the column data type can be included when updating.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The update included invalid values for the columns: ${invalidColumns}.
       
       Resend the command using only supported column values.
@@ -837,7 +837,7 @@ request-errors:
       
       Note, $push and $pullAll are only supported against map, set, list columns.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command used the update operator: ${operator}.
       The operation was not supported by the columns: ${unsupportedColumns}.
       
@@ -943,7 +943,7 @@ request-errors:
       
       This includes both the partitioning keys and the partitioning sort keys. 
       
-      The table ${keyspace}.${table} defines the primary keys: ${primaryKeys}.
+      The table ${keyspaceAndTable} defines the primary keys: ${primaryKeys}.
       The update included the following primary keys: ${updateOnPrimaryKeyColumns}.
       
       Resend the command without updating primary key columns.
@@ -988,7 +988,7 @@ request-errors:
       
       ${SNIPPET.ADD_VECTORIZE_CONFIG}
       
-      The table ${keyspace}.${table} defines the vector columns with vectorize configuration: ${validVectorizeColumns}.
+      The table ${keyspaceAndTable} defines the vector columns with vectorize configuration: ${validVectorizeColumns}.
       The update included the following vector columns without vectorize configuration: ${invalidVectorizeColumns}.
       
       Resend the command vector columns with vectorize enabled.
@@ -999,7 +999,7 @@ request-errors:
     body: |-
       Only supported column types can be included when updating columns in a table.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command included the following columns that have unsupported data types: ${unsupportedColumns}.
       
       Resend the command using only supported column types.
@@ -1015,7 +1015,7 @@ request-errors:
     body: |-
       The filter includes columns that are not indexed. 
       
-      The table ${keyspace}.${table} has the primary key: ${primaryKey}.
+      The table ${keyspaceAndTable} has the primary key: ${primaryKey}.
       And has indexes on the columns: ${indexedColumns}.
       The request filtered on the un-indexed columns: ${unindexedFilters}.
       
@@ -1031,7 +1031,7 @@ request-errors:
       
       Filtering using $ne on columns of type ${inefficientDataTypes} is inefficient, even when the columns are indexed.
       
-      The table ${keyspace}.${table} uses these data types for the columns: ${inefficientColumns}.
+      The table ${keyspaceAndTable} uses these data types for the columns: ${inefficientColumns}.
       The request applied $ne to the columns: ${inefficientFilters}.
       
       ${SNIPPET.INEFFICIENT_FILTER}
@@ -1045,7 +1045,7 @@ request-errors:
       
       Filtering using $lt, $gt, $lte, $gte on columns of type ${inefficientDataTypes} is inefficient, even when the columns are indexed.
       
-      The table ${keyspace}.${table} uses these data types for the columns: ${inefficientColumns}.
+      The table ${keyspaceAndTable} uses these data types for the columns: ${inefficientColumns}.
       The request applied $lt, $gt, $lte, $gte to the indexed columns: ${inefficientFilterColumns}.
       
       ${SNIPPET.INEFFICIENT_FILTER}
@@ -1058,7 +1058,7 @@ request-errors:
       
       Filtering using $nin on columns of type ${inefficientDataTypes} is inefficient, even when the columns are indexed.
       
-      The table ${keyspace}.${table} uses these data types for the columns: ${inefficientColumns}.
+      The table ${keyspaceAndTable} uses these data types for the columns: ${inefficientColumns}.
       The request applied $nin to the indexed columns: ${inefficientFilterColumns}.
       
       ${SNIPPET.INEFFICIENT_FILTER}
@@ -1071,7 +1071,7 @@ request-errors:
       
       Providing zero filters will return all rows in the table, which may have poor performance when the table is large. For the best performance, include one or more filters using the primary key or indexes.
       
-      The table ${keyspace}.${table} has the primary key: ${primaryKey}.
+      The table ${keyspaceAndTable} has the primary key: ${primaryKey}.
       And has indexes on the columns: ${indexedColumns}.
       
       ${SNIPPET.INEFFICIENT_FILTER}
@@ -1082,7 +1082,7 @@ request-errors:
     body: |-
       The filter only specified columns from the primary key, but did not specify the full primary key for the table.  
       
-      The table ${keyspace}.${table} defines the primary keys: ${primaryKeys}.
+      The table ${keyspaceAndTable} defines the primary keys: ${primaryKeys}.
       The filter has the following issues: 
         - Missing Partition Keys: ${missingPartitionKeys}.
         - Out of order Partition Sort Keys: ${outOfOrderClusteringKeys}.
@@ -1124,7 +1124,7 @@ request-errors:
     body: |-
       The command used columns in the sort clause that are not part of the partition sorting, and so the query was sorted in memory.
             
-      The table ${keyspace}.${table} has the partition sorting columns: ${partitionSorting}.
+      The table ${keyspaceAndTable} has the partition sorting columns: ${partitionSorting}.
       The command sorted on the columns: ${sortColumns}.
       
       ${SNIPPET.INEFFICIENT_SORT}
@@ -1143,8 +1143,8 @@ request-errors:
       
       When sorting by the partition sorting columns, partition keys needs to restricted by $eq in filter clause.
       
-      The table ${keyspace}.${table} has the partition keys: ${partitionKeys}.
-      The table ${keyspace}.${table} has the partition sorting columns: ${partitionSorting}.
+      The table ${keyspaceAndTable} has the partition keys: ${partitionKeys}.
+      The table ${keyspaceAndTable} has the partition sorting columns: ${partitionSorting}.
       The sort clause used the columns (in order) : ${sortColumns}.
       
       ${SNIPPET.INEFFICIENT_SORT}
@@ -1157,7 +1157,7 @@ request-errors:
       
       When sorting by the partition sorting columns, if a column is skipped then all following columns must also be skipped.
       
-      The table ${keyspace}.${table} has the partition sorting columns: ${partitionSorting}.
+      The table ${keyspaceAndTable} has the partition sorting columns: ${partitionSorting}.
       The sort clause skipped a column and then included the columns : ${outOfOrderClusteringKeys}.
       
       ${SNIPPET.INEFFICIENT_SORT}
@@ -1170,7 +1170,7 @@ request-errors:
 
       When sorting by the partition sorting columns, the columns must be in the same order as the partition sorting.
 
-      The table ${keyspace}.${table} has the partition sorting columns: ${partitionSorting}.
+      The table ${keyspaceAndTable} has the partition sorting columns: ${partitionSorting}.
       The sort clause used the columns (in order) : ${sortColumns}.
       
       ${SNIPPET.INEFFICIENT_SORT}
@@ -1185,7 +1185,7 @@ request-errors:
     body: |-
       Only supported column types can be included when reading from a table.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command included the following columns cannot be read: ${unsupportedColumns}.
       
       Resend the command using only supported column types.
@@ -1212,7 +1212,7 @@ request-errors:
     body: |-
       Only columns defined in the table schema can be included in the projection.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The projection included the following unknown columns: ${unknownColumns}.
       
       ${SNIPPET.RESEND_USING_ONLY_DEFINED_COLUMNS}
@@ -1227,7 +1227,7 @@ request-errors:
     body: |-
       Column names must be unique in the table schema.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The request included the following duplicate columns: ${duplicateColumns}.
       
       Resend the command using only new columns.
@@ -1252,7 +1252,7 @@ request-errors:
       The command attempted to add the column: ${columnName}.
       The command used the column type: ${columnType}.
       The database recorded the previously dropped column type as: ${previousType}.
-      The command used the table: ${keyspace}.${table}.
+      The command used the table: ${keyspaceAndTable}.
 
       This can happen after dropping a user-defined type (UDT) column because the database may retain the dropped column as its expanded tuple type rather than the UDT name.
 
@@ -1265,7 +1265,7 @@ request-errors:
       Index function `entries` can not apply to map column when analyze options are specified.
       
       The command contains analyze options: ${analyzedOptions}.
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       
       Resend the command without options.
 
@@ -1275,7 +1275,7 @@ request-errors:
     body: |-
       Primary key columns cannot be dropped from the table schema.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The table has the primary keys: ${primaryKeys}.
       The command attempted to drop the primary key columns: ${droppedColumns}. 
       
@@ -1299,7 +1299,7 @@ request-errors:
     body: |-
       The command attempted to drop columns that are not in the table schema.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command attempted to drop the unknown columns: ${unknownColumns}.  
       
       Resend the command using only columns defined in the table schema.
@@ -1310,7 +1310,7 @@ request-errors:
     body: |-
       Columns that are indexed cannot be dropped from the table schema.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       And has indexes on the columns: ${indexedColumns}.
       The command attempted to drop the indexed columns: ${droppedIndexedColumns}.
       
@@ -1335,7 +1335,7 @@ request-errors:
     body: |-
       The command attempted to vectorize columns that are not in the table schema.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command attempted to vectorize the unknown columns: ${unknownColumns}.  
       
       Resend the command using only columns defined in the table schema.
@@ -1346,7 +1346,7 @@ request-errors:
     body: |-
       The command attempted to drop vectorize configuration from columns that are not in the table schema.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       And has the vector columns: ${vectorColumns}.
       The command attempted to drop vectorize configuration from the unknown columns: ${unknownColumns}.  
       
@@ -1358,7 +1358,7 @@ request-errors:
     body: |-
       Columns can only be vectorized if they use the `vector` column type.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       And has the vector columns: ${vectorColumns}.
       The command attempted to vectorize the non-vector columns: ${nonVectorColumns}.
       
@@ -1416,7 +1416,7 @@ request-errors:
     body: |-
       Columns can only have the vectorize configuration dropped if they use the `vector` column type.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       And has the vector columns: ${vectorColumns}.
       The command attempted to drop vectorize config from the non-vector columns: ${nonVectorColumns}.  
       
@@ -1458,7 +1458,7 @@ request-errors:
     body: |-
       Lexical content can only be added and filtering and sort only be used on collections for which Lexical feature is enabled.
       
-      The collection without a lexical index: ${keyspace}.${table}.
+      The collection without a lexical index: ${keyspaceAndTable}.
       
       Resend the command without explicitly requesting a $lexical sort.
 
@@ -1738,7 +1738,7 @@ request-errors:
       
       Indexes can only be created on existing columns.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command attempted to index the unknown columns: ${unknownColumns}.  
       
       Resend the command using only columns defined in the table schema.
@@ -1765,7 +1765,7 @@ request-errors:
       ${SNIPPET.CURRENTLY_UNSUPPORTED}
       
       The supported primitive data types are: ${supportedTypes}.
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command attempted to index the unsupported columns: ${unsupportedColumns}.
       
       Resend the command using columns of the supported data types.
@@ -1776,7 +1776,7 @@ request-errors:
     body: |-
       The command attempted to create an index on a column that is frozen.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The table has the frozen column: ${targetColumn}.
       
       Resend the command using the non-frozen column.
@@ -1817,7 +1817,7 @@ request-errors:
       3. map columns with key type `text` or `ascii` when indexing on keys
       4. map columns with value type `text` or `ascii` when indexing on values
   
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command attempted to index the unsupported columns: ${unsupportedColumns}.
       
       Resend the command using columns that support text analysis.
@@ -1830,7 +1830,7 @@ request-errors:
       
       Text indexes can only be created on columns of type `text` or `ascii`.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command attempted to text index the unsupported columns: ${unsupportedColumns}.
       
       Resend the command using columns of `text` type.
@@ -1845,7 +1845,7 @@ request-errors:
       
       Note: Indexing for `map`, `list`, and `set` types will be added at a later date. 
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command attempted to vector index the unsupported columns: ${unsupportedColumns}.
       
       Resend the command using columns of `vector` type.
@@ -1880,7 +1880,7 @@ request-errors:
     code: VECTOR_SEARCH_NOT_SUPPORTED
     title: Vector search not enabled for collection
     body: |-
-      Vector search is not enabled for collection: ${keyspace}.${table}.
+      Vector search is not enabled for collection: ${keyspaceAndTable}.
 
   - scope: SCHEMA
     code: VECTOR_SEARCH_TOO_BIG_VALUE
@@ -2064,14 +2064,14 @@ request-errors:
     code: INVALID_VECTORIZE_FIELD_CONFIGURATION
     title: Unable to parse vectorize configuration for table, field schema invalid.
     body: |-
-      Unable to parse vectorize configuration, schema invalid for field '${field}' (of table '${keyspace}.${table}').
+      Unable to parse vectorize configuration, schema invalid for field '${field}' (of table '${keyspaceAndTable}').
       Underlying problem: ${message}
 
   - scope: SCHEMA
     code: INVALID_VECTORIZE_TABLE_CONFIGURATION
     title: Unable to parse vectorize configuration for table.
     body: |-
-      Unable to parse vectorize configuration, schema invalid for table '${keyspace}.${table}'.
+      Unable to parse vectorize configuration, schema invalid for table '${keyspaceAndTable}'.
       Underlying problem: ${message}
 
   - scope: SCHEMA
@@ -2086,7 +2086,7 @@ request-errors:
     body: |-
       The command attempted to create an collection, however the number of indexes in the database has reached the maximum allowed.
       
-      Failed to create Collection: ${keyspace}.${table}.
+      Failed to create Collection: ${keyspaceAndTable}.
       The number of indexes needed for each collection is: ${indexesPerCollection}.
       
       Reduce the number of indexes in the database and resend the command.
@@ -2097,7 +2097,7 @@ request-errors:
     body: |-
       The command attempted to create an collection, however the the name of one of the indexes needed for the collection conflicts with an existing index in the database.
       
-      Failed to create Collection: ${keyspace}.${table}.
+      Failed to create Collection: ${keyspaceAndTable}.
       
       Remove existing indexes with names that start with the collection name and resend the command.
 
@@ -2116,7 +2116,7 @@ request-errors:
       
       ${SNIPPET.LEXICAL_SORT_EXPLANATION}
       
-      The table ${keyspace}.${table} has indexes on columns: ${indexedColumns}.
+      The table ${keyspaceAndTable} has indexes on columns: ${indexedColumns}.
       The command attempted to sort columns: ${sortColumn}.
       
       Resend the command using indexed column.
@@ -2139,7 +2139,7 @@ request-errors:
       
       ${SNIPPET.VECTOR_SORT_EXPLANATION}
       
-      The table ${keyspace}.${table} defines the vector columns: ${vectorColumns}.
+      The table ${keyspaceAndTable} defines the vector columns: ${vectorColumns}.
       The command attempted to vector sort on the columns: ${sortColumns}.
       
       Resend the command with only one vector sort.
@@ -2152,7 +2152,7 @@ request-errors:
 
       ${SNIPPET.VECTOR_SORT_EXPLANATION}
       
-      The table ${keyspace}.${table} defines the vector columns: ${vectorColumns}.
+      The table ${keyspaceAndTable} defines the vector columns: ${vectorColumns}.
       The command attempted to vectorize sort on the columns: ${sortColumns}.
       
       Resend the command with only one vectorize sort.
@@ -2176,7 +2176,7 @@ request-errors:
     body: |-
       The command attempted to sort using columns that are not in the table schema.
       
-      The table ${keyspace}.${table} defines the columns: ${allColumns}.
+      The table ${keyspaceAndTable} defines the columns: ${allColumns}.
       The command attempted to sort the unknown columns: ${unknownColumns}.  
       
       Resend the command using only columns that are defined in the table schema.
@@ -2199,7 +2199,7 @@ request-errors:
       
       ${SNIPPET.VECTOR_SORT_EXPLANATION}
       
-      The table ${keyspace}.${table} defines vector columns: ${vectorColumns}.
+      The table ${keyspaceAndTable} defines vector columns: ${vectorColumns}.
       The command attempted to sort the non-vector columns: ${sortColumns}.
       
       Resend the command using only `vector` columns.
@@ -2212,7 +2212,7 @@ request-errors:
       
       ${SNIPPET.VECTOR_SORT_EXPLANATION}
       
-      The table ${keyspace}.${table} defines vector columns: ${vectorColumns}.
+      The table ${keyspaceAndTable} defines vector columns: ${vectorColumns}.
       The command attempted to sort the non-vector columns: ${sortColumns}.
       
       Resend the command using only `vector` columns with vectorize enabled.
@@ -2225,7 +2225,7 @@ request-errors:
       
       ${SNIPPET.ADD_VECTORIZE_CONFIG}
       
-      The table ${keyspace}.${table} defines the vector columns with vectorize definition: ${validVectorizeColumns}.
+      The table ${keyspaceAndTable} defines the vector columns with vectorize definition: ${validVectorizeColumns}.
       The command included the following vector columns without vectorize definition: ${invalidVectorizeColumns}.
       
       Resend the command using only `vector` columns with a vectorize definition.
@@ -2261,7 +2261,7 @@ request-errors:
       
       ${SNIPPET.VECTOR_SORT_EXPLANATION}
       
-      The table ${keyspace}.${table} defines the vector columns: ${vectorColumns}.
+      The table ${keyspaceAndTable} defines the vector columns: ${vectorColumns}.
       And has indexes on the vector columns: ${indexedColumns}.
       The command attempted to sort vector columns: ${sortColumns}.  
       
@@ -2277,7 +2277,7 @@ request-errors:
       
       ${SNIPPET.VECTOR_SORT_EXPLANATION}
       
-      The table ${keyspace}.${table} defines the vector columns: ${vectorColumns}.
+      The table ${keyspaceAndTable} defines the vector columns: ${vectorColumns}.
       The command attempted to sort the vector columns: ${sortVectorColumns}.
       The command attempted to sort the non-vector columns: ${sortNonVectorColumns}.
       
@@ -2293,7 +2293,7 @@ request-errors:
 
       ${SNIPPET.VECTOR_SORT_EXPLANATION}
       
-      The table ${keyspace}.${table} defines the vector columns: ${vectorColumns}.
+      The table ${keyspaceAndTable} defines the vector columns: ${vectorColumns}.
       
       Resend the command providing vector that have the same dimension as target vector column.
 
@@ -2396,7 +2396,7 @@ request-errors:
     body: |-
       Pagination is not supported when the data is sorted in-memory.
 
-      The table ${keyspace}.${table} has the partition sorting columns: ${partitionSorting}.
+      The table ${keyspaceAndTable} has the partition sorting columns: ${partitionSorting}.
       The command sorted on the columns: ${sortColumns}.
       
       Resend the command without pagination.    
@@ -2409,7 +2409,7 @@ request-errors:
 
       Vector sorting is enabled when creating a collection via the `vector` configuration option. It must be defined at creation time as all vectors have the same dimension.
       
-      The collection ${keyspace}.${table} does not have vectors enabled.
+      The collection ${keyspaceAndTable} does not have vectors enabled.
       
       Resend the command using a collection with vectors enabled, or create a new collection.
 
@@ -2423,7 +2423,7 @@ request-errors:
       Vectorize allows the collection to calculate the sort vector for a text value server side.
       Vectorize is enabled when creating a collection via the `vector` configuration option, and it must be defined at creation time as all vectors have the same dimension and model.
       
-      The collection ${keyspace}.${table} does not have vectorize enabled.
+      The collection ${keyspaceAndTable} does not have vectorize enabled.
       
       Resend the command using a collection with vectorize enabled, or create a new vectorize-enabled collection.
 
@@ -2469,7 +2469,7 @@ server-errors:
       
       The definition of the collection in the database has changed, typically this happens when an index is removed outside of the Data API. Further operations on the collection will fail until the collection is repaired or re-created.
       
-      The corrupted collection is: ${keyspace}.${table}.
+      The corrupted collection is: ${keyspaceAndTable}.
       The database error: ${errorMessage}.
       
       Recreate the collection using the Data API, or contact support for assistance repairing.
@@ -2522,7 +2522,7 @@ server-errors:
       
       NOTE: If the request updated multiple documents or rows, some of the updates may have completed successfully. Check the response for partial success information.
       
-      The command used the keyspace and table or collection: ${keyspace}.${table}.
+      The command used the keyspace and table or collection: ${keyspaceAndTable}.
       
       ${SNIPPET.RETRY}
 
@@ -2534,7 +2534,7 @@ server-errors:
       
       This may be due to a temporary capacity issue with the database, or a wider outage.
       
-      The command used the keyspace and table or collection: ${keyspace}.${table}.
+      The command used the keyspace and table or collection: ${keyspaceAndTable}.
       
       ${SNIPPET.RETRY}
 
@@ -2573,7 +2573,7 @@ server-errors:
     body: |-
       An unexpected server error occurred while using the driver with the database. 
       
-      The command against the ${schemaType} ${keyspace}.${table} may be in an inconsistent state due to the error encountered. It may have either: 
+      The command against the ${schemaType} ${keyspaceAndTable} may be in an inconsistent state due to the error encountered. It may have either: 
       * Failed to start communicating with the database.
       * Encountered an error when being processed by the database.
       * Completed successfully, but returned an unexpected response.
@@ -2606,7 +2606,7 @@ server-errors:
       
       The Data API should have generated a valid query, or returned an error before sending the query to the database. 
       
-      The command used the keyspace and table or collection: ${keyspace}.${table}.
+      The command used the keyspace and table or collection: ${keyspaceAndTable}.
       The command generated the CQL query: ${cql}.
       The command generated the CQL values: ${values}.
       The database error: ${errorMessage}.
@@ -2621,7 +2621,7 @@ server-errors:
       
       The Data API should should only generate correct database syntax. 
       
-      The command used the keyspace and table or collection: ${keyspace}.${table}.
+      The command used the keyspace and table or collection: ${keyspaceAndTable}.
       The command generated the CQL query: ${cql}.
       The command generated the CQL values: ${values}.
       The database error: ${errorMessage}.
@@ -2636,7 +2636,7 @@ server-errors:
       
       This should be a rare error, and may be due to a temporary capacity issue with the database. The API uses idempotent operations when modifying documents in collections which removes the possibility of data corruption.
       
-      The command used the keyspace and table or collection: ${keyspace}.${table}.
+      The command used the keyspace and table or collection: ${keyspaceAndTable}.
       The command generated the CQL query: ${cql}.
       The command generated the CQL values: ${values}.
       The database error: ${errorMessage}.
@@ -2653,7 +2653,7 @@ server-errors:
       
       This is operation has the lowest level of availability as all nodes must be involved. And so it may fail while other read and write operations success, as they do not require all nodes to be available. 
       
-      The command used the keyspace and table or collection: ${keyspace}.${table}.
+      The command used the keyspace and table or collection: ${keyspaceAndTable}.
       The command generated the CQL query: ${cql}.
       The command generated the CQL values: ${values}.
       The database error: ${errorMessage}.
@@ -2670,7 +2670,7 @@ server-errors:
       
       This may be due to a temporary capacity issue with the database, or a wider outage. 
       
-      The command used the keyspace and table or collection: ${keyspace}.${table}.
+      The command used the keyspace and table or collection: ${keyspaceAndTable}.
       The number of nodes required was: ${requiredNodes}.
       The number of nodes available was: ${aliveNodes}.
       The database error: ${errorMessage}.
@@ -2687,7 +2687,7 @@ server-errors:
             
       This may be due to a temporary capacity issue with the database, or a wider outage. 
       
-      The command used the keyspace and table or collection: ${keyspace}.${table}.
+      The command used the keyspace and table or collection: ${keyspaceAndTable}.
       The command generated the CQL query: ${cql}.
       The command generated the CQL values: ${values}.
       The number of nodes blocked for was: ${blockForNodes}.
@@ -2711,7 +2711,7 @@ server-errors:
       
       This may be due to a temporary capacity issue with the database, or a wider outage. 
       
-      The command used the keyspace and table or collection: ${keyspace}.${table}.
+      The command used the keyspace and table or collection: ${keyspaceAndTable}.
       The command generated the CQL query: ${cql}.
       The command generated the CQL values: ${values}.
       The number of nodes blocked for was: ${blockForNodes}.
@@ -2733,7 +2733,7 @@ server-errors:
             
       This may be due to a temporary capacity issue with the database, or a wider outage.
       
-      The command used the keyspace and table or collection: ${keyspace}.${table}.
+      The command used the keyspace and table or collection: ${keyspaceAndTable}.
       The command generated the CQL query: ${cql}.
       The command generated the CQL values: ${values}.
       The number of nodes blocked for was: ${blockForNodes}.
@@ -2754,7 +2754,7 @@ server-errors:
       
       This may be due to a temporary capacity issue with the database, or a wider outage.
       
-      The command used the keyspace and table or collection: ${keyspace}.${table}.
+      The command used the keyspace and table or collection: ${keyspaceAndTable}.
       The command generated the CQL query: ${cql}.
       The command generated the CQL values: ${values}.
       The number of nodes blocked for was: ${blockForNodes}.
