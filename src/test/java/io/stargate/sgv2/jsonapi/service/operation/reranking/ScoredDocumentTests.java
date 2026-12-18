@@ -325,18 +325,12 @@ public class ScoredDocumentTests {
     var docWithNumber = baseDocument().put(VECTOR_EMBEDDING_TEXT_FIELD, 1);
     var numberField =
         ScoredDocument.create(1, Rank.RankSource.VECTOR, docWithNumber, VECTORIZE_LOCATOR);
-    assertThat(numberField.passage())
-        .as("passage is present and correct when field is a number")
-        .isPresent()
-        .hasValue("1");
+    assertThat(numberField.passage()).as("passage missing when field is a number").isEmpty();
 
     var docWithBoolean = baseDocument().put(VECTOR_EMBEDDING_TEXT_FIELD, true);
     var booleanField =
         ScoredDocument.create(1, Rank.RankSource.VECTOR, docWithBoolean, VECTORIZE_LOCATOR);
-    assertThat(booleanField.passage())
-        .as("passage is present and correct when field is a boolean")
-        .isPresent()
-        .hasValue("true");
+    assertThat(booleanField.passage()).as("passage missing when field is a boolean").isEmpty();
 
     var docWithObjectPassage = baseDocument();
     docWithObjectPassage.putObject(VECTOR_EMBEDDING_TEXT_FIELD).put("text", PASSAGE);
