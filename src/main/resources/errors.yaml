@@ -1553,15 +1553,15 @@ request-errors:
       Reranking provider rate-limited: ${errorMessage}.
 
   - scope: SCHEMA
-    code: RERANKING_PROVIDER_AUTHENTICATION_KEY_NOT_PROVIDED
-    title: Reranking provider has no authentication key
+    code: RERANKING_PROVIDER_AUTHENTICATION_TOKEN_NOT_PROVIDED
+    title: Reranking provider has no authentication token
     body: |-
-      The reranking provider needs an API key, but the command did not include one in the request headers.
+      The reranking provider requires an API token, but the command did not provide a token or the name of a pre-shared token in the request headers or when the collection or table was created.
 
       The reranking provider is: ${modelProvider}.
-      The header for the API key is: ${authHeader}.
+      The header for the API token is: ${authHeader}.
 
-      Resend the command with the API key for the reranking provider in this header.
+      Resend the command with the API token for the reranking provider in the headers.
 
   - scope: SCHEMA
     code: TOO_MANY_COLLECTIONS
