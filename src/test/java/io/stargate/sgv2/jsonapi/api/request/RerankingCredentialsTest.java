@@ -17,18 +17,18 @@ class RerankingCredentialsTest {
   @ParameterizedTest
   @NullAndEmptySource
   @ValueSource(strings = "  ")
-  void rejectsMissingApiKey(String apiKey) {
-    assertThatThrownBy(() -> new RerankingCredentials(TEST_CONSTANTS.TENANT, apiKey))
+  void rejectsMissingToken(String token) {
+    assertThatThrownBy(() -> new RerankingCredentials(TEST_CONSTANTS.TENANT, token))
         .isExactlyInstanceOf(IllegalArgumentException.class)
-        .hasMessage("apiKey must not be null or blank");
+        .hasMessage("token must not be null or blank");
   }
 
   @Test
-  void toStringDoesNotPrintApiKey() {
-    var credentials = new RerankingCredentials(TEST_CONSTANTS.TENANT, "secret-key");
+  void toStringDoesNotPrintFullToken() {
+    var credentials = new RerankingCredentials(TEST_CONSTANTS.TENANT, "secret-token");
 
     assertThat(credentials.toString())
-        .contains(TEST_CONSTANTS.TENANT.toString())
-        .doesNotContain("secret-key");
+        .isEqualTo(
+            "RerankingCredentials{tenant=%s, token='secr...'}".formatted(TEST_CONSTANTS.TENANT));
   }
 }
