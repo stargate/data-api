@@ -90,7 +90,9 @@ public class NvidiaRerankingProvider extends RerankingProvider {
   public Uni<BatchedRerankingResponse> rerank(
       int batchId, String query, List<String> passages, RerankingCredentials rerankingCredentials) {
 
-    var accessToken = HttpConstants.BEARER_PREFIX_FOR_API_KEY + rerankingCredentials.apiKey();
+    // sanity check
+    Objects.requireNonNull(rerankingCredentials, "rerankingCredentials must not be null");
+    var accessToken = HttpConstants.BEARER_PREFIX_FOR_API_KEY + rerankingCredentials.token();
 
     var nvidiaRequest =
         new NvidiaRerankingRequest(
