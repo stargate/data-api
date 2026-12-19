@@ -345,11 +345,11 @@ class FindAndRerankPlanner {
    * Resolves the credentials to call the reranking service with.
    *
    * <p>The credentials the user sent for the reranking provider are always used. Without them, the
-   * auth token of the request is used only when the provider supports {@link
+   * auth token of the request is used only when the provider is internal, see {@link
    * AuthenticationType#NONE}. The auth token must never go to any third-party provider.
    *
-   * <p>Throws {@link SchemaException.Code#RERANKING_PROVIDER_AUTHENTICATION_KEY_NOT_PROVIDED} when
-   * there is no key to use.
+   * <p>Throws {@link SchemaException.Code#RERANKING_PROVIDER_AUTHENTICATION_TOKEN_NOT_PROVIDED}
+   * when there is no token to use.
    *
    * @param rerankServiceDef The reranking service, its provider must be in the config.
    * @param commandContext Context for the command, it has the request and the config.
@@ -361,8 +361,8 @@ class FindAndRerankPlanner {
 
     var requestContext = commandContext.requestContext();
     var userCredentials = requestContext.getRerankingCredentials();
-    if (userCredentials.isPresent()) {
-      return userCredentials.get();
+    if (userCredentials != null) {
+      return userCredentials;
     }
 
     var providerConfig =
@@ -371,13 +371,15 @@ class FindAndRerankPlanner {
             .getRerankingConfig()
             .providers()
             .get(rerankServiceDef.provider());
-    var noneAuthentication = providerConfig.supportedAuthentications().get(AuthenticationType.NONE);
-    var acceptsAuthToken = noneAuthentication != null && noneAuthentication.enabled();
-    if (acceptsAuthToken && !requestContext.authToken().isBlank()) {
+    // NONE means that the provider is internal, so it is safe to send the auth token to it
+    var internalAuthentication =
+        providerConfig.supportedAuthentications().get(AuthenticationType.NONE);
+    var isInternalProvider = internalAuthentication != null && internalAuthentication.enabled();
+    if (isInternalProvider && !requestContext.authToken().isBlank()) {
       return new RerankingCredentials(requestContext.tenant(), requestContext.authToken());
     }
 
-    throw SchemaException.Code.RERANKING_PROVIDER_AUTHENTICATION_KEY_NOT_PROVIDED.get(
+    throw SchemaException.Code.RERANKING_PROVIDER_AUTHENTICATION_TOKEN_NOT_PROVIDED.get(
         "modelProvider",
         rerankServiceDef.provider(),
         "authHeader",
