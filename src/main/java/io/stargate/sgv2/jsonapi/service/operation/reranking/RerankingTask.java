@@ -8,6 +8,7 @@ import io.stargate.sgv2.jsonapi.api.model.command.CommandStatus;
 import io.stargate.sgv2.jsonapi.api.model.command.ResponseData;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.TraceMessage;
+import io.stargate.sgv2.jsonapi.api.request.RerankingCredentials;
 import io.stargate.sgv2.jsonapi.service.operation.tasks.BaseTask;
 import io.stargate.sgv2.jsonapi.service.operation.tasks.TaskRetryPolicy;
 import io.stargate.sgv2.jsonapi.service.projection.DocumentProjector;
@@ -32,6 +33,7 @@ public class RerankingTask<SchemaT extends TableBasedSchemaObject>
   private final DocumentProjector userProjection;
   private final List<DeferredCommandWithSource> deferredReads;
   private final int limit;
+  private final RerankingCredentials rerankingCredentials;
 
   private float[] sortVector = null;
   // captured in onSuccess
@@ -46,7 +48,8 @@ public class RerankingTask<SchemaT extends TableBasedSchemaObject>
       PathMatchLocator passageLocator,
       DocumentProjector userProjection,
       List<DeferredCommandWithSource> deferredReads,
-      int limit) {
+      int limit,
+      RerankingCredentials rerankingCredentials) {
     super(position, schemaObject, retryPolicy);
 
     this.rerankingProvider = rerankingProvider;
@@ -55,6 +58,8 @@ public class RerankingTask<SchemaT extends TableBasedSchemaObject>
     this.userProjection = userProjection;
     this.deferredReads = deferredReads;
     this.limit = limit;
+    this.rerankingCredentials =
+        Objects.requireNonNull(rerankingCredentials, "rerankingCredentials must not be null");
 
     setStatus(TaskStatus.READY);
   }
@@ -121,7 +126,8 @@ public class RerankingTask<SchemaT extends TableBasedSchemaObject>
         query,
         dedupResult.deduplicatedDocuments(),
         limit,
-        rerankMetrics);
+        rerankMetrics,
+        rerankingCredentials);
   }
 
   @Override
@@ -223,6 +229,7 @@ public class RerankingTask<SchemaT extends TableBasedSchemaObject>
     private final List<ScoredDocument> unrankedDocs;
     private final int limit;
     private final RerankingMetrics rerankingMetrics;
+    private final RerankingCredentials rerankingCredentials;
 
     RerankingResultSupplier(
         CommandContext<?> commandContext,
@@ -230,13 +237,15 @@ public class RerankingTask<SchemaT extends TableBasedSchemaObject>
         RerankingQuery query,
         List<ScoredDocument> unrankedDocs,
         int limit,
-        RerankingMetrics rerankingMetrics) {
+        RerankingMetrics rerankingMetrics,
+        RerankingCredentials rerankingCredentials) {
       this.commandContext = commandContext;
       this.rerankingProvider = rerankingProvider;
       this.query = query;
       this.unrankedDocs = unrankedDocs;
       this.limit = limit;
       this.rerankingMetrics = rerankingMetrics;
+      this.rerankingCredentials = rerankingCredentials;
     }
 
     @Override
@@ -278,9 +287,7 @@ public class RerankingTask<SchemaT extends TableBasedSchemaObject>
                     commandContext.requestTracing(),
                     rerankingProvider,
                     new RerankingProvider.RerankingResponse(
-                        List.of(),
-                        rerankingProvider.createEmptyModelUsage(
-                            commandContext.requestContext().getRerankingCredentials())),
+                        List.of(), rerankingProvider.createEmptyModelUsage(rerankingCredentials)),
                     unrankedDocs,
                     limit));
       }
@@ -307,8 +314,7 @@ public class RerankingTask<SchemaT extends TableBasedSchemaObject>
       var sample = rerankingMetrics.startCallLatency();
 
       return rerankingProvider
-          .rerank(
-              query.query(), passages, commandContext.requestContext().getRerankingCredentials())
+          .rerank(query.query(), passages, rerankingCredentials)
           // Use .eventually() to execute the provided Runnable when the Uni terminates,
           // either successfully (onItem) or with a failure (onFailure).
           // This is preferred over .onItemOrFailure() when the side-effect action is identical

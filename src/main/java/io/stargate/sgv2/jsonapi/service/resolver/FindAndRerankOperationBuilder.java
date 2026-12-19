@@ -165,7 +165,8 @@ class FindAndRerankOperationBuilder {
             rerankStep.passageLocator(),
             rerankStep.projector(),
             resultsWithSource,
-            rerankStep.limit());
+            rerankStep.limit(),
+            rerankStep.rerankingCredentials());
 
     // there is only 1 task, but making it clear that we want sequential for this step
     TaskGroup<RerankingTask<CollectionSchemaObject>, CollectionSchemaObject> taskGroup =

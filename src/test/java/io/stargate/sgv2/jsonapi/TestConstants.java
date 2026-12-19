@@ -25,7 +25,10 @@ import io.stargate.sgv2.jsonapi.service.embedding.operation.EmbeddingProvider;
 import io.stargate.sgv2.jsonapi.service.embedding.operation.EmbeddingProviderFactory;
 import io.stargate.sgv2.jsonapi.service.provider.ApiModelSupport;
 import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfig;
+import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfig.RerankingProviderConfig.AuthenticationConfig;
+import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfig.RerankingProviderConfig.AuthenticationType;
 import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfigImpl;
+import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfigImpl.RerankingProviderConfigImpl.AuthenticationConfigImpl;
 import io.stargate.sgv2.jsonapi.service.reranking.operation.RerankingProviderFactory;
 import io.stargate.sgv2.jsonapi.service.schema.*;
 import io.stargate.sgv2.jsonapi.service.schema.collections.CollectionIndexingConfig;
@@ -384,6 +387,7 @@ public class TestConstants {
     var noOpBilling = noOpBilling();
     var requestContext = mock(RequestContext.class);
     when(requestContext.tenant()).thenReturn(TENANT);
+    when(requestContext.authToken()).thenReturn(AUTH_TOKEN);
     when(requestContext.getEmbeddingCredentials()).thenReturn(EMBEDDING_CREDENTIALS);
     when(requestContext.apiFeatures()).thenReturn(API_FEATURES);
     when(requestContext.billing()).thenReturn(noOpBilling);
@@ -469,6 +473,8 @@ public class TestConstants {
    * rerank service of a collection, or a command override, is validated the same way as in
    * production. A mocked config has no providers and rejects every override.
    *
+   * <p>The provider supports the NONE authentication, the same as "nvidia" in production.
+   *
    * @param providerName Name of the provider, the collection schema objects use "nvidia".
    * @param enabled If the provider is enabled.
    * @param models The models of the provider, see {@link #rerankingModelConfig(String,
@@ -478,11 +484,28 @@ public class TestConstants {
       String providerName,
       boolean enabled,
       RerankingProvidersConfig.RerankingProviderConfig.ModelConfig... models) {
+    return rerankingProvidersConfig(
+        providerName,
+        enabled,
+        Map.of(AuthenticationType.NONE, new AuthenticationConfigImpl(true, List.of())),
+        models);
+  }
+
+  /**
+   * Same as {@link #rerankingProvidersConfig(String, boolean,
+   * RerankingProvidersConfig.RerankingProviderConfig.ModelConfig...)}, for a provider with other
+   * authentication types.
+   */
+  public static RerankingProvidersConfig rerankingProvidersConfig(
+      String providerName,
+      boolean enabled,
+      Map<AuthenticationType, AuthenticationConfig> supportedAuthentications,
+      RerankingProvidersConfig.RerankingProviderConfig.ModelConfig... models) {
     return new RerankingProvidersConfigImpl(
         Map.of(
             providerName,
             new RerankingProvidersConfigImpl.RerankingProviderConfigImpl(
-                false, providerName, enabled, Map.of(), List.of(models))));
+                false, providerName, enabled, supportedAuthentications, List.of(models))));
   }
 
   /**
