@@ -2,6 +2,7 @@ package io.stargate.sgv2.jsonapi.service.reranking.configuration;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.smallrye.config.WithDefault;
+import io.stargate.sgv2.jsonapi.config.constants.HttpConstants;
 import io.stargate.sgv2.jsonapi.service.provider.ApiModelSupport;
 import io.stargate.sgv2.jsonapi.service.schema.collections.CollectionRerankDef;
 import java.util.List;
@@ -22,11 +23,26 @@ public interface RerankingProvidersConfig {
     @JsonProperty
     boolean enabled();
 
+    /** The authentication types of the provider. A type that is not in the map is not supported. */
     @JsonProperty
     Map<AuthenticationType, AuthenticationConfig> supportedAuthentications();
 
     enum AuthenticationType {
+      /**
+       * The provider is internal, we host it. The user does not need to send a token, the auth
+       * token of the request is sent to the provider.
+       *
+       * <p><b>NOTE:</b> do not use this for an external provider that needs no token. The auth
+       * token of the user would leak to that provider.
+       *
+       * <p>TODO: rename this to INTERNAL. The name is public, it is in the findRerankingProviders
+       * response, in the config and in the response of the embedding gateway.
+       */
       NONE,
+      /**
+       * The user must send the token for the provider in the {@link
+       * HttpConstants#RERANKING_AUTHENTICATION_TOKEN_HEADER_NAME} header.
+       */
       HEADER,
       SHARED_SECRET
     }

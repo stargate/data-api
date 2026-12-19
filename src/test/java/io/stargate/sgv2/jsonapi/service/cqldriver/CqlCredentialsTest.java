@@ -14,4 +14,12 @@ public class CqlCredentialsTest {
     assertThat(new CqlCredentials.TokenCredentials("abcdefgh").toString())
         .isEqualTo("TokenCredentials{token='abcd...', isAnonymous=false}");
   }
+
+  @Test
+  public void toStringRedactsUsernameAndPassword() {
+    assertThat(
+            new CqlCredentials.UsernamePasswordCredentials("test-user", "test-password").toString())
+        .isEqualTo(
+            "UsernamePasswordCredentials{userName='REDACTED', password='REDACTED', isAnonymous=false}");
+  }
 }

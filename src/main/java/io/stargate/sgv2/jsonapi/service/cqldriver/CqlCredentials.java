@@ -1,5 +1,7 @@
 package io.stargate.sgv2.jsonapi.service.cqldriver;
 
+import static io.stargate.sgv2.jsonapi.util.StringUtil.redact;
+
 import com.datastax.oss.driver.api.core.CqlSessionBuilder;
 import io.quarkus.security.UnauthorizedException;
 import java.util.Base64;
@@ -74,10 +76,9 @@ public interface CqlCredentials {
     @Override
     public String toString() {
       // Don't log the full token, just the first 4 chars
-      final String tokenDesc = (token.length() <= 4) ? token : (token.substring(0, 4) + "...");
       return new StringBuilder("TokenCredentials{")
           .append("token='")
-          .append(tokenDesc)
+          .append(redact(token, 4))
           .append("', isAnonymous=")
           .append(isAnonymous())
           .append('}')
@@ -111,9 +112,11 @@ public interface CqlCredentials {
     public String toString() {
       // Don't include any username or password
       return new StringBuilder("UsernamePasswordCredentials{")
-          .append("userName='REDACTED'")
-          .append(", password='REDACTED'")
-          .append(", isAnonymous=")
+          .append("userName='")
+          .append(redact(userName))
+          .append("', password='")
+          .append(redact(password))
+          .append("', isAnonymous=")
           .append(isAnonymous())
           .append('}')
           .toString();

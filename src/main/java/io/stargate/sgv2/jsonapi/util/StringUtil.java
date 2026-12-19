@@ -28,4 +28,30 @@ public class StringUtil {
     }
     return value;
   }
+
+  /** Same as {@link #redact(String, int)}, but keeps no chars. */
+  public static String redact(String secret) {
+    return redact(secret, 0);
+  }
+
+  /**
+   * Makes a secret safe to print, e.g. in a log.
+   *
+   * <p>Keep the first 4 chars of a token to see if its value makes sense. They often show the
+   * scheme, e.g. <code>nvapi-</code>, and they are not enough to use the token.
+   *
+   * @param secret The secret to print, null prints as "null".
+   * @param keepChars The number of chars to keep from the start of the secret, 0 to keep none.
+   * @return "REDACTED" when no chars are kept, otherwise the first chars and "...". A secret that
+   *     is not longer than <code>keepChars</code> is not changed.
+   */
+  public static String redact(String secret, int keepChars) {
+    if (secret == null) {
+      return "null";
+    }
+    if (keepChars <= 0) {
+      return "REDACTED";
+    }
+    return secret.length() <= keepChars ? secret : secret.substring(0, keepChars) + "...";
+  }
 }

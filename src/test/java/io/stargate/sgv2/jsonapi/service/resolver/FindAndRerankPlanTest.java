@@ -9,6 +9,7 @@ import io.stargate.sgv2.jsonapi.TestConstants;
 import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.FieldSortExpression;
 import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.LexicalSortExpression;
 import io.stargate.sgv2.jsonapi.api.model.command.clause.sort.SortExpression2.VectorSortExpression;
+import io.stargate.sgv2.jsonapi.api.request.RerankingCredentials;
 import io.stargate.sgv2.jsonapi.service.cqldriver.executor.VectorizeDefinition;
 import io.stargate.sgv2.jsonapi.service.operation.reranking.Rank;
 import io.stargate.sgv2.jsonapi.service.operation.reranking.RerankingQuery;
@@ -315,6 +316,7 @@ class FindAndRerankPlanTest {
         mock(RerankingQuery.class),
         PathMatchLocator.forPath("body"),
         DocumentProjector.defaultProjector(),
-        limit);
+        limit,
+        new RerankingCredentials(new TestConstants().TENANT, "rerank-token"));
   }
 }

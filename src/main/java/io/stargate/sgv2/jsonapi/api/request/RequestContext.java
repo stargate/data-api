@@ -48,6 +48,7 @@ public class RequestContext implements LoggingMDCContext {
   private final HttpHeaderAccess httpHeaders;
 
   private final EmbeddingCredentials embeddingCredentials;
+  // null when the user did not send a token for the reranking provider
   private final RerankingCredentials rerankingCredentials;
 
   // created on demand, otherwise we need to read from config too early when
@@ -98,10 +99,7 @@ public class RequestContext implements LoggingMDCContext {
     this.embeddingCredentials =
         embeddingCredentialsResolver.get().resolveEmbeddingCredentials(tenant, routingContext);
 
-    this.rerankingCredentials =
-        HeaderBasedRerankingKeyResolver.resolveRerankingKey(routingContext)
-            .map(s -> new RerankingCredentials(tenant, normalizeOptionalString(s)))
-            .orElseGet(() -> new RerankingCredentials(tenant, authToken));
+    this.rerankingCredentials = readRerankingCredentials(tenant, routingContext);
   }
 
   @Inject
@@ -123,16 +121,24 @@ public class RequestContext implements LoggingMDCContext {
     this.embeddingCredentials =
         embeddingCredentialsResolver.get().resolveEmbeddingCredentials(tenant, routingContext);
 
-    // user specified the reranking key in the request header, use that.
-    // fall back to whatever they provided as the auth token for the API
-    this.rerankingCredentials =
-        HeaderBasedRerankingKeyResolver.resolveRerankingKey(routingContext)
-            .map(s -> new RerankingCredentials(tenant, normalizeOptionalString(s)))
-            .orElseGet(() -> new RerankingCredentials(tenant, authToken));
+    this.rerankingCredentials = readRerankingCredentials(tenant, routingContext);
   }
 
   private static String generateRequestId() {
     return UUID_V7_GENERATOR.generate().toString();
+  }
+
+  /**
+   * Reads the credentials the user sent for the reranking provider.
+   *
+   * @return The credentials, or null when the token is missing or blank.
+   */
+  private static RerankingCredentials readRerankingCredentials(
+      Tenant tenant, RoutingContext routingContext) {
+    var token =
+        normalizeOptionalString(
+            HeaderBasedRerankingTokenResolver.resolveRerankingToken(routingContext));
+    return token.isEmpty() ? null : new RerankingCredentials(tenant, token);
   }
 
   /**
@@ -166,6 +172,15 @@ public class RequestContext implements LoggingMDCContext {
     return embeddingCredentials;
   }
 
+  /**
+   * The credentials the user sent for the reranking provider, see {@link
+   * HeaderBasedRerankingTokenResolver}.
+   *
+   * <p>It is null when the user did not send a token.
+   *
+   * <p>TODO: replace the null with an instance for missing credentials. This needs a common
+   * approach for all credentials classes, see https://github.com/stargate/data-api/issues/2720
+   */
   public RerankingCredentials getRerankingCredentials() {
     return rerankingCredentials;
   }
