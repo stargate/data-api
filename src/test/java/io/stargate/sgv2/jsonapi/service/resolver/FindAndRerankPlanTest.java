@@ -317,6 +317,6 @@ class FindAndRerankPlanTest {
         PathMatchLocator.forPath("body"),
         DocumentProjector.defaultProjector(),
         limit,
-        new RerankingCredentials(new TestConstants().TENANT, "rerank-key"));
+        new RerankingCredentials(new TestConstants().TENANT, "rerank-token"));
   }
 }

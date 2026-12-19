@@ -102,7 +102,7 @@ class FindAndRerankOperationBuilderTest {
       new CollectionRerankDef.RerankServiceDef("nvidia", TestConstants.RERANK_MODEL, null, null);
 
   private static final RerankingCredentials RERANKING_CREDENTIALS =
-      new RerankingCredentials(new TestConstants().TENANT, "rerank-key");
+      new RerankingCredentials(new TestConstants().TENANT, "rerank-token");
 
   private static final FindAndRerankPlan.RerankStep RERANK_STEP =
       new FindAndRerankPlan.RerankStep(

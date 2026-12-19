@@ -41,7 +41,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -86,7 +85,7 @@ class FindAndRerankPlannerTest {
   private static final AuthenticationConfig DISABLED =
       new AuthenticationConfigImpl(false, List.of());
 
-  /** The authentication types of a provider that needs a key from the user. */
+  /** The authentication types of a provider that needs a token from the user. */
   private static final Map<AuthenticationType, AuthenticationConfig> HEADER_ONLY =
       Map.of(AuthenticationType.NONE, DISABLED, AuthenticationType.HEADER, ENABLED);
 
@@ -691,10 +690,9 @@ class FindAndRerankPlannerTest {
   void usesCredentialsOfUserForAnyProvider(
       String description, Map<AuthenticationType, AuthenticationConfig> supportedAuthentications)
       throws Exception {
-    var userCredentials = new RerankingCredentials(TEST_CONSTANTS.TENANT, "user-key");
+    var userCredentials = new RerankingCredentials(TEST_CONSTANTS.TENANT, "user-token");
     var commandContext = commandContext(supportedAuthentications);
-    when(commandContext.requestContext().getRerankingCredentials())
-        .thenReturn(Optional.of(userCredentials));
+    when(commandContext.requestContext().getRerankingCredentials()).thenReturn(userCredentials);
 
     var plan = FindAndRerankPlanner.plan(command(VECTOR_SORT, RERANK_OPTIONS), commandContext);
 
@@ -719,18 +717,18 @@ class FindAndRerankPlannerTest {
 
   /** The request has an auth token, so these cases fail if the planner sends it to the provider. */
   @ParameterizedTest(name = "{0}")
-  @MethodSource("authenticationTypesThatNeedKey")
-  void rejectsMissingKey(
+  @MethodSource("authenticationTypesThatNeedToken")
+  void rejectsMissingToken(
       String description, Map<AuthenticationType, AuthenticationConfig> supportedAuthentications)
       throws Exception {
-    assertMissingKey(
+    assertMissingToken(
         description,
         command(VECTOR_SORT, RERANK_OPTIONS),
         commandContext(supportedAuthentications),
         "nvidia");
   }
 
-  static Stream<Arguments> authenticationTypesThatNeedKey() {
+  static Stream<Arguments> authenticationTypesThatNeedToken() {
     return Stream.of(
         Arguments.of("NONE disabled, HEADER enabled", HEADER_ONLY),
         Arguments.of("NONE not in the config", Map.of(AuthenticationType.HEADER, ENABLED)),
@@ -738,20 +736,20 @@ class FindAndRerankPlannerTest {
   }
 
   @Test
-  void rejectsMissingKeyWhenRequestHasNoAuthToken() throws Exception {
+  void rejectsMissingTokenWhenRequestHasNoAuthToken() throws Exception {
     var commandContext = commandContext(Map.of(AuthenticationType.NONE, ENABLED));
     when(commandContext.requestContext().authToken()).thenReturn("");
 
-    assertMissingKey(
+    assertMissingToken(
         "no auth token", command(VECTOR_SORT, RERANK_OPTIONS), commandContext, "nvidia");
   }
 
   /**
    * The provider of the collection accepts the auth token, but the provider of the rerank option
-   * does not, so the command needs a key.
+   * does not, so the command needs a token.
    */
   @Test
-  void rejectsMissingKeyForProviderOfRerankOption() throws Exception {
+  void rejectsMissingTokenForProviderOfRerankOption() throws Exception {
     var model =
         rerankingModelConfig(TestConstants.RERANK_MODEL, ApiModelSupport.SupportStatus.SUPPORTED);
     var providers = new HashMap<>(rerankingProvidersConfig("nvidia", true, model).providers());
@@ -766,7 +764,7 @@ class FindAndRerankPlannerTest {
         """
             .formatted(TestConstants.RERANK_MODEL);
 
-    assertMissingKey(
+    assertMissingToken(
         "provider of the rerank option", command(VECTOR_SORT, options), commandContext, "external");
   }
 
@@ -1450,8 +1448,8 @@ class FindAndRerankPlannerTest {
   // Helpers / no more tests below
   // ===========================================================================================
 
-  /** Asserts planning fails because the provider needs a key and the request does not have one. */
-  private static void assertMissingKey(
+  /** Asserts planning fails because the provider needs a token and the request has none. */
+  private static void assertMissingToken(
       String description,
       FindAndRerankCommand command,
       CommandContext<CollectionSchemaObject> commandContext,
@@ -1464,11 +1462,12 @@ class FindAndRerankPlannerTest {
 
     assertThat(ex.code)
         .as(description)
-        .isEqualTo(SchemaException.Code.RERANKING_PROVIDER_AUTHENTICATION_KEY_NOT_PROVIDED.name());
+        .isEqualTo(
+            SchemaException.Code.RERANKING_PROVIDER_AUTHENTICATION_TOKEN_NOT_PROVIDED.name());
     assertThat(ex.body)
         .as(description)
         .contains("The reranking provider is: %s.".formatted(provider))
-        .contains("The header for the API key is: reranking-api-key.");
+        .contains("The header for the API token is: reranking-api-key.");
   }
 
   /** Asserts planning fails with the exception and code, returns the exception for more checks. */
