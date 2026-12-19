@@ -1,6 +1,7 @@
 package io.stargate.sgv2.jsonapi.service.reranking.operation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
@@ -10,6 +11,7 @@ import io.stargate.sgv2.jsonapi.service.provider.ApiModelSupport;
 import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfig;
 import io.stargate.sgv2.jsonapi.service.reranking.configuration.RerankingProvidersConfigImpl;
 import io.stargate.sgv2.jsonapi.testresource.NoGlobalResourcesTestProfile;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
@@ -34,6 +36,16 @@ public class NvidiaRerankingProviderTest {
           false,
           "https://us-west-2.api-dev.ai.datastax.com/nvidia/v1/ranking",
           REQUEST_PROPERTIES);
+
+  @Test
+  void rejectsMissingCredentials() {
+    var provider = new NvidiaRerankingProvider(MODEL_CONFIG);
+
+    assertThatThrownBy(
+            () -> provider.rerank(1, "test query", List.of("passage1", "passage2"), null))
+        .isExactlyInstanceOf(NullPointerException.class)
+        .hasMessage("rerankingCredentials must not be null");
+  }
 
   @Test
   void testTenantIdIsExtractedFromCredentials() {
