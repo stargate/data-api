@@ -3,9 +3,13 @@ package io.stargate.sgv2.jsonapi.api.v1.mcp;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.stargate.sgv2.jsonapi.api.model.command.CommandName;
+import jakarta.json.Json;
+import jakarta.json.JsonArray;
+import java.io.StringReader;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class McpOAuthScopeTest {
 
@@ -39,5 +43,98 @@ class McpOAuthScopeTest {
     assertThat(McpOAuthScope.DROP.isGrantedBy("astra:db:write astra:db:admin")).isFalse();
     assertThat(McpOAuthScope.ADMIN.isGrantedBy("astra:db:drop")).isFalse();
     assertThat(McpOAuthScope.WRITE.isGrantedBy("astra:db:drop")).isFalse();
+  }
+
+  @Test
+  void anAbsentAuthorizationDetailsClaimSetsNoLimit() {
+    assertThat(McpOAuthScope.DROP.isAllowedBy(null, "db1", "ks1")).isTrue();
+  }
+
+  @Test
+  void anAstraDatabaseEntryLimitsTheDatabaseKeyspacesAndActions() {
+    var claim =
+        details(
+            """
+            [{"type": "astra_database", "database_id": "DB1",
+              "keyspaces": ["ks1", "ks2"], "actions": ["read", "write"]}]
+            """);
+
+    assertThat(McpOAuthScope.READ.isAllowedBy(claim, "db1", "ks2")).isTrue();
+    assertThat(McpOAuthScope.WRITE.isAllowedBy(claim, "db1", "ks1")).isTrue();
+    assertThat(McpOAuthScope.READ.isAllowedBy(claim, "db1", null))
+        .as("a call with no keyspace target")
+        .isTrue();
+
+    assertThat(McpOAuthScope.READ.isAllowedBy(claim, "db2", "ks1")).isFalse();
+    assertThat(McpOAuthScope.READ.isAllowedBy(claim, "db1", "ks3")).isFalse();
+    assertThat(McpOAuthScope.READ.isAllowedBy(claim, "db1", "KS1"))
+        .as("keyspace names are case-sensitive")
+        .isFalse();
+    assertThat(McpOAuthScope.ADMIN.isAllowedBy(claim, "db1", "ks1")).isFalse();
+    assertThat(McpOAuthScope.DROP.isAllowedBy(claim, "db1", "ks1")).isFalse();
+  }
+
+  @Test
+  void theWriteActionCoversReadsButNotTheReverse() {
+    assertThat(
+            McpOAuthScope.READ.isAllowedBy(
+                details("[{\"type\": \"astra_database\", \"actions\": [\"write\"]}]"),
+                "db1",
+                "ks1"))
+        .isTrue();
+    assertThat(
+            McpOAuthScope.WRITE.isAllowedBy(
+                details("[{\"type\": \"astra_database\", \"actions\": [\"read\"]}]"), "db1", "ks1"))
+        .isFalse();
+  }
+
+  @Test
+  void aFieldTheEntryLeavesOutSetsNoLimit() {
+    // RFC 9396 requires only the type.
+    assertThat(
+            McpOAuthScope.DROP.isAllowedBy(
+                details("[{\"type\": \"astra_database\"}]"), "db1", "ks1"))
+        .isTrue();
+  }
+
+  @Test
+  void oneEntryMustCoverTheWholeCall() {
+    var claim =
+        details(
+            """
+            [{"type": "astra_database", "keyspaces": ["ks1"], "actions": ["read"]},
+             {"type": "astra_database", "keyspaces": ["ks2"], "actions": ["write"]}]
+            """);
+
+    assertThat(McpOAuthScope.WRITE.isAllowedBy(claim, "db1", "ks2")).isTrue();
+    assertThat(McpOAuthScope.WRITE.isAllowedBy(claim, "db1", "ks1")).isFalse();
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "[]",
+        "[\"astra_database\"]",
+        "[{\"type\": \"astra_db\"}]",
+        "[{\"database_id\": \"db1\"}]",
+        "[{\"type\": \"astra_database\", \"database_id\": 7}]",
+        "[{\"type\": \"astra_database\", \"keyspaces\": \"ks1\"}]",
+        "[{\"type\": \"astra_database\", \"actions\": null}]"
+      })
+  void aClaimWithNoEntryThatCoversTheCallDeniesIt(String json) {
+    assertThat(McpOAuthScope.READ.isAllowedBy(details(json), "db1", "ks1")).isFalse();
+  }
+
+  @Test
+  void aClaimThatIsNotAnArrayDeniesTheCall() {
+    assertThat(McpOAuthScope.READ.isAllowedBy("astra_database", "db1", "ks1")).isFalse();
+    assertThat(McpOAuthScope.READ.isAllowedBy(details("[{}]").getJsonObject(0), "db1", "ks1"))
+        .isFalse();
+  }
+
+  private static JsonArray details(String json) {
+    try (var reader = Json.createReader(new StringReader(json))) {
+      return reader.readArray();
+    }
   }
 }

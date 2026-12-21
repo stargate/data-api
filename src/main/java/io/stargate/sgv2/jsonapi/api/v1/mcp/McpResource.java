@@ -15,6 +15,10 @@ import io.quarkus.security.identity.SecurityIdentity;
 import io.smallrye.mutiny.Uni;
 import io.stargate.sgv2.jsonapi.ConfigPreLoader;
 import io.stargate.sgv2.jsonapi.api.model.command.*;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.CreateKeyspaceCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.CreateNamespaceCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.DropKeyspaceCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.DropNamespaceCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
 import io.stargate.sgv2.jsonapi.api.request.EmbeddingCredentialsResolver;
 import io.stargate.sgv2.jsonapi.api.request.RequestContext;
@@ -128,6 +132,18 @@ public class McpResource {
         .deferred(
             () -> {
               var requestContext = createRequestContext();
+              // shortcut: findKeyspaces has no keyspace target, so a keyspace-limited token still
+              // lists every keyspace name; filter its result if the names must stay hidden.
+              requireAuthorizationDetails(
+                  requestContext,
+                  command,
+                  switch (command) {
+                    case CreateKeyspaceCommand create -> create.name();
+                    case CreateNamespaceCommand create -> create.name();
+                    case DropKeyspaceCommand drop -> drop.name();
+                    case DropNamespaceCommand drop -> drop.name();
+                    default -> null;
+                  });
               var dbIdentifier = SchemaObjectIdentifier.forDatabase(requestContext.tenant());
 
               return schemaObjectCacheSupplier
@@ -152,6 +168,7 @@ public class McpResource {
         .deferred(
             () -> {
               var requestContext = createRequestContext();
+              requireAuthorizationDetails(requestContext, command, keyspace);
               var keyspaceIdentifier =
                   SchemaObjectIdentifier.forKeyspace(
                       requestContext.tenant(), cqlIdentifierFromUserInput(keyspace));
@@ -180,6 +197,7 @@ public class McpResource {
     return processCommand(
         () -> {
           var requestContext = createRequestContext();
+          requireAuthorizationDetails(requestContext, command, keyspace);
           var unscopedSchemaIdentifier =
               new UnscopedSchemaObjectIdentifier.DefaultKeyspaceScopedName(
                   cqlIdentifierFromUserInput(keyspace), cqlIdentifierFromUserInput(collection));
@@ -298,8 +316,6 @@ public class McpResource {
       return;
     }
     var requiredScope = McpOAuthScope.requiredFor(command.commandName());
-    // shortcut: the authorization_details claim is ignored, so database and keyspace limits in it
-    // are not enforced here; read it once the session service settles the claim's fields.
     if (securityIdentityProvider.get().getPrincipal() instanceof JsonWebToken jwt
         && requiredScope.isGrantedBy(jwt.getClaim("scope"))) {
       return;
@@ -313,6 +329,37 @@ public class McpResource {
             HttpHeaders.WWW_AUTHENTICATE,
             oauthMetadata.insufficientScopeChallenge(context, requiredScope.value()));
     throw new McpException("Insufficient OAuth scope", JsonRpcErrorCodes.SECURITY_ERROR);
+  }
+
+  /**
+   * Apply the limits in the token's {@code authorization_details} claim. This runs after the scope
+   * check, once the request's database and keyspace are known, so the claim can only narrow what
+   * the scope grants.
+   *
+   * @param keyspace The keyspace the command acts on, or null when it acts on none
+   */
+  private void requireAuthorizationDetails(
+      RequestContext requestContext, Command command, String keyspace) {
+    if (!oauthMetadata.bearerEnabled()) {
+      return;
+    }
+    if (securityIdentityProvider.get().getPrincipal() instanceof JsonWebToken jwt
+        && McpOAuthScope.requiredFor(command.commandName())
+            .isAllowedBy(
+                jwt.getClaim("authorization_details"),
+                requestContext.tenant().toString(),
+                keyspace)) {
+      return;
+    }
+
+    // No scope would change the answer, so the challenge names none.
+    var context = routingContextProvider.get();
+    context
+        .response()
+        .setStatusCode(Response.Status.FORBIDDEN.getStatusCode())
+        .putHeader(HttpHeaders.WWW_AUTHENTICATE, oauthMetadata.challenge(context).orElse("Bearer"));
+    throw new McpException(
+        "Token authorization details do not allow this request", JsonRpcErrorCodes.SECURITY_ERROR);
   }
 
   private Uni<CommandResult> executeCommand(CommandContext<?> context, Command command) {

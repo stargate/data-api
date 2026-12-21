@@ -1,6 +1,10 @@
 package io.stargate.sgv2.jsonapi.api.v1.mcp;
 
 import io.stargate.sgv2.jsonapi.api.model.command.CommandName;
+import jakarta.json.JsonArray;
+import jakarta.json.JsonObject;
+import jakarta.json.JsonString;
+import jakarta.json.JsonValue;
 import java.util.Arrays;
 
 /** Scope required for an MCP tool in addition to the underlying database permissions. */
@@ -27,6 +31,48 @@ enum McpOAuthScope {
     }
     var granted = Arrays.asList(scope.split(" +"));
     return granted.contains(value) || (this == READ && granted.contains(WRITE.value));
+  }
+
+  /**
+   * Whether the token's {@code authorization_details} claim allows this scope's action. An absent
+   * claim sets no limit. Otherwise one {@code astra_database} entry must cover the database, the
+   * keyspace, and the action, and a field the entry leaves out sets no limit.
+   *
+   * @param keyspace The keyspace the call acts on, or null when it acts on none
+   */
+  boolean isAllowedBy(Object claim, String databaseId, String keyspace) {
+    if (claim == null) {
+      return true;
+    }
+    return claim instanceof JsonArray entries
+        && entries.stream()
+            .anyMatch(
+                entry ->
+                    entry instanceof JsonObject details
+                        && "astra_database".equals(details.getString("type", null))
+                        && allowsDatabase(details.get("database_id"), databaseId)
+                        && (keyspace == null || lists(details.get("keyspaces"), keyspace))
+                        && (lists(details.get("actions"), action())
+                            || (this == READ && lists(details.get("actions"), WRITE.action()))));
+  }
+
+  /** The claim's word for this scope, such as {@code read}. */
+  private String action() {
+    return value.substring(value.lastIndexOf(':') + 1);
+  }
+
+  private static boolean allowsDatabase(JsonValue limit, String databaseId) {
+    // Database ids are not case-sensitive.
+    return limit == null
+        || (limit instanceof JsonString id && id.getString().equalsIgnoreCase(databaseId));
+  }
+
+  private static boolean lists(JsonValue limit, String wanted) {
+    return limit == null
+        || (limit instanceof JsonArray allowed
+            && allowed.stream()
+                .anyMatch(
+                    item -> item instanceof JsonString name && name.getString().equals(wanted)));
   }
 
   static McpOAuthScope requiredFor(CommandName command) {

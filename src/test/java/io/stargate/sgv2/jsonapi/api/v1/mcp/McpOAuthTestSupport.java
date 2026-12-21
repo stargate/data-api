@@ -39,11 +39,11 @@ final class McpOAuthTestSupport {
     return sign(claims, fixturePrivateKey());
   }
 
-  /** A read token that also carries one more claim, such as {@code authorization_details}. */
-  static String tokenWithClaim(String name, Object value, String audience) {
+  /** A token that also carries one more claim, such as {@code authorization_details}. */
+  static String tokenWithClaim(String scope, String name, Object value, String audience) {
     var claims =
         claims(FIRST_SUBJECT, FIRST_ORG, "read-role", List.of(audience))
-            .put("scope", "astra:db:read")
+            .put("scope", scope)
             .put(name, value);
     return sign(claims, fixturePrivateKey());
   }

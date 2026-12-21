@@ -16,6 +16,7 @@ import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.tokenWithC
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.tokenWithScope;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -32,6 +33,8 @@ import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandStatus;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
 import io.stargate.sgv2.jsonapi.api.request.RequestContext;
+import io.stargate.sgv2.jsonapi.api.request.tenant.Tenant;
+import io.stargate.sgv2.jsonapi.config.DatabaseType;
 import io.stargate.sgv2.jsonapi.exception.APISecurityException;
 import io.stargate.sgv2.jsonapi.service.schema.SchemaObjectCache;
 import io.stargate.sgv2.jsonapi.service.schema.SchemaObjectCacheSupplier;
@@ -45,6 +48,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -53,6 +57,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 @TestProfile(McpOAuthTest.OAuthProfile.class)
 class McpOAuthTest extends McpOAuthRoutingTestBase {
   private static final int UNSUPPORTED_PROTOCOL_VERSION = -32022;
+  // The tests run against a single-tenant database, whose id is fixed.
+  private static final String DATABASE_ID = Tenant.create(DatabaseType.CASSANDRA, null).toString();
 
   @Test
   void validJwtListsToolsWithoutAStoredSession() {
@@ -142,9 +148,12 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
   }
 
   private void assertDatabaseDenial() {
-    var response =
-        providerRequest(1).header("Authorization", "Bearer " + firstToken()).post(mcpPath());
-    assertThat(response.statusCode()).isEqualTo(403);
+    assertDatabaseDenial(
+        providerRequest(1).header("Authorization", "Bearer " + firstToken()).post(mcpPath()));
+  }
+
+  private void assertDatabaseDenial(Response response) {
+    assertThat(response.statusCode()).as(response.asString()).isEqualTo(403);
     assertThat(response.header("WWW-Authenticate"))
         .isEqualTo("Bearer resource_metadata=\"" + expectedMetadataUrl() + "\"");
     assertThat(response.jsonPath().getBoolean("result.isError")).isTrue();
@@ -182,21 +191,114 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
   }
 
   @Test
-  void aTokenCarryingAuthorizationDetailsStillRunsToolsItsScopeAllows() {
-    // The claim's fields are not settled yet. This entry uses the common fields of RFC 9396.
+  void authorizationDetailsThatCoverTheCallLetItRun() {
     captureCredentials();
     String jwt =
-        tokenWithClaim(
-            "authorization_details",
-            List.of(
-                Map.of(
-                    "type", "astra_db",
-                    "locations", List.of(expectedResource()),
-                    "actions", List.of("read"))),
-            expectedResource());
+        tokenWithDetails(
+            "astra:db:read",
+            Map.of(
+                "type",
+                "astra_database",
+                "database_id",
+                DATABASE_ID,
+                "keyspaces",
+                List.of("ks1"),
+                "actions",
+                List.of("read")));
 
     assertResponseComplete(
         providerRequest(1).header("Authorization", "Bearer " + jwt).post(mcpPath()), 1);
+  }
+
+  @Test
+  void authorizationDetailsLetAListedKeyspaceReachTheDatabase() {
+    var cache = mock(SchemaObjectCache.class);
+    when(cache.getKeyspace(any(), any(), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().failure(databaseDenial()));
+    var supplier = mock(SchemaObjectCacheSupplier.class);
+    when(supplier.get()).thenReturn(cache);
+    QuarkusMock.installMockForType(supplier, SchemaObjectCacheSupplier.class);
+    String jwt =
+        tokenWithDetails(
+            "astra:db:read", Map.of("type", "astra_database", "keyspaces", List.of("ks1")));
+
+    // The database answers, so the claim let the call through.
+    assertDatabaseDenial(
+        toolRequest("findCollections", Map.of("keyspace", "ks1"))
+            .header("Authorization", "Bearer " + jwt)
+            .post(mcpPath()));
+  }
+
+  @Test
+  void authorizationDetailsBlockAKeyspaceTheyDoNotList() {
+    String jwt =
+        tokenWithDetails(
+            "astra:db:read", Map.of("type", "astra_database", "keyspaces", List.of("ks1")));
+
+    assertBlockedByAuthorizationDetails(
+        toolRequest("findCollections", Map.of("keyspace", "ks2"))
+            .header("Authorization", "Bearer " + jwt)
+            .post(mcpPath()));
+  }
+
+  @Test
+  void authorizationDetailsBlockACollectionInAKeyspaceTheyDoNotList() {
+    String jwt =
+        tokenWithDetails(
+            "astra:db:write", Map.of("type", "astra_database", "keyspaces", List.of("ks1")));
+
+    // The collection has the listed keyspace's name, so the check must read the keyspace argument.
+    assertBlockedByAuthorizationDetails(
+        toolRequest(
+                "insertOne",
+                Map.of("keyspace", "ks2", "collection", "ks1", "document", Map.of("x", 1)))
+            .header("Authorization", "Bearer " + jwt)
+            .post(mcpPath()));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"createKeyspace, astra:db:admin", "dropKeyspace, astra:db:drop"})
+  void authorizationDetailsBlockCreatingOrDroppingAKeyspaceTheyDoNotList(
+      String tool, String scope) {
+    String jwt =
+        tokenWithDetails(scope, Map.of("type", "astra_database", "keyspaces", List.of("ks1")));
+
+    assertBlockedByAuthorizationDetails(
+        toolRequest(tool, Map.of("name", "ks2"))
+            .header("Authorization", "Bearer " + jwt)
+            .post(mcpPath()));
+  }
+
+  @Test
+  void authorizationDetailsBlockAnActionTheyDoNotList() {
+    String jwt =
+        tokenWithDetails(
+            "astra:db:write", Map.of("type", "astra_database", "actions", List.of("read")));
+
+    assertBlockedByAuthorizationDetails(
+        toolRequest(
+                "insertOne",
+                Map.of("keyspace", "ks1", "collection", "items", "document", Map.of("x", 1)))
+            .header("Authorization", "Bearer " + jwt)
+            .post(mcpPath()));
+  }
+
+  @Test
+  void authorizationDetailsForAnotherDatabaseBlockTheCall() {
+    String jwt =
+        tokenWithDetails(
+            "astra:db:read", Map.of("type", "astra_database", "database_id", "another-database"));
+
+    assertBlockedByAuthorizationDetails(
+        providerRequest(1).header("Authorization", "Bearer " + jwt).post(mcpPath()));
+  }
+
+  @Test
+  void authorizationDetailsWithoutAnAstraDatabaseEntryBlockTheCall() {
+    String jwt = tokenWithDetails("astra:db:read", Map.of("type", "astra_db"));
+
+    assertBlockedByAuthorizationDetails(
+        providerRequest(1).header("Authorization", "Bearer " + jwt).post(mcpPath()));
   }
 
   @ParameterizedTest
@@ -368,6 +470,18 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
     return request("tools/call")
         .header("Mcp-Name", name)
         .body(McpHttpTestSupport.toolPayload(1, name, args));
+  }
+
+  private String tokenWithDetails(String scope, Map<String, Object> entry) {
+    return tokenWithClaim(scope, "authorization_details", List.of(entry), expectedResource());
+  }
+
+  private void assertBlockedByAuthorizationDetails(Response response) {
+    assertThat(assertRpcError(response, 403, JsonRpcErrorCodes.SECURITY_ERROR).getString("message"))
+        .isEqualTo("Token authorization details do not allow this request");
+    assertThat(response.header("WWW-Authenticate"))
+        .isEqualTo("Bearer resource_metadata=\"" + expectedMetadataUrl() + "\"");
+    verifyNoInteractions(commandProcessor);
   }
 
   private void assertInsufficientScope(Response response, String requiredScope) {
