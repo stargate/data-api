@@ -244,7 +244,7 @@ Under OAuth, the first write needs a token with the `astra:db:admin` scope, beca
 
 ### OAuth audiences
 
-Every endpoint is its own protected resource, with its own challenge, its own metadata and its own audience. The resource URL is the public base URL plus the endpoint path, and the metadata is served at `/.well-known/oauth-protected-resource` followed by that path, for example `/.well-known/oauth-protected-resource/v1/mcp/common/mem0`. A token must carry exactly that URL as its sole audience, and a token for another endpoint is rejected with HTTP 401. List each resource you turned on:
+Every endpoint is its own protected resource, with its own challenge, its own metadata and its own audience. The resource URL is the public base URL plus the endpoint path, and the metadata is served at `/.well-known/oauth-protected-resource` followed by that path, for example `/.well-known/oauth-protected-resource/v1/mcp/common/mem0`. A token must carry exactly that URL in its `aud` claim. A token that does not name the endpoint is rejected with HTTP 401, and a token that names several endpoints works on each of them. List each resource you turned on:
 
 ```properties
 mp.jwt.verify.audiences=https://api.example.com/v1/mcp,https://api.example.com/v1/mcp/common/mem0,https://api.example.com/v1/mcp/common/supermemory
