@@ -176,7 +176,7 @@ If the keyspace already has a collection named `agent_memory`, or a table by tha
 
 ### OAuth deployments
 
-The memory endpoint is its own protected resource, with its own challenge and metadata. Its resource URL is the public base URL plus the endpoint path, and its metadata is served at `/.well-known/oauth-protected-resource/v1/mcp/memory`. A memory token must carry exactly that URL as its sole audience, and a token for one endpoint is rejected on the other with HTTP 401. List each published resource in the allowed audiences:
+The memory endpoint is its own protected resource, with its own challenge and metadata. Its resource URL is the public base URL plus the endpoint path, and its metadata is served at `/.well-known/oauth-protected-resource/v1/mcp/memory`. A memory token must carry exactly that URL in its `aud` claim. A token that names only one endpoint is rejected on the other with HTTP 401, and a token that names both works on both. List each published resource in the allowed audiences:
 
 ```properties
 mp.jwt.verify.audiences=https://api.example.com/v1/mcp,https://api.example.com/v1/mcp/memory
