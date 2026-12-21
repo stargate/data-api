@@ -264,8 +264,9 @@ class McpOAuthMetadataTest {
     var request = request(ENDPOINT, DATABASE_HOST, -1);
     assertThat(metadata.audienceFromRequestHost()).isTrue();
     assertThat(metadata.acceptsAudience(request, Set.of(DATABASE_RESOURCE))).isTrue();
+    // One session can cover several MCP servers, so the token may name other resources too.
     assertThat(metadata.acceptsAudience(request, Set.of("another-audience", DATABASE_RESOURCE)))
-        .isFalse();
+        .isTrue();
     assertThat(
             metadata.acceptsAudience(
                 request, Set.of("https://db-two-eu-west-1.apps.example.test/v1/mcp")))
@@ -300,7 +301,7 @@ class McpOAuthMetadataTest {
     assertThat(metadata.audienceFromRequestHost()).isFalse();
     assertThat(metadata.acceptsAudience(request, Set.of(resource))).isTrue();
     assertThat(metadata.acceptsAudience(request, Set.of(otherAudience))).isFalse();
-    assertThat(metadata.acceptsAudience(request, Set.of(resource, otherAudience))).isFalse();
+    assertThat(metadata.acceptsAudience(request, Set.of(resource, otherAudience))).isTrue();
     assertThat(metadata.acceptsAudience(request, null)).isFalse();
   }
 

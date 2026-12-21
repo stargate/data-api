@@ -155,10 +155,12 @@ public class McpOAuthMetadata {
     return bearerEnabled;
   }
 
-  /** Requires a single audience matching the canonical MCP resource. */
+  /**
+   * Requires the canonical MCP resource among the token's audiences. A token may name other
+   * resources too, because one session can cover several MCP servers.
+   */
   public boolean acceptsAudience(RoutingContext context, Set<String> audience) {
     return audience != null
-        && audience.size() == 1
         && resourceBase(context)
             .map(base -> base.resolve(endpointPath).toString())
             .filter(audience::contains)

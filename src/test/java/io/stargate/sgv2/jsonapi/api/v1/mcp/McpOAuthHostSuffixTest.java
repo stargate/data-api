@@ -95,15 +95,26 @@ class McpOAuthHostSuffixTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {FIRST_HOST, SECOND_HOST, THIRD_HOST})
-  void aTokenWithMultipleDatabaseAudiencesIsRejected(String host) {
+  @ValueSource(strings = {FIRST_HOST, SECOND_HOST})
+  void aTokenNamingSeveralDatabasesListsToolsOnEachOfThem(String host) {
     var response =
-        providerRequest(host)
+        catalogRequest(host)
             .header(
                 "Authorization", "Bearer " + tokenFor(resource(FIRST_HOST), resource(SECOND_HOST)))
             .post(MCP_PATH);
 
-    assertChallenge(response, host);
+    assertResponseComplete(response, 1);
+  }
+
+  @Test
+  void aTokenNamingSeveralDatabasesCannotReachOneItDoesNotName() {
+    var response =
+        providerRequest(THIRD_HOST)
+            .header(
+                "Authorization", "Bearer " + tokenFor(resource(FIRST_HOST), resource(SECOND_HOST)))
+            .post(MCP_PATH);
+
+    assertChallenge(response, THIRD_HOST);
     verifyNoInteractions(commandProcessor);
   }
 

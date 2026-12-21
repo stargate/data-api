@@ -82,7 +82,7 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
   }
 
   @Test
-  void fixedBaseRejectsMultipleAudiences() {
+  void fixedBaseAcceptsATokenThatAlsoNamesOtherResources() {
     String jwt =
         token(
             FIRST_SUBJECT,
@@ -91,8 +91,8 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
             expectedResource(),
             "https://other.example.test/v1/mcp");
 
-    assertChallenge(providerRequest(1).header("Authorization", "Bearer " + jwt).post(mcpPath()));
-    verifyNoInteractions(commandProcessor);
+    assertResponseComplete(
+        catalogRequest(1).header("Authorization", "Bearer " + jwt).post(mcpPath()), 1);
   }
 
   @Test

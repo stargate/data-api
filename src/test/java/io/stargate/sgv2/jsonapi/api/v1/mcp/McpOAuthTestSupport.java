@@ -84,7 +84,8 @@ final class McpOAuthTestSupport {
     return new JsonObject()
         .put("iss", AUTH_SERVER)
         .put("sub", subject)
-        .put("aud", audiences)
+        // The issuer sends one audience as a string and several as an array.
+        .put("aud", audiences.size() == 1 ? audiences.get(0) : audiences)
         .put("iat", now - 60)
         .put("nbf", now - 60)
         .put("exp", now + 300)
