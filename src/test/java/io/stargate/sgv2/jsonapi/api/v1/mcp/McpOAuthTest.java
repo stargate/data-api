@@ -12,6 +12,7 @@ import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.PUBLIC_BAS
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.SECOND_ORG;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.SECOND_SUBJECT;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.token;
+import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.tokenWithClaim;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.tokenWithScope;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -35,6 +36,7 @@ import io.stargate.sgv2.jsonapi.exception.APISecurityException;
 import io.stargate.sgv2.jsonapi.service.schema.SchemaObjectCache;
 import io.stargate.sgv2.jsonapi.service.schema.SchemaObjectCacheSupplier;
 import io.stargate.sgv2.jsonapi.testresource.NoGlobalResourcesTestProfile;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
@@ -163,6 +165,38 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
 
     assertInsufficientScope(response, "astra:db:admin");
     verifyNoInteractions(commandProcessor);
+  }
+
+  @Test
+  void adminScopeCannotDrop() {
+    String jwt =
+        tokenWithScope(
+            FIRST_SUBJECT, FIRST_ORG, "admin-role", "astra:db:admin", expectedResource());
+    var response =
+        toolRequest("dropKeyspace", Map.of("name", "test"))
+            .header("Authorization", "Bearer " + jwt)
+            .post(mcpPath());
+
+    assertInsufficientScope(response, "astra:db:drop");
+    verifyNoInteractions(commandProcessor);
+  }
+
+  @Test
+  void aTokenCarryingAuthorizationDetailsStillRunsToolsItsScopeAllows() {
+    // The claim's fields are not settled yet. This entry uses the common fields of RFC 9396.
+    captureCredentials();
+    String jwt =
+        tokenWithClaim(
+            "authorization_details",
+            List.of(
+                Map.of(
+                    "type", "astra_db",
+                    "locations", List.of(expectedResource()),
+                    "actions", List.of("read"))),
+            expectedResource());
+
+    assertResponseComplete(
+        providerRequest(1).header("Authorization", "Bearer " + jwt).post(mcpPath()), 1);
   }
 
   @ParameterizedTest

@@ -7,7 +7,9 @@ import java.util.Arrays;
 enum McpOAuthScope {
   READ("astra:db:read"),
   WRITE("astra:db:write"),
-  ADMIN("astra:db:admin");
+  ADMIN("astra:db:admin"),
+  // Drops have their own scope, and the admin scope does not include it.
+  DROP("astra:db:drop");
 
   private final String value;
 
@@ -62,14 +64,10 @@ enum McpOAuthScope {
               CREATE_TABLE,
               CREATE_TEXT_INDEX,
               CREATE_TYPE,
-              CREATE_VECTOR_INDEX,
-              DELETE_COLLECTION,
-              DROP_INDEX,
-              DROP_KEYSPACE,
-              DROP_NAMESPACE,
-              DROP_TABLE,
-              DROP_TYPE ->
+              CREATE_VECTOR_INDEX ->
           ADMIN;
+      case DELETE_COLLECTION, DROP_INDEX, DROP_KEYSPACE, DROP_NAMESPACE, DROP_TABLE, DROP_TYPE ->
+          DROP;
       case BEGIN_OFFLINE_SESSION, END_OFFLINE_SESSION, OFFLINE_GET_STATUS, OFFLINE_INSERT_MANY ->
           throw new IllegalArgumentException("Command is unavailable over MCP: " + command);
     };

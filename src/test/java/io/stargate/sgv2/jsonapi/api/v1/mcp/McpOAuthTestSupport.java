@@ -39,6 +39,15 @@ final class McpOAuthTestSupport {
     return sign(claims, fixturePrivateKey());
   }
 
+  /** A read token that also carries one more claim, such as {@code authorization_details}. */
+  static String tokenWithClaim(String name, Object value, String audience) {
+    var claims =
+        claims(FIRST_SUBJECT, FIRST_ORG, "read-role", List.of(audience))
+            .put("scope", "astra:db:read")
+            .put(name, value);
+    return sign(claims, fixturePrivateKey());
+  }
+
   static String invalidToken(InvalidToken kind, String audience) {
     if (kind == InvalidToken.MALFORMED) {
       return "malformed-access-token";

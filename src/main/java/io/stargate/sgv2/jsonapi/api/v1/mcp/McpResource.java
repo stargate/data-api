@@ -298,6 +298,8 @@ public class McpResource {
       return;
     }
     var requiredScope = McpOAuthScope.requiredFor(command.commandName());
+    // shortcut: the authorization_details claim is ignored, so database and keyspace limits in it
+    // are not enforced here; read it once the session service settles the claim's fields.
     if (securityIdentityProvider.get().getPrincipal() instanceof JsonWebToken jwt
         && requiredScope.isGrantedBy(jwt.getClaim("scope"))) {
       return;
