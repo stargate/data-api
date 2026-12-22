@@ -126,7 +126,7 @@ class TableReadDBOperationBuilder<
             taskGroup,
             ReadDBTaskPage.accumulator(commandContext)
                 .singleResponse(singleResponse)
-                .mayReturnVector(commandContext, command),
+                .mayReturnVector(command, orderByWithWarnings.target()),
             List.of(orderByWithWarnings.target()));
 
     return EmbeddingOperationFactory.createOperation(commandContext, tasksAndDeferrables);
