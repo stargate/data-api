@@ -229,8 +229,6 @@ class FindAndRerankPlanner {
 
     // the vector read uses the vector from the vectorize step when there is text to vectorize,
     // otherwise the vector from the command
-    // NOTE: when the sort has both, $vectorize wins and $vector is ignored
-    // TODO: GH #2616 - reject a sort that has both $vectorize and $vector
     reads.add(
         isVectorizeSort(multiLeg)
             ? new FindAndRerankPlan.VectorizeReadPlan(hybridLimits.vectorLimit())

@@ -167,15 +167,6 @@ class FindAndRerankPlannerTest {
             null,
             List.of(vectorRead(DEFAULT_READ_LIMIT))),
         new ReadCase(
-            "$vectorize and $vector, $vectorize is used",
-            """
-            {"$hybrid": {"$vectorize": "cheese", "$vector": [0.1, 0.2, 0.3]}}
-            """,
-            RERANK_OPTIONS,
-            Collection.VECTORIZE_NO_LEXICAL,
-            "cheese",
-            List.of(vectorizeRead(DEFAULT_READ_LIMIT))),
-        new ReadCase(
             "$vectorize and $lexical",
             """
             {"$hybrid": {"$vectorize": "cheese", "$lexical": "cows"}}
