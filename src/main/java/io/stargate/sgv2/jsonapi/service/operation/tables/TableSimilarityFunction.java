@@ -2,15 +2,15 @@ package io.stargate.sgv2.jsonapi.service.operation.tables;
 
 import static com.datastax.oss.driver.api.querybuilder.QueryBuilder.literal;
 
-import com.datastax.oss.driver.api.core.CqlIdentifier;
-import com.datastax.oss.driver.api.core.data.CqlVector;
 import com.datastax.oss.driver.api.querybuilder.select.Select;
 import com.datastax.oss.driver.api.querybuilder.select.Selector;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandContext;
 import io.stargate.sgv2.jsonapi.api.model.command.Projectable;
 import io.stargate.sgv2.jsonapi.api.model.command.VectorSortable;
+import io.stargate.sgv2.jsonapi.service.operation.query.OrderByCqlClause;
 import io.stargate.sgv2.jsonapi.service.schema.tables.TableSchemaObject;
-import io.stargate.sgv2.jsonapi.util.CqlVectorUtil;
+import io.stargate.sgv2.jsonapi.service.shredding.CqlVectorNamedValue;
+import java.util.Objects;
 import java.util.function.Function;
 
 public interface TableSimilarityFunction extends Function<Select, Select> {
@@ -22,73 +22,55 @@ public interface TableSimilarityFunction extends Function<Select, Select> {
   // similarityScore1699123456789 from xxx;
   String SIMILARITY_SCORE_ALIAS = "similarityScore" + System.currentTimeMillis();
 
+  /**
+   * Uses the vector from the resolved ANN sort, not the command's sort clause, because a vectorize
+   * sort only gets its vector when the embedding task runs, after the command is resolved.
+   */
   static <CmdT extends Projectable> TableSimilarityFunction from(
-      CommandContext<TableSchemaObject> ctx, CmdT command) {
-    final TableSchemaObject table = ctx.schemaObject();
-    if (!(command instanceof VectorSortable)) {
+      CommandContext<TableSchemaObject> ctx, CmdT command, OrderByCqlClause orderBy) {
+
+    if (!(command instanceof VectorSortable vectorSortable)
+        || !vectorSortable.includeSimilarityScore().orElse(false)) {
       return NO_OP;
     }
-    var vectorSortable = (VectorSortable) command;
-
-    var sortExpressionOptional = vectorSortable.vectorSortExpression(ctx);
-    if (sortExpressionOptional.isEmpty()) {
-      // nothing to sort on, so nothing to return even if they asked for the similarity score
-      return NO_OP;
-    }
-    var sortExpression = sortExpressionOptional.get();
-
-    var includeSimilarityScore = vectorSortable.includeSimilarityScore().orElse(false);
-    if (!includeSimilarityScore) {
-      // user does not ask for similarityScore
+    if (!(orderBy instanceof TableOrderByANNCqlClause annOrderBy)) {
+      // nothing to score rows against even if they asked for the similarity score
       return NO_OP;
     }
 
-    var requestedVectorColumnPath = sortExpression.pathAsCqlIdentifier();
-    var apiColumnDef =
-        table
-            .apiTableDef()
-            .allColumns()
-            .filterVectorColumnsToContainer()
-            .get(requestedVectorColumnPath);
-    if (apiColumnDef == null) {
-      // column does not exist or is not a vector, ignore because sort will fail
-      return NO_OP;
-    }
+    var sortVector = annOrderBy.sortVector();
+    // the sort resolver only builds an ANN sort on a vector column
+    var vectorColDefinition =
+        ctx.schemaObject()
+            .vectorConfig()
+            .getColumnDefinition(sortVector.name())
+            .orElseThrow(
+                () ->
+                    new IllegalStateException(
+                        "No vector column definition for ANN sort column: "
+                            + sortVector.name().asCql(true)));
 
-    var vectorColDefinition = table.vectorConfig().getColumnDefinition(requestedVectorColumnPath);
-    if (vectorColDefinition.isEmpty()) {
-      // no requested vector column on the table
-      return NO_OP;
-    }
-
-    // similarityFunction is from index, default to cosine. In projection,
-    // we do not care about if the vector column in indexed or not, capture by vector sort.
-    var similarityFunction = vectorColDefinition.get().similarityFunction().cqlProjectionFunction();
-
+    // similarityFunction is from index, default to cosine.
     return new TableSimilarityFunctionImpl(
-        requestedVectorColumnPath,
-        CqlVectorUtil.floatsToCqlVector(sortExpression.getVector()),
-        similarityFunction);
+        sortVector, vectorColDefinition.similarityFunction().cqlProjectionFunction());
   }
 
   boolean canProjectSimilarity();
 
   class TableSimilarityFunctionImpl implements TableSimilarityFunction {
-    private final CqlIdentifier requestedVectorColumnPath;
-    private final CqlVector<Float> vector;
+    private final CqlVectorNamedValue sortVector;
     private final String function;
 
-    public TableSimilarityFunctionImpl(
-        CqlIdentifier requestedVectorColumnPath, CqlVector<Float> vector, String function) {
-      this.requestedVectorColumnPath = requestedVectorColumnPath;
-      this.vector = vector;
-      this.function = function;
+    public TableSimilarityFunctionImpl(CqlVectorNamedValue sortVector, String function) {
+      this.sortVector = Objects.requireNonNull(sortVector, "sortVector must not be null");
+      this.function = Objects.requireNonNull(function, "function must not be null");
     }
 
     @Override
     public Select apply(Select select) {
+      // read the vector here, the statement is built after any vectorize sort is embedded
       return select
-          .function(function, Selector.column(requestedVectorColumnPath), literal(vector))
+          .function(function, Selector.column(sortVector.name()), literal(sortVector.cqlVector()))
           .as(SIMILARITY_SCORE_ALIAS);
     }
 

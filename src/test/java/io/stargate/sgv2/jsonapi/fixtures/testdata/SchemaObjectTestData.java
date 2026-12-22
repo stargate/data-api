@@ -15,4 +15,16 @@ public class SchemaObjectTestData extends TestDataSuplier {
         testData.tableMetadata().tableAllDatatypesIndexed(),
         new ObjectMapper());
   }
+
+  public TableSchemaObject tableWithVectorizeVector() {
+    return TableSchemaObject.from(
+        testData.tenant().defaultTenant(),
+        testData.tableMetadata().keyAndVectorizeVector(),
+        new ObjectMapper());
+  }
+
+  public TableSchemaObject keyValue() {
+    return TableSchemaObject.from(
+        testData.tenant().defaultTenant(), testData.tableMetadata().keyValue(), new ObjectMapper());
+  }
 }
