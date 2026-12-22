@@ -771,7 +771,7 @@ public class FindAndRerankCollectionSuccessIntegrationTest
               assertThat(body.get("query").get("text").asText()).isEqualTo(query);
               assertThat(body.get("model").asText())
                   .isEqualTo("nvidia/llama-3.2-nv-rerankqa-1b-v2");
-              assertThat(body.get("truncate").asText()).isEqualTo("NONE");
+              assertThat(body.get("truncate").asText()).isEqualTo("END");
             });
   }
 }
