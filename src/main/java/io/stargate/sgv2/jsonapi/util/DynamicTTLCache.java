@@ -175,13 +175,19 @@ public abstract class DynamicTTLCache<KeyT extends DynamicTTLCache.CacheKey, Val
         .map(valueHolder -> valueHolder != null ? valueHolder.value() : null);
   }
 
-  @VisibleForTesting
+  /**
+   * Returns the cached value if the entry has already finished loading normally.
+   *
+   * <p>Pending, canceled, and failed futures return empty so callers do not block or observe an
+   * unhandled failure from another load.
+   */
   protected Optional<ValueT> getIfPresent(KeyT key) {
+    Objects.requireNonNull(key, "key must not be null");
     var future = cache.getIfPresent(key);
-    if (future == null) {
+    if (future == null || !future.isDone() || future.isCompletedExceptionally()) {
       return Optional.empty();
     }
-    return Optional.ofNullable(future.join()).map(ValueHolder::value);
+    return Optional.ofNullable(future.getNow(null)).map(ValueHolder::value);
   }
 
   /**
