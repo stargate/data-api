@@ -332,7 +332,7 @@ public class McpResource {
   }
 
   /**
-   * Apply the limits in the token's {@code authorization_details} claim. This runs after the scope
+   * Apply the limits in the token's {@code astra_auth_details} claim. This runs after the scope
    * check, once the request's database and keyspace are known, so the claim can only narrow what
    * the scope grants.
    *
@@ -346,9 +346,7 @@ public class McpResource {
     if (securityIdentityProvider.get().getPrincipal() instanceof JsonWebToken jwt
         && McpOAuthScope.requiredFor(command.commandName())
             .isAllowedBy(
-                jwt.getClaim("authorization_details"),
-                requestContext.tenant().toString(),
-                keyspace)) {
+                jwt.getClaim("astra_auth_details"), requestContext.tenant().toString(), keyspace)) {
       return;
     }
 

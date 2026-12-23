@@ -34,7 +34,7 @@ enum McpOAuthScope {
   }
 
   /**
-   * Whether the token's {@code authorization_details} claim allows this scope's action. An absent
+   * Whether the token's {@code astra_auth_details} claim allows this scope's action. An absent
    * claim sets no limit. Otherwise one {@code astra_database} entry must cover the database, the
    * keyspace, and the action, and a field the entry leaves out sets no limit.
    *

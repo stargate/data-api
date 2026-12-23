@@ -473,7 +473,7 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
   }
 
   private String tokenWithDetails(String scope, Map<String, Object> entry) {
-    return tokenWithClaim(scope, "authorization_details", List.of(entry), expectedResource());
+    return tokenWithClaim(scope, "astra_auth_details", List.of(entry), expectedResource());
   }
 
   private void assertBlockedByAuthorizationDetails(Response response) {
