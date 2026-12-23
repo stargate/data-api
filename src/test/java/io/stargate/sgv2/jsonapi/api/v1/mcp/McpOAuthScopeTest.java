@@ -46,6 +46,21 @@ class McpOAuthScopeTest {
   }
 
   @Test
+  void scopesInAnArrayGrantTheSameAsInAString() {
+    var read = details("[\"openid\", \"astra:db:read\"]");
+    var write = details("[\"astra:db:write\"]");
+
+    assertThat(McpOAuthScope.READ.isGrantedBy(read)).isTrue();
+    assertThat(McpOAuthScope.READ.isGrantedBy(write)).isTrue();
+    assertThat(McpOAuthScope.WRITE.isGrantedBy(write)).isTrue();
+    assertThat(McpOAuthScope.WRITE.isGrantedBy(read)).isFalse();
+    assertThat(McpOAuthScope.READ.isGrantedBy(details("[]"))).isFalse();
+    assertThat(McpOAuthScope.READ.isGrantedBy(details("[\"astra:db:admin astra:db:read\", 7]")))
+        .as("each item is one scope")
+        .isFalse();
+  }
+
+  @Test
   void anAbsentAuthorizationDetailsClaimSetsNoLimit() {
     assertThat(McpOAuthScope.DROP.isAllowedBy(null, "db1", "ks1")).isTrue();
   }

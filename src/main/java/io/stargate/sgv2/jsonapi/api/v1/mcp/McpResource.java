@@ -316,8 +316,10 @@ public class McpResource {
       return;
     }
     var requiredScope = McpOAuthScope.requiredFor(command.commandName());
+    // shortcut: Okta puts scopes in an scp array unless it is set up to add a scope claim; remove
+    // the fallback once the token issuer is confirmed to send scope.
     if (securityIdentityProvider.get().getPrincipal() instanceof JsonWebToken jwt
-        && requiredScope.isGrantedBy(jwt.getClaim("scope"))) {
+        && requiredScope.isGrantedBy(jwt.claim("scope").orElseGet(() -> jwt.getClaim("scp")))) {
       return;
     }
 

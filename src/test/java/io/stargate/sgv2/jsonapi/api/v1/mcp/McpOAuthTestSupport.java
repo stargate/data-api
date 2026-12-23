@@ -41,10 +41,10 @@ final class McpOAuthTestSupport {
 
   /** A token that also carries one more claim, such as {@code astra_auth_details}. */
   static String tokenWithClaim(String scope, String name, Object value, String audience) {
-    var claims =
-        claims(FIRST_SUBJECT, FIRST_ORG, "read-role", List.of(audience))
-            .put("scope", scope)
-            .put(name, value);
+    var claims = claims(FIRST_SUBJECT, FIRST_ORG, "read-role", List.of(audience)).put(name, value);
+    if (scope != null) {
+      claims.put("scope", scope);
+    }
     return sign(claims, fixturePrivateKey());
   }
 

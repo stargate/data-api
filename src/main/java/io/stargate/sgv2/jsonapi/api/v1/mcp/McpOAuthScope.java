@@ -25,7 +25,11 @@ enum McpOAuthScope {
     return value;
   }
 
+  /** Whether the token's scopes, a space-separated string or an array, grant this one. */
   boolean isGrantedBy(Object claim) {
+    if (claim instanceof JsonArray scopes) {
+      return lists(scopes, value) || (this == READ && lists(scopes, WRITE.value));
+    }
     if (!(claim instanceof String scope)) {
       return false;
     }

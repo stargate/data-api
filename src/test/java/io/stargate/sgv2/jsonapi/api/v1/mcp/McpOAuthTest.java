@@ -314,6 +314,27 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
   }
 
   @Test
+  void anScpArrayGrantsAToolWhenTheTokenHasNoScope() {
+    captureCredentials();
+    String jwt =
+        tokenWithClaim(null, "scp", List.of("openid", "astra:db:read"), expectedResource());
+
+    assertResponseComplete(
+        providerRequest(1).header("Authorization", "Bearer " + jwt).post(mcpPath()), 1);
+  }
+
+  @ParameterizedTest
+  @CsvSource({", astra:db:admin", "astra:db:admin, astra:db:read"})
+  void anScpArrayGrantsOnlyWhatItListsAndNeverAddsToScope(String scope, String scp) {
+    String jwt = tokenWithClaim(scope, "scp", List.of(scp), expectedResource());
+
+    assertInsufficientScope(
+        providerRequest(1).header("Authorization", "Bearer " + jwt).post(mcpPath()),
+        "astra:db:read");
+    verifyNoInteractions(commandProcessor);
+  }
+
+  @Test
   void validJwtDoesNotAdmitAnOlderProtocol() {
     // OAuth admits the caller; it does not widen the supported protocol revisions.
     var response =
