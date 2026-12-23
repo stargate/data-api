@@ -178,7 +178,7 @@ public class WhereAnalyzerTestData extends TestDataSuplier {
     public WhereAnalyzerFixture assertExceptionOnDurationColumns(CqlIdentifier... columns) {
       var identifiers = Arrays.stream(columns).sorted(CQL_IDENTIFIER_COMPARATOR).toList();
       var error =
-          "The request used a comparison operation on duration columns: %s."
+          "The request used a comparison operation on `duration` columns: %s."
               .formatted(errFmtCqlIdentifier(identifiers));
       return assertExceptionContains(error);
     }
@@ -187,7 +187,7 @@ public class WhereAnalyzerTestData extends TestDataSuplier {
         CqlIdentifier... columns) {
       var identifiers = Arrays.stream(columns).sorted(CQL_IDENTIFIER_COMPARATOR).toList();
       var error =
-          "The command used an invalid filter on the columns: %s."
+          "The command used an unsupported filter operator on the columns: %s."
               .formatted(errFmtCqlIdentifier(identifiers));
       return assertExceptionContains(error);
     }
@@ -196,7 +196,7 @@ public class WhereAnalyzerTestData extends TestDataSuplier {
         CqlIdentifier... columns) {
       var identifiers = Arrays.stream(columns).sorted(CQL_IDENTIFIER_COMPARATOR).toList();
       var error =
-          "The command used an invalid filter on the columns: %s."
+          "The command used an unsupported filter operator on the columns: %s."
               .formatted(errFmtCqlIdentifier(identifiers));
       return assertExceptionContains(error);
     }
@@ -243,7 +243,8 @@ public class WhereAnalyzerTestData extends TestDataSuplier {
 
       var identifiers = Arrays.stream(columns).sorted(CQL_IDENTIFIER_COMPARATOR).toList();
       var warning =
-          "The request applied $ne to the columns: %s.".formatted(errFmtCqlIdentifier(identifiers));
+          "The request applied `$ne` to the columns: %s."
+              .formatted(errFmtCqlIdentifier(identifiers));
       return assertWarningContains(warning);
     }
 
@@ -251,7 +252,7 @@ public class WhereAnalyzerTestData extends TestDataSuplier {
 
       var identifiers = Arrays.stream(columns).sorted(CQL_IDENTIFIER_COMPARATOR).toList();
       var warning =
-          "The request applied $nin to the indexed columns: %s."
+          "The request applied `$nin` to the indexed columns: %s."
               .formatted(errFmtCqlIdentifier(identifiers));
       return assertWarningContains(warning);
     }
@@ -259,7 +260,7 @@ public class WhereAnalyzerTestData extends TestDataSuplier {
     public WhereAnalyzerFixture assertWarnOnComparisonFilterColumns(CqlIdentifier... columns) {
       var identifiers = Arrays.stream(columns).sorted(CQL_IDENTIFIER_COMPARATOR).toList();
       var warning =
-          "The request applied $lt, $gt, $lte, $gte to the indexed columns: %s."
+          "The request applied `$lt`, `$gt`, `$lte`, `$gte` to the indexed columns: %s."
               .formatted(errFmtCqlIdentifier(identifiers));
       return assertWarningContains(warning);
     }
@@ -280,7 +281,7 @@ public class WhereAnalyzerTestData extends TestDataSuplier {
               .map(column -> tableMetadata.getColumn(column).orElseThrow())
               .sorted(COLUMN_METADATA_COMPARATOR)
               .toList();
-      var warning = "- Missing Partition Keys: %s.".formatted(errFmtColumnMetadata(metadata));
+      var warning = "* Missing partition keys: %s.".formatted(errFmtColumnMetadata(metadata));
       return assertWarningContains(warning);
     }
 
@@ -292,7 +293,7 @@ public class WhereAnalyzerTestData extends TestDataSuplier {
               .sorted(COLUMN_METADATA_COMPARATOR)
               .toList();
       var warning =
-          "- Out of order Partition Sort Keys: %s.".formatted(errFmtColumnMetadata(metadata));
+          "* Out of order partition sort keys: %s.".formatted(errFmtColumnMetadata(metadata));
       return assertWarningContains(warning);
     }
 

@@ -71,7 +71,7 @@ class KeyspaceResourceIntegrationTest extends AbstractKeyspaceIntegrationTestBas
                   "Command 'unknownCommand' is not a Keyspace Command recognized by Data API."))
           .body(
               "errors[0].message",
-              containsString("Data API supports following Keyspace Commands: [alterType,"));
+              containsString("Data API supports the following Keyspace Commands: [alterType,"));
     }
 
     @Test

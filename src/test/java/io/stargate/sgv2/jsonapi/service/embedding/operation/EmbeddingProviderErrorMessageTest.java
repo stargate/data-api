@@ -119,7 +119,7 @@ public class EmbeddingProviderErrorMessageTest {
     assertApiException(
         exception,
         EmbeddingProviderException.Code.EMBEDDING_PROVIDER_RATE_LIMITED,
-        "Provider 'nvidia' rate limited the request with HTTP 429; error message: {\"object\":\"list\"}");
+        "The embedding provider 'nvidia' rate limited the request with HTTP 429; error message: {\"object\":\"list\"}");
   }
 
   @Test
@@ -129,7 +129,7 @@ public class EmbeddingProviderErrorMessageTest {
     assertApiException(
         exception,
         EmbeddingProviderException.Code.EMBEDDING_PROVIDER_CLIENT_ERROR,
-        "Provider 'nvidia' returned a HTTP client error with HTTP 400; error message: {\"object\":\"list\"}");
+        "The embedding provider 'nvidia' returned a HTTP client error with HTTP 400; error message: {\"object\":\"list\"}");
   }
 
   @Test
@@ -140,7 +140,7 @@ public class EmbeddingProviderErrorMessageTest {
     assertApiException(
         exception,
         EmbeddingProviderException.Code.EMBEDDING_PROVIDER_SERVER_ERROR,
-        "Provider 'nvidia' returned a HTTP server error with HTTP 503; error message: {\"object\":\"list\"}");
+        "The embedding provider 'nvidia' returned a HTTP server error with HTTP 503; error message: {\"object\":\"list\"}");
   }
 
   @Test

@@ -583,7 +583,8 @@ public class FindOneAndUpdateIntegrationTest extends AbstractCollectionIntegrati
               is(UpdateException.Code.UNSUPPORTED_UPDATE_OPERATOR_FOR_DOC_ID.name()))
           .body(
               "errors[0].message",
-              containsString("_id field cannot be updated using update operators"));
+              containsString(
+                  "The command used the update operator $unset to update the `_id` field."));
 
       // And finally verify also that nothing was changed:
       json =
@@ -626,7 +627,8 @@ public class FindOneAndUpdateIntegrationTest extends AbstractCollectionIntegrati
               is(UpdateException.Code.UNSUPPORTED_UPDATE_OPERATOR_FOR_DOC_ID.name()))
           .body(
               "errors[0].message",
-              containsString("_id field cannot be updated using update operators"));
+              containsString(
+                  "The command used the update operator $set to update the `_id` field."));
 
       // And finally verify also that nothing was changed:
       json =

@@ -182,7 +182,7 @@ public class UnsupportedTypeTableIntegrationTest extends AbstractTableIntegratio
           .hasSingleApiError(
               DocumentException.Code.UNSUPPORTED_COLUMN_TYPES,
               DocumentException.class,
-              "Only supported column types can be included when inserting a document into a table");
+              "Only supported column types can be included when inserting a row into a table");
     }
 
     // In Cassandra, Cannot set the value of counter column counter_value (counters can only be

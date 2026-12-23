@@ -184,7 +184,8 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body("errors[0].errorCode", is(FilterException.Code.FILTER_PATH_UNINDEXED.name()))
           .body(
               "errors[0].message",
-              containsString("Collection path 'address.city' is not indexed: cannot filter"));
+              containsString(
+                  "Collection path 'address.city' is not indexed, so you cannot filter on that path."));
     }
 
     @Test
@@ -204,7 +205,8 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body("errors[0].errorCode", is(FilterException.Code.FILTER_PATH_UNINDEXED.name()))
           .body(
               "errors[0].message",
-              containsString("Collection path '$vector' is not indexed: cannot filter"));
+              containsString(
+                  "Collection path '$vector' is not indexed, so you cannot filter on that path."));
     }
 
     @Test
@@ -268,7 +270,8 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body("errors[0].errorCode", is(FilterException.Code.FILTER_PATH_UNINDEXED.name()))
           .body(
               "errors[0].message",
-              containsString("Collection path 'address.city' is not indexed: cannot filter"));
+              containsString(
+                  "Collection path 'address.city' is not indexed, so you cannot filter on that path."));
     }
 
     @Test
@@ -291,7 +294,8 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body("errors[0].errorCode", is(FilterException.Code.FILTER_PATH_UNINDEXED.name()))
           .body(
               "errors[0].message",
-              containsString("Collection path 'address.city' is not indexed: cannot filter"));
+              containsString(
+                  "Collection path 'address.city' is not indexed, so you cannot filter on that path."));
     }
 
     @Test
@@ -312,7 +316,8 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body("errors[0].errorCode", is(FilterException.Code.FILTER_PATH_UNINDEXED.name()))
           .body(
               "errors[0].message",
-              containsString("Collection path 'address.city' is not indexed: cannot filter"));
+              containsString(
+                  "Collection path 'address.city' is not indexed, so you cannot filter on that path."));
     }
 
     @Test
@@ -381,7 +386,7 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body(
               "errors[0].message",
               containsString(
-                  "Collection field '_id' is never indexed so filtering can only be done using operators '$eq' or '$in', not '$nin'"));
+                  "In this collection, the `_id` field is not indexed, so it can only be filtered using `$eq` or `$in`."));
     }
 
     @Test
@@ -430,7 +435,7 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body(
               "errors[0].message",
               containsString(
-                  "Collection path 'address' is not indexed: cannot filter on that path"));
+                  "Collection path 'address' is not indexed, so you cannot filter on that path."));
       givenHeadersAndJson(
               """
                     {
@@ -455,7 +460,7 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body(
               "errors[0].message",
               containsString(
-                  "Collection field '_id' is never indexed so filtering can only be done using operators '$eq' or '$in', not '$nin'"));
+                  "In this collection, the `_id` field is not indexed, so it can only be filtered using `$eq` or `$in`."));
       givenHeadersAndJson(
               """
                       {
@@ -555,7 +560,8 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body("errors[0].errorCode", is(FilterException.Code.FILTER_PATH_UNINDEXED.name()))
           .body(
               "errors[0].message",
-              containsString("Collection path 'address.street' is not indexed: cannot filter"));
+              containsString(
+                  "Collection path 'address.street' is not indexed, so you cannot filter on that path."));
       // allow "address.city", only this as a string, not "address" as an object
       givenHeadersAndJson(
               """
@@ -580,7 +586,8 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body("errors[0].errorCode", is(FilterException.Code.FILTER_PATH_UNINDEXED.name()))
           .body(
               "errors[0].message",
-              containsString("Collection path 'address' is not indexed: cannot filter"));
+              containsString(
+                  "Collection path 'address' is not indexed, so you cannot filter on that path."));
     }
 
     @Test
@@ -609,7 +616,7 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body(
               "errors[0].message",
               containsString(
-                  "Collection path 'address.city' is not indexed: cannot filter on that path"));
+                  "Collection path 'address.city' is not indexed, so you cannot filter on that path."));
       // explicitly deny "address.city", implicitly allow "_id", "name", "address.street" "address"
       givenHeadersAndJson(
               """
@@ -656,7 +663,7 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body(
               "errors[0].message",
               containsString(
-                  "Collection path 'address.city' is not indexed: cannot filter on that path"));
+                  "Collection path 'address.city' is not indexed, so you cannot filter on that path."));
       // explicitly deny "name", "address" "contact.email"
       givenHeadersAndJson(
               """
@@ -686,7 +693,7 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body(
               "errors[0].message",
               containsString(
-                  "Collection path 'contact.email' is not indexed: cannot filter on that path"));
+                  "Collection path 'contact.email' is not indexed, so you cannot filter on that path."));
     }
 
     @Test
@@ -716,7 +723,7 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body(
               "errors[0].message",
               containsString(
-                  "Collection path 'address.city' is not indexed: cannot filter on that path."));
+                  "Collection path 'address.city' is not indexed, so you cannot filter on that path."));
     }
 
     @Test
@@ -762,7 +769,7 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body(
               "errors[0].message",
               containsString(
-                  "Collection field 'address.street' is not indexed: cannot sort using it"));
+                  "The collection field 'address.street' is not indexed, so you cannot sort using it."));
     }
 
     @Test
@@ -841,7 +848,7 @@ public class IndexingDescIntegrationTest extends AbstractCollectionIntegrationTe
           .body(
               "errors[0].message",
               containsString(
-                  "Collection path 'pricing.price&&&.aud' is not indexed: cannot filter on that path"));
+                  "Collection path 'pricing.price&&&.aud' is not indexed, so you cannot filter on that path."));
     }
   }
 }

@@ -181,7 +181,7 @@ public class CommandResolverWithVectorizerTest {
                   .containsSequence(
                       "Collection '"
                           + VECTOR_COMMAND_CONTEXT.schemaObject().identifier().table().asInternal()
-                          + "' does not have embedding service configured: cannot vectorize data");
+                          + "' does not have an embedding service configured, so it cannot vectorize data.");
             });
   }
 
@@ -341,7 +341,7 @@ public class CommandResolverWithVectorizerTest {
                   .containsSequence(
                       "Collection '"
                           + VECTOR_COMMAND_CONTEXT.schemaObject().identifier().table().asInternal()
-                          + "' does not have embedding service configured: cannot vectorize data");
+                          + "' does not have an embedding service configured, so it cannot vectorize data.");
             });
   }
 
@@ -537,7 +537,7 @@ public class CommandResolverWithVectorizerTest {
                   .containsSequence(
                       "Collection '"
                           + VECTOR_COMMAND_CONTEXT.schemaObject().identifier().table().asInternal()
-                          + "' does not have embedding service configured: cannot vectorize data");
+                          + "' does not have an embedding service configured, so it cannot vectorize data.");
             });
   }
 

@@ -98,11 +98,11 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body(
               "errors[0].message",
               containsString(
-                  "Vector embedding property '$vector' length too big: "
+                  "The `createCollection` command used a vector dimension ("
                       + tooHighDimension
-                      + " (max "
+                      + ") that is larger than the maximum dimension that the API supports ("
                       + maxDimension
-                      + ")"));
+                      + ")."));
     }
 
     @Test
@@ -303,7 +303,8 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body("status", jsonEquals("{'insertedIds':[]}"))
           .body("errors", hasSize(1))
           .body("errors[0].errorCode", is(DocumentException.Code.SHRED_BAD_VECTOR_SIZE.name()))
-          .body("errors[0].message", containsString("Bad $vector value: cannot be empty Array"));
+          .body(
+              "errors[0].message", containsString("Bad `$vector` value: cannot be an empty array"));
     }
 
     @Test
@@ -332,7 +333,7 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body(
               "errors[0].message",
               containsString(
-                  "Bad $vector value: needs to be an array containing only Numbers but has a String value"));
+                  "Bad `$vector` value: needs to be an array containing only numbers but has a String value"));
     }
 
     @Test
@@ -470,7 +471,7 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body(
               "errors[0].message",
               containsString(
-                  "Bad binary vector value to shred: Invalid content in EJSON $binary wrapper; not valid Base64-encoded String: Cannot access contents of TextNode as binary due to broken Base64 encoding: Illegal character '@'"));
+                  "Bad binary `$vector` value to shred: Invalid content in EJSON $binary wrapper; not valid Base64-encoded String: Cannot access contents of TextNode as binary due to broken Base64 encoding: Illegal character '@'"));
     }
 
     @Test
@@ -494,7 +495,7 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body(
               "errors[0].message",
               containsString(
-                  "Bad binary vector value to shred: Unsupported JSON value type in EJSON $binary wrapper (Number): only String allowed"));
+                  "Bad binary `$vector` value to shred: Unsupported JSON value type in EJSON $binary wrapper (Number): only String allowed"));
     }
 
     @Test
@@ -518,7 +519,7 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body(
               "errors[0].message",
               containsString(
-                  "Bad $vector value to shred: the key for the $vector Object must be '$binary', not 'binary'"));
+                  "Bad `$vector` value to shred: the key for the $vector Object must be '$binary', not 'binary'"));
     }
 
     @Test
@@ -542,7 +543,7 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body(
               "errors[0].message",
               containsString(
-                  "Bad binary vector value to shred: binary value to decode is not a multiple of 4 bytes long (3 bytes)"));
+                  "Bad binary `$vector` value to shred: binary value to decode is not a multiple of 4 bytes long (3 bytes)"));
     }
 
     @Test
@@ -934,7 +935,8 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body("$", responseIsError())
           .body("errors", hasSize(1))
           .body("errors[0].errorCode", is(DocumentException.Code.SHRED_BAD_VECTOR_SIZE.name()))
-          .body("errors[0].message", containsString("Bad $vector value: cannot be empty Array"));
+          .body(
+              "errors[0].message", containsString("Bad `$vector` value: cannot be an empty array"));
     }
 
     @Test
@@ -962,7 +964,7 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body(
               "errors[0].message",
               containsString(
-                  "Bad $vector value: needs to be an array containing only Numbers but has a String value"));
+                  "Bad `$vector` value: needs to be an array containing only numbers but has a String value"));
     }
 
     @Test
@@ -1086,7 +1088,8 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body("$", responseIsError())
           .body("errors", hasSize(1))
           .body("errors[0].errorCode", is(DocumentException.Code.SHRED_BAD_VECTOR_SIZE.name()))
-          .body("errors[0].message", containsString("Bad $vector value: cannot be empty Array"));
+          .body(
+              "errors[0].message", containsString("Bad `$vector` value: cannot be an empty array"));
     }
 
     @Test
@@ -1140,7 +1143,7 @@ public class VectorSearchIntegrationTest extends AbstractKeyspaceIntegrationTest
           .body(
               "errors[0].message",
               containsString(
-                  "Bad $vector value: needs to be an array containing only Numbers but has a String value"));
+                  "Bad `$vector` value: needs to be an array containing only numbers but has a String value"));
     }
 
     // Vector columns can only use ANN, not regular filtering

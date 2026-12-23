@@ -67,7 +67,8 @@ public class FindOneAndReplaceCommandResolverTest {
     Exception e = catchException(() -> resolver.resolveCommand(commandContext, command));
     assertThat(e)
         .isInstanceOf(SchemaException.class)
-        .hasMessageContaining("$vector' and '$vectorize' cannot be used together in same document");
+        .hasMessageContaining(
+            "`$vector` and `$vectorize` cannot be used together in same document");
   }
 
   @Test

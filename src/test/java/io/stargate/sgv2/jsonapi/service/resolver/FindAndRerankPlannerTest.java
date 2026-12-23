@@ -474,7 +474,7 @@ class FindAndRerankPlannerTest {
             SortException.class,
             SortException.Code.SORT_CLAUSE_PATH_UNINDEXED);
 
-    assertThat(ex).as(description).hasMessageContaining("Collection field 'name' is not indexed");
+    assertThat(ex).as(description).hasMessageContaining("collection field 'name' is not indexed");
   }
 
   static Stream<Arguments> unindexedFieldSortCases() {

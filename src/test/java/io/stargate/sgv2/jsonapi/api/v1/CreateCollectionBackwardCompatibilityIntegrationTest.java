@@ -354,6 +354,6 @@ public class CreateCollectionBackwardCompatibilityIntegrationTest
                 "Collection '"
                     + collectionName
                     + "' already exists but with settings different from ones passed with"
-                    + " 'createCollection' command"));
+                    + " `createCollection` command"));
   }
 }

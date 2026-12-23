@@ -406,7 +406,7 @@ public class FindOneAndReplaceIntegrationTest extends AbstractCollectionIntegrat
           .body(
               "errors[0].message",
               startsWith(
-                  "The replace document and document resolved using filter have different '_id's: StringId('doc4') (replace document) vs. StringId('doc3') (document that filter matches)."));
+                  "The replace document and document resolved using filter have different `_id` values: StringId('doc4') (replace document) vs. StringId('doc3') (document that filter matches)."));
     }
 
     @Test

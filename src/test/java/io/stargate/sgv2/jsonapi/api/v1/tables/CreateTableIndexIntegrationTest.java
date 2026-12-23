@@ -710,7 +710,7 @@ class CreateTableIndexIntegrationTest extends AbstractTableIntegrationTestBase {
               SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
               SchemaException.class,
               "The command attempted to create a Index with a name that is not supported.",
-              "The supported Index names must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
+              "The Index name must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
               "The command used the unsupported Index name: ''.");
     }
 
@@ -732,7 +732,7 @@ class CreateTableIndexIntegrationTest extends AbstractTableIntegrationTestBase {
               SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
               SchemaException.class,
               "The command attempted to create a Index with a name that is not supported.",
-              "The supported Index names must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
+              "The Index name must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
               "The command used the unsupported Index name: ' '.");
     }
 
@@ -752,7 +752,7 @@ class CreateTableIndexIntegrationTest extends AbstractTableIntegrationTestBase {
               SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
               SchemaException.class,
               "The command attempted to create a Index with a name that is not supported.",
-              "The supported Index names must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
+              "The Index name must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
               "The command used the unsupported Index name: 'this_is_a_string_that_is_designed_to_be_more_than_one_hundred_characters_long_so_we_can_demonstrate_a_valid_example_with_extra_text_here'.");
     }
 
@@ -772,7 +772,7 @@ class CreateTableIndexIntegrationTest extends AbstractTableIntegrationTestBase {
               SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
               SchemaException.class,
               "The command attempted to create a Index with a name that is not supported.",
-              "The supported Index names must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
+              "The Index name must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
               "The command used the unsupported Index name: 'vehicle id_7@idx'.");
     }
 
@@ -903,7 +903,7 @@ class CreateTableIndexIntegrationTest extends AbstractTableIntegrationTestBase {
           .hasSingleApiError(
               SchemaException.Code.INVALID_FORMAT_FOR_INDEX_CREATION_COLUMN,
               SchemaException.class,
-              "Command has an invalid format for index creation column.");
+              "The command has an invalid format for the index creation column.");
     }
 
     private static Stream<Arguments> invalidIndexFunction() {
@@ -938,7 +938,7 @@ class CreateTableIndexIntegrationTest extends AbstractTableIntegrationTestBase {
           .hasSingleApiError(
               SchemaException.Code.INVALID_FORMAT_FOR_INDEX_CREATION_COLUMN,
               SchemaException.class,
-              "Command has an invalid format for index creation column.");
+              "The command has an invalid format for the index creation column.");
     }
 
     private static Stream<Arguments> entriesIndexOnMap() {
@@ -967,7 +967,7 @@ class CreateTableIndexIntegrationTest extends AbstractTableIntegrationTestBase {
           .hasSingleApiError(
               SchemaException.Code.CANNOT_ANALYZE_ENTRIES_ON_MAP_COLUMNS,
               SchemaException.class,
-              "Index function `entries` can not apply to map column when analyze options are specified.");
+              "The index function `entries` cannot apply to a `map` column when `analyze` options are specified.");
     }
 
     @Test
@@ -1030,7 +1030,7 @@ class CreateTableIndexIntegrationTest extends AbstractTableIntegrationTestBase {
               SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
               SchemaException.class,
               "The command attempted to create a Index with a name that is not supported.",
-              "The supported Index names must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
+              "The Index name must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
               "The command used the unsupported Index name: ''.");
     }
 
@@ -1052,7 +1052,7 @@ class CreateTableIndexIntegrationTest extends AbstractTableIntegrationTestBase {
               SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
               SchemaException.class,
               "The command attempted to create a Index with a name that is not supported.",
-              "The supported Index names must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
+              "The Index name must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
               "The command used the unsupported Index name: ' '.");
     }
 
@@ -1072,7 +1072,7 @@ class CreateTableIndexIntegrationTest extends AbstractTableIntegrationTestBase {
               SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
               SchemaException.class,
               "The command attempted to create a Index with a name that is not supported.",
-              "The supported Index names must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
+              "The Index name must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
               "The command used the unsupported Index name: 'this_is_a_string_that_is_designed_to_be_more_than_one_hundred_characters_long_so_we_can_demonstrate_a_valid_example_with_extra_text_here'.");
     }
 
@@ -1092,7 +1092,7 @@ class CreateTableIndexIntegrationTest extends AbstractTableIntegrationTestBase {
               SchemaException.Code.UNSUPPORTED_SCHEMA_NAME,
               SchemaException.class,
               "The command attempted to create a Index with a name that is not supported.",
-              "The supported Index names must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
+              "The Index name must not be empty, more than 100 characters long, or contain non-alphanumeric-underscore characters.",
               "The command used the unsupported Index name: 'vehicle id_7@idx'.");
     }
 

@@ -236,7 +236,7 @@ public class InsertCollectionOperationTest extends OperationTestBase {
                     .isEqualTo(DocumentException.Code.DOCUMENT_ALREADY_EXISTS.name());
                 assertThat(error.message())
                     .startsWith(
-                        "Cannot insert the document: a document already exists with given '_id' ('doc1')");
+                        "Cannot insert the document: a document already exists with given `_id` ('doc1')");
               });
     }
 

@@ -244,7 +244,8 @@ public class FindCollectionWithLexicalIntegrationTest
               is(SchemaException.Code.LEXICAL_NOT_ENABLED_FOR_COLLECTION.name()))
           .body(
               "errors[0].message",
-              containsString("only be used on collections for which Lexical feature is enabled"));
+              containsString(
+                  "lexical filtering and sorting can only be used, on collections for which the lexical feature is enabled"));
     }
 
     @Test
@@ -265,7 +266,8 @@ public class FindCollectionWithLexicalIntegrationTest
               is(SchemaException.Code.LEXICAL_NOT_ENABLED_FOR_COLLECTION.name()))
           .body(
               "errors[0].message",
-              containsString("only be used on collections for which Lexical feature is enabled"));
+              containsString(
+                  "lexical filtering and sorting can only be used, on collections for which the lexical feature is enabled"));
     }
 
     @Test

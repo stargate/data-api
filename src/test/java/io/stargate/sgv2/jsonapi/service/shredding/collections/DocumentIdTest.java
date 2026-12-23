@@ -81,7 +81,7 @@ public class DocumentIdTest {
         .hasFieldOrPropertyWithValue(
             "code", DatabaseException.Code.UNEXPECTED_DOCUMENT_ID_TYPE.name())
         .hasMessageContaining(
-            "Type of document id stored in database unexpected: Document Id must be a JSON String(1), Number(2), Boolean(3), null(4) or Date(5) instead got 99");
+            "The type of document id stored in database was unexpected: Document Id must be a JSON String(1), Number(2), Boolean(3), null(4) or Date(5) instead got 99");
 
     e =
         catchException(
@@ -94,7 +94,7 @@ public class DocumentIdTest {
         .hasFieldOrPropertyWithValue(
             "code", DatabaseException.Code.UNEXPECTED_DOCUMENT_ID_TYPE.name())
         .hasMessageContaining(
-            "Type of document id stored in database unexpected: Document Id type Boolean stored as invalid String 'abc' (must be 'true' or 'false')");
+            "The type of document id stored in database was unexpected: Document Id type Boolean stored as invalid String 'abc' (must be 'true' or 'false')");
 
     e =
         catchException(
@@ -107,7 +107,7 @@ public class DocumentIdTest {
         .hasFieldOrPropertyWithValue(
             "code", DatabaseException.Code.UNEXPECTED_DOCUMENT_ID_TYPE.name())
         .hasMessageContaining(
-            "Type of document id stored in database unexpected: Document Id type Number stored as invalid String 'abc' (not a valid Number)");
+            "The type of document id stored in database was unexpected: Document Id type Number stored as invalid String 'abc' (not a valid Number)");
 
     e =
         catchException(
@@ -120,6 +120,6 @@ public class DocumentIdTest {
         .hasFieldOrPropertyWithValue(
             "code", DatabaseException.Code.UNEXPECTED_DOCUMENT_ID_TYPE.name())
         .hasMessageContaining(
-            "Type of document id stored in database unexpected: Document Id type Date stored as invalid String 'abc' (needs to be Number)");
+            "The type of document id stored in database was unexpected: Document Id type Date stored as invalid String 'abc' (needs to be Number)");
   }
 }

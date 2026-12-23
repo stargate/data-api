@@ -224,8 +224,8 @@ public class IncOperationTest extends UpdateOperationTestBase {
           .isInstanceOf(UpdateException.class)
           .hasFieldOrPropertyWithValue(
               "code", UpdateException.Code.UNSUPPORTED_UPDATE_OPERATOR_FOR_DOC_ID.name())
-          .hasFieldOrPropertyWithValue("title", "Update operators cannot be used on _id field")
-          .hasMessageContaining("The command used the update operator: $inc");
+          .hasFieldOrPropertyWithValue("title", "Update operators cannot be used on `_id` field")
+          .hasMessageContaining("The command used the update operator $inc");
     }
 
     @Test
