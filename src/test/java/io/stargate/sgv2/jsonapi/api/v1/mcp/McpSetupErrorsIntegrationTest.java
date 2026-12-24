@@ -48,6 +48,8 @@ class McpSetupErrorsIntegrationTest extends McpIntegrationTestBase {
             1, CommandName.Names.FIND_COLLECTIONS, Map.of("keyspace", keyspaceName + "_missing"));
 
     assertApplicationError(response, 1, SchemaException.Code.UNKNOWN_KEYSPACE);
+    assertThat(response.asString())
+        .containsPattern("existing keyspaces: ([^.]*, )?" + keyspaceName + "[,.]");
     assertProviderDiscoverySucceeds(2);
   }
 
