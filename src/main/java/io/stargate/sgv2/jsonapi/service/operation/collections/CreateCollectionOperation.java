@@ -1,5 +1,6 @@
 package io.stargate.sgv2.jsonapi.service.operation.collections;
 
+import static io.stargate.sgv2.jsonapi.exception.ErrorFormatters.errFmtKeyspaces;
 import static io.stargate.sgv2.jsonapi.exception.ErrorFormatters.errVars;
 import static io.stargate.sgv2.jsonapi.util.ApiOptionUtils.getOrDefault;
 import static io.stargate.sgv2.jsonapi.util.CqlIdentifierUtil.*;
@@ -7,7 +8,6 @@ import static io.stargate.sgv2.jsonapi.util.CqlIdentifierUtil.*;
 import com.datastax.oss.driver.api.core.CqlIdentifier;
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet;
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
-import com.datastax.oss.driver.api.core.metadata.Metadata;
 import com.datastax.oss.driver.api.core.metadata.schema.KeyspaceMetadata;
 import com.datastax.oss.driver.api.core.metadata.schema.TableMetadata;
 import com.datastax.oss.driver.api.core.servererrors.InvalidQueryException;
@@ -87,9 +87,9 @@ public record CreateCollectionOperation(
 
     return queryExecutor
         .getDriverMetadata(requestContext)
-        .map(Metadata::getKeyspaces)
         .flatMap(
-            allKeyspaces -> {
+            metadata -> {
+              var allKeyspaces = metadata.getKeyspaces();
 
               // Step 1 - does the keyspace exist ?
               var targetKeyspace =
@@ -98,7 +98,9 @@ public record CreateCollectionOperation(
                 return Uni.createFrom()
                     .failure(
                         SchemaException.Code.UNKNOWN_KEYSPACE.get(
-                            errVars(commandContext.schemaObject())));
+                            errVars(
+                                commandContext.schemaObject(),
+                                vars -> vars.put("allKeyspaces", errFmtKeyspaces(metadata)))));
               }
 
               // Step 2 - is there an existing table and if not is there enough free indexes ?

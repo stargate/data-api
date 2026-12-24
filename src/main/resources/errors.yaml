@@ -1585,6 +1585,8 @@ request-errors:
 
       The keyspace used by the command: ${keyspace}.
 
+      The database has the existing keyspaces: ${allKeyspaces}.
+
       Resend the command using a Keyspace that exists.
 
   - scope: SCHEMA
