@@ -226,6 +226,9 @@ quarkus:
       # with initialize, which Codex, Muse and Kimi still send.
       # https://docs.quarkiverse.io/quarkus-mcp-server/dev/concepts-transports.html
       supported-protocol-versions: "2026-07-28,2025-11-25,2025-06-18"
+      # The older two keep a session in memory, and there is no limit on how many. Drop idle ones
+      # soon, since auto-init below answers a client whose session is gone.
+      connection-idle-timeout: 1m
       # Results may depend on the caller's authorization, so keep them private and immediately
       # stale until a cache policy is reviewed.
       discover:
