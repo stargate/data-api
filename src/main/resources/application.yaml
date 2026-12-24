@@ -222,10 +222,10 @@ quarkus:
   # MCP (Model Context Protocol) server configuration
   mcp:
     server:
-      # Admit and advertise only this revision. A stateless-only list also disables initialize,
-      # sessions and the legacy HTTP+SSE endpoints.
+      # Admit and advertise only these revisions. 2026-07-28 is stateless. The older two start
+      # with initialize, which Codex, Muse and Kimi still send.
       # https://docs.quarkiverse.io/quarkus-mcp-server/dev/concepts-transports.html
-      supported-protocol-versions: "2026-07-28"
+      supported-protocol-versions: "2026-07-28,2025-11-25,2025-06-18"
       # Results may depend on the caller's authorization, so keep them private and immediately
       # stale until a cache policy is reviewed.
       discover:
@@ -236,6 +236,10 @@ quarkus:
         cache-scope: private
       http:
         root-path: /v1/mcp
+        streamable:
+          # The older revisions keep a session in the memory of one instance. This answers a request
+          # whose session is unknown, so another instance can serve it without sticky routing.
+          auto-init: true
         # McpOriginFilter applies the stargate.jsonapi.mcp.allowed-origins policy on every
         # binding. The framework check only runs for localhost bindings and would reject
         # approved non-local Origins there.

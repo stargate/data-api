@@ -66,7 +66,7 @@ public abstract class McpIntegrationTestBase {
 
     mcpClient =
         McpAssured.newStreamableClient()
-            // The server admits only 2026-07-28, which has no initialize handshake or session.
+            // Use 2026-07-28, which has no initialize handshake or session.
             .setStateless()
             .setBaseUri(URI.create(MCP_HOSTNAME + getTestPort()))
             .setMcpPath(MCP_PATH)

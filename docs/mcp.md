@@ -8,7 +8,9 @@ The default endpoint is `/v1/mcp`. It follows the HTTP and MCP root paths descri
 
 Tool execution is disabled by default. Enable it with `stargate.feature.flags.mcp=true`, or send `Feature-Flag-mcp` with value `true` when the server has no configured override. This flag does not grant database permissions.
 
-Current tests send protocol version `2026-07-28` and call tools without initialization or a session ID. Each request carries its own protocol metadata. [McpHttpTestSupport](../src/test/java/io/stargate/sgv2/jsonapi/api/v1/mcp/McpHttpTestSupport.java) defines the tested headers and JSON-RPC envelope.
+The server accepts protocol versions `2026-07-28`, `2025-11-25`, and `2025-06-18`. With `2026-07-28`, clients call tools without initialization or a session ID, and each request carries its own protocol metadata. Clients on the older versions start with `initialize` and receive a session ID. Any instance can answer their later requests, even one that does not know the session, so no sticky routing is needed. Those requests still need the `MCP-Protocol-Version` header. The HTTP+SSE transport from `2024-11-05` is not supported.
+
+Most tests use `2026-07-28`. [McpHttpTestSupport](../src/test/java/io/stargate/sgv2/jsonapi/api/v1/mcp/McpHttpTestSupport.java) defines the tested headers and JSON-RPC envelope.
 
 The current implementation uses the existing Data API `Token` header. A missing token returns HTTP 401 before tool execution. OAuth connection and migration instructions remain separate work in [#2643](https://github.com/stargate/data-api/issues/2643). These tests do not establish compatibility with every MCP client or protocol revision.
 

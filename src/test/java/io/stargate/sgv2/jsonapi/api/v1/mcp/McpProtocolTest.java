@@ -41,6 +41,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 @TestProfile(McpProtocolTest.Profile.class)
 class McpProtocolTest {
   private static final String MCP_PATH = "/v1/mcp";
+  private static final List<String> SUPPORTED_VERSIONS =
+      List.of(CURRENT_PROTOCOL_VERSION, "2025-11-25", "2025-06-18");
   private static final int TOOLS_PER_PAGE = 12;
   private static final int HEADER_MISMATCH = -32020;
   private static final int UNSUPPORTED_PROTOCOL_VERSION = -32022;
@@ -73,7 +75,7 @@ class McpProtocolTest {
   }
 
   @Test
-  void discoverAdvertisesOnlyTheSupportedRevision() {
+  void discoverAdvertisesOnlyTheSupportedRevisions() {
     var response =
         authorized("server/discover")
             .body(rpcPayload(1, "server/discover", Map.of()))
@@ -81,7 +83,7 @@ class McpProtocolTest {
 
     var result = assertResponseComplete(response, 1);
     assertThat(result.getJsonArray("supportedVersions").getList())
-        .containsExactly(CURRENT_PROTOCOL_VERSION);
+        .containsExactlyInAnyOrderElementsOf(SUPPORTED_VERSIONS);
     assertPrivateAndImmediatelyStale(result);
     assertThat(result.getJsonObject("_meta").getJsonObject(SERVER_INFO).getString("name"))
         .isEqualTo("Stargate DATA API");
@@ -141,7 +143,7 @@ class McpProtocolTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2099-01-01"})
+  @ValueSource(strings = {"2024-11-05", "2025-03-26", "2099-01-01"})
   void rejectsUnsupportedRevisions(String version) {
     var response =
         authorized(bareRequest())
@@ -152,7 +154,7 @@ class McpProtocolTest {
 
     var error = assertRpcError(response, 400, UNSUPPORTED_PROTOCOL_VERSION);
     assertThat(error.getJsonObject("data").getJsonArray("supported").getList())
-        .containsExactly(CURRENT_PROTOCOL_VERSION);
+        .containsExactlyInAnyOrderElementsOf(SUPPORTED_VERSIONS);
     assertThat(error.getJsonObject("data").getString("requested")).isEqualTo(version);
   }
 
@@ -277,29 +279,62 @@ class McpProtocolTest {
     assertThat(response.header("Mcp-Session-Id")).isNull();
   }
 
-  @Test
-  void rejectsLegacyInitializeHandshake() {
-    // A 2025-06-18 client sends initialize with no MCP-Protocol-Version header or _meta.
-    var legacy =
-        Map.of(
-            "jsonrpc",
-            "2.0",
-            "id",
-            1,
-            "method",
-            "initialize",
-            "params",
-            Map.of(
-                "protocolVersion",
-                "2025-06-18",
-                "capabilities",
-                Map.of(),
-                "clientInfo",
-                Map.of("name", "protocol-test", "version", "1")));
-    var response = authorized(bareRequest()).body(legacy).post(MCP_PATH);
+  @ParameterizedTest
+  @ValueSource(strings = {"2025-06-18", "2025-11-25"})
+  void olderClientInitializesAndListsTools(String version) {
+    var response = initializeOlderClient(version);
 
-    assertRpcError(response, 400, HEADER_MISMATCH);
+    assertThat(response.statusCode()).as(response.asString()).isEqualTo(200);
+    assertThat(response.jsonPath().getString("result.protocolVersion")).isEqualTo(version);
+    var sessionId = response.header("Mcp-Session-Id");
+    assertThat(sessionId).isNotBlank();
+
+    var initialized =
+        olderRequest(version, sessionId)
+            .body(Map.of("jsonrpc", "2.0", "method", "notifications/initialized"))
+            .post(MCP_PATH);
+    assertThat(initialized.statusCode()).isEqualTo(202);
+    assertListsTools(olderRequest(version, sessionId));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"2025-06-18", "2025-11-25"})
+  void olderClientCanReachAnInstanceThatDoesNotKnowItsSession(String version) {
+    assertListsTools(olderRequest(version, "session-from-another-instance"));
+    assertListsTools(authorized(bareRequest()).header("MCP-Protocol-Version", version));
+  }
+
+  @Test
+  void rejectsInitializeWithAnUnsupportedRevision() {
+    var response = initializeOlderClient("2025-03-26");
+
+    assertRpcError(response, 400, UNSUPPORTED_PROTOCOL_VERSION);
     assertThat(response.header("Mcp-Session-Id")).isNull();
+  }
+
+  /** An older client sends initialize with no MCP-Protocol-Version header or _meta. */
+  private static Response initializeOlderClient(String version) {
+    var params =
+        Map.<String, Object>of(
+            "protocolVersion",
+            version,
+            "capabilities",
+            Map.of(),
+            "clientInfo",
+            Map.of("name", "protocol-test", "version", "1"));
+    return authorized(bareRequest()).body(rpcPayload(1, "initialize", params, null)).post(MCP_PATH);
+  }
+
+  private static RequestSpecification olderRequest(String version, String sessionId) {
+    return authorized(bareRequest())
+        .header("MCP-Protocol-Version", version)
+        .header("Mcp-Session-Id", sessionId);
+  }
+
+  private static void assertListsTools(RequestSpecification request) {
+    var response = request.body(rpcPayload(2, "tools/list", Map.of(), null)).post(MCP_PATH);
+    assertThat(response.statusCode()).as(response.asString()).isEqualTo(200);
+    assertThat(response.jsonPath().getList("result.tools.name")).hasSize(TOOLS_PER_PAGE);
   }
 
   @ParameterizedTest
@@ -361,13 +396,21 @@ class McpProtocolTest {
   @ParameterizedTest
   @ValueSource(strings = {"GET", "DELETE"})
   void rejectsNonPostMethodsOnTheEndpoint(String httpMethod) {
-    // With and without the version header, as an older client might send either.
-    for (var spec :
-        List.of(given(), given().header("MCP-Protocol-Version", CURRENT_PROTOCOL_VERSION))) {
-      Response response = authorized(spec).request(httpMethod, MCP_PATH);
-      assertThat(response.statusCode()).isEqualTo(405);
-      assertThat(response.header("Allow")).isEqualTo("POST");
-    }
+    var response =
+        authorized(given())
+            .header("MCP-Protocol-Version", CURRENT_PROTOCOL_VERSION)
+            .request(httpMethod, MCP_PATH);
+
+    assertThat(response.statusCode()).isEqualTo(405);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"GET", "DELETE"})
+  void reportsAnUnknownSessionToOlderClients(String httpMethod) {
+    var response =
+        olderRequest("2025-06-18", "session-from-another-instance").request(httpMethod, MCP_PATH);
+
+    assertThat(response.statusCode()).isEqualTo(404);
   }
 
   @Test
