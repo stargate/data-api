@@ -4,6 +4,11 @@ import static io.stargate.sgv2.jsonapi.api.v1.util.IntegrationTestUtils.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.networknt.schema.JsonSchema;
+import com.networknt.schema.JsonSchemaFactory;
+import com.networknt.schema.SpecVersion;
 import io.quarkiverse.mcp.server.MetaKey;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.quarkiverse.mcp.server.test.McpAssured;
@@ -11,11 +16,13 @@ import io.quarkiverse.mcp.server.test.McpAssured.McpStreamableTestClient;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandName;
 import io.stargate.sgv2.jsonapi.config.constants.HttpConstants;
 import io.vertx.core.MultiMap;
+import io.vertx.core.json.Json;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -33,6 +40,8 @@ import org.junit.jupiter.api.TestInstance;
 public abstract class McpIntegrationTestBase {
 
   protected static final String MCP_PATH = "/v1/mcp";
+
+  private static final ObjectMapper MAPPER = new ObjectMapper();
 
   /** MCP Assured cannot automatically resolve the URI (like Rest Assured) */
   protected static final String MCP_HOSTNAME = "http://localhost:";
@@ -52,6 +61,9 @@ public abstract class McpIntegrationTestBase {
   /** Shared MCP client instance, connected once per test class. */
   protected McpStreamableTestClient mcpClient;
 
+  /** Output schemas by tool name, for the tools that publish one. */
+  private final Map<String, JsonSchema> outputSchemas = new HashMap<>();
+
   /**
    * Initializes the shared MCP client before all tests in the class. Connects to the local test
    * server using Streamable HTTP transport with authentication headers.
@@ -69,6 +81,20 @@ public abstract class McpIntegrationTestBase {
             .setAdditionalHeaders(msg -> authHeaders())
             .build()
             .connect();
+
+    var schemas = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012);
+    mcpClient
+        .when()
+        .toolsList(
+            page -> {
+              for (var tool : page.tools()) {
+                if (tool.outputSchema() != null) {
+                  outputSchemas.put(
+                      tool.name(), schemas.getSchema(toJsonNode(tool.outputSchema())));
+                }
+              }
+            })
+        .thenAssertResults();
   }
 
   /** Disconnects and releases the shared MCP client after all tests in the class have run. */
@@ -255,6 +281,29 @@ public abstract class McpIntegrationTestBase {
    */
   protected void callToolAndAssert(
       String toolName, Map<String, Object> args, Consumer<ToolResponse> assertFn) {
-    mcpClient.when().toolsCall(toolName, args, assertFn).thenAssertResults();
+    mcpClient
+        .when()
+        .toolsCall(
+            toolName,
+            args,
+            response -> {
+              assertMatchesOutputSchema(toolName, response);
+              assertFn.accept(response);
+            })
+        .thenAssertResults();
+  }
+
+  /** Every result of a tool that publishes an output schema must match it, errors included. */
+  private void assertMatchesOutputSchema(String toolName, ToolResponse response) {
+    var schema = outputSchemas.get(toolName);
+    if (schema != null) {
+      assertThat(schema.validate(toJsonNode(response.structuredContent())))
+          .as("%s result against its output schema", toolName)
+          .isEmpty();
+    }
+  }
+
+  private static JsonNode toJsonNode(Object json) {
+    return assertDoesNotThrow(() -> MAPPER.readTree(Json.encode(json)));
   }
 }
