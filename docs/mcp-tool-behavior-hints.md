@@ -14,6 +14,10 @@ Filtered deleteMany calls stop at the configured deletion limit. A repeated call
 
 Named schema creates and drops have no additional schema effect when repeated with the same arguments and no intervening changes. Their idempotency hint does not promise the same response. Depending on command options, a second call can report that an object already exists or is missing. Alterations keep a conservative false idempotency hint across their supported operation forms and may remove columns or rename fields.
 
+## Server instructions
+
+The server also sends short instructions from `quarkus.mcp.server.server-info.instructions`. They tell a client which tools return keyspace, collection, and table names, and how collections and tables write dates.
+
 ## Verification
 
 McpToolAnnotationsTest reads the catalog over HTTP and checks all 35 tool definitions. The test covers every hint and fails if a new tool has no reviewed metadata. It does not execute mutations or contact a model provider.
