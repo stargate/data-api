@@ -240,7 +240,11 @@ public class McpResource {
                   .transformToUni(
                       (context, failure) ->
                           failure == null
+                              // Command metrics read the clauses again and can rethrow an API
+                              // error after the processor has handled it. HTTP maps it here too.
                               ? executeCommand(context, command)
+                                  .onFailure(APIException.class)
+                                  .recoverWithUni(this::handleSetupFailure)
                               : handleSetupFailure(failure))
                   .map(CommandResult::toToolResponse)
                   .invoke(result -> McpRequestLogging.commandCompleted(command, result))

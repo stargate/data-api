@@ -50,6 +50,7 @@ import io.stargate.sgv2.jsonapi.config.feature.FeaturesConfig;
 import io.stargate.sgv2.jsonapi.exception.APIException;
 import io.stargate.sgv2.jsonapi.exception.APISecurityException;
 import io.stargate.sgv2.jsonapi.exception.EmbeddingProviderException;
+import io.stargate.sgv2.jsonapi.exception.FilterException;
 import io.stargate.sgv2.jsonapi.exception.SchemaException;
 import io.stargate.sgv2.jsonapi.exception.ServerException;
 import io.stargate.sgv2.jsonapi.metrics.JsonProcessingMetricsReporter;
@@ -366,6 +367,25 @@ class McpSetupErrorsTest {
 
     assertThatThrownBy(() -> response.await().atMost(TIMEOUT)).isSameAs(failure);
     verify(commandProcessor).processCommand(any(), eq(keyspaceCommand));
+  }
+
+  /** The processor returns API errors as results, but its metrics can then throw them again. */
+  @Test
+  void apiErrorRethrownAfterTheProcessorIsReturnedAsAToolError() {
+    when(schemaObjectCache.getKeyspace(any(), any(), any(), eq(true)))
+        .thenReturn(Uni.createFrom().item(TEST_CONSTANTS.KEYSPACE_SCHEMA_OBJECT));
+    var failure =
+        FilterException.Code.FILTER_UNSUPPORTED_OPERATOR.get(
+            Map.of("message", "filter operator '$regex'"));
+    when(commandProcessor.processCommand(any(), eq(keyspaceCommand)))
+        .thenReturn(Uni.createFrom().failure(failure));
+
+    var response = call(CommandScope.KEYSPACE).await().atMost(TIMEOUT);
+
+    assertThat(response.isError()).isTrue();
+    JsonNode structured = objectMapper.valueToTree(response.structuredContent());
+    assertThat(structured.at("/errors/0/errorCode").asText()).isEqualTo(failure.code);
+    assertThat(structured.at("/errors/0/message").asText()).isEqualTo(failure.body);
   }
 
   @Test
