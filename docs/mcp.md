@@ -8,7 +8,9 @@ The default endpoint is `/v1/mcp`. It follows the HTTP and MCP root paths descri
 
 Tool execution is disabled by default. Enable it with `stargate.feature.flags.mcp=true`, or send `Feature-Flag-mcp` with value `true` when the server has no configured override. This flag does not grant database permissions.
 
-Current tests send protocol version `2026-07-28` and call tools without initialization or a session ID. Each request carries its own protocol metadata. [McpHttpTestSupport](../src/test/java/io/stargate/sgv2/jsonapi/api/v1/mcp/McpHttpTestSupport.java) defines the tested headers and JSON-RPC envelope.
+The server accepts protocol versions `2026-07-28`, `2025-11-25`, and `2025-06-18`. With `2026-07-28`, clients call tools without initialization or a session ID, and each request carries its own protocol metadata. Clients on the older versions start with `initialize` and receive a session ID. Any instance can answer their later requests, even one that does not know the session, so no sticky routing is needed. Those requests still need the `MCP-Protocol-Version` header. The HTTP+SSE transport from `2024-11-05` is not supported.
+
+Most tests use `2026-07-28`. [McpHttpTestSupport](../src/test/java/io/stargate/sgv2/jsonapi/api/v1/mcp/McpHttpTestSupport.java) defines the tested headers and JSON-RPC envelope.
 
 The existing Data API `Token` and `X-Cassandra-Token` headers remain supported on ordinary REST endpoints when header authentication is enabled. MCP retains that behavior until OAuth mode is enabled. Missing credentials return HTTP 401 before tool execution. These tests do not establish compatibility with every MCP client or protocol revision.
 
@@ -84,6 +86,8 @@ Unknown keyspaces and collections return application errors in a completed tool 
 ## Command validation
 
 MCP applies the same command validation annotations as HTTP before schema lookup or command execution. Invalid arguments return `COMMAND_FIELD_VALUE_INVALID` as an application error. Validation rules and configurable limits remain on the shared command models.
+
+Argument names a tool does not declare are rejected with `COMMAND_FIELD_UNKNOWN`, as HTTP rejects unknown command fields. An argument that cannot be read returns the same error code and reason as HTTP. Both are checked before the tool runs, so their `errors` JSON is in the text content and there is no structured content.
 
 The [endpoint comparison tests](../src/test/java/io/stargate/sgv2/jsonapi/api/v1/mcp/McpCommandValidationTest.java) cover empty and oversized insert batches, invalid nested find options, and skip without sort. Valid inputs at the batch limit and omitted, null, or empty optional arguments remain accepted.
 
