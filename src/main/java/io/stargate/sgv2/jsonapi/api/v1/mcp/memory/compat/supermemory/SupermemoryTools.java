@@ -15,8 +15,8 @@ import java.util.List;
  * Supermemory can use this endpoint. Each tool passes its arguments one-to-one to {@link
  * SupermemoryAdapter}, which applies the defaults, validates the arguments and runs the commands.
  *
- * <p>Every argument these tools take is declared, because undeclared arguments are dropped before
- * the tool sees them.
+ * <p>Every argument these tools take is declared, because the server refuses a call with an
+ * undeclared argument.
  */
 @McpServer("supermemory")
 public class SupermemoryTools {

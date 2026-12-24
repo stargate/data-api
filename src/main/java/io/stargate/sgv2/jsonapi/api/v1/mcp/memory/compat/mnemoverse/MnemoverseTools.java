@@ -16,7 +16,7 @@ import java.util.List;
  * MnemoverseAdapter}, which applies the defaults, validates the arguments and runs the commands.
  *
  * <p>Every argument these tools take is declared, including the ones this endpoint does not
- * support, because undeclared arguments are dropped before the tool sees them.
+ * support, because the server refuses a call with an undeclared argument.
  */
 @McpServer("mnemoverse")
 public class MnemoverseTools {

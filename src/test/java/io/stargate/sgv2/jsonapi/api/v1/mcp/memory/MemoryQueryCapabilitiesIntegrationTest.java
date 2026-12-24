@@ -3,6 +3,7 @@ package io.stargate.sgv2.jsonapi.api.v1.mcp.memory;
 import static io.stargate.sgv2.jsonapi.service.embedding.operation.test.CustomITEmbeddingProvider.SAMPLE_VECTORIZE_CONTENTS;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.quarkiverse.mcp.server.TextContent;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.quarkiverse.mcp.server.test.McpAssured.McpStreamableTestClient;
 import io.quarkus.test.common.WithTestResource;
@@ -157,13 +158,14 @@ class MemoryQueryCapabilitiesIntegrationTest extends McpMemoryTestSupport {
     assertThat(warningCodes(response)).isEmpty();
   }
 
-  /** An argument the tool does not declare is dropped; the call succeeds as without it. */
+  /** An argument the tool does not declare is refused, and the error lists the ones it takes. */
   @Test
   void capabilityUndeclaredArgument() {
-    var plain = ok(call("list_memories", toolArgs("keyspace", keyspace, "namespace", "a")));
-    var withExtra =
-        ok(call("list_memories", toolArgs("keyspace", keyspace, "namespace", "a", "bogus", 1)));
-    assertThat(withExtra.getJsonArray("memories")).hasSize(4);
-    assertThat(withExtra).isEqualTo(plain);
+    var response =
+        call("list_memories", toolArgs("keyspace", keyspace, "namespace", "a", "bogus", 1));
+
+    assertThat(response.isError()).isTrue();
+    assertThat(((TextContent) response.content().getFirst()).text())
+        .contains("COMMAND_FIELD_UNKNOWN", "'bogus'", "('keyspace', 'limit', 'namespace')");
   }
 }
