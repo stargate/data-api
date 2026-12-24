@@ -1,8 +1,8 @@
 package io.stargate.sgv2.jsonapi.service.operation.collections;
 
+import static io.stargate.sgv2.jsonapi.exception.ErrorFormatters.errFmtKeyspaces;
 import static io.stargate.sgv2.jsonapi.exception.ErrorFormatters.errVars;
 
-import com.datastax.oss.driver.api.core.metadata.Metadata;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.smallrye.mutiny.Uni;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandContext;
@@ -61,13 +61,17 @@ public record FindCollectionsCollectionOperation(
 
     return queryExecutor
         .getDriverMetadata(requestContext)
-        .map(Metadata::getKeyspaces)
-        .map(keyspaces -> keyspaces.get(commandContext.schemaObject().identifier().keyspace()))
         .map(
-            keyspaceMetadata -> {
+            metadata -> {
+              var keyspaceMetadata =
+                  metadata
+                      .getKeyspaces()
+                      .get(commandContext.schemaObject().identifier().keyspace());
               if (keyspaceMetadata == null) {
                 throw SchemaException.Code.UNKNOWN_KEYSPACE.get(
-                    errVars(commandContext.schemaObject()));
+                    errVars(
+                        commandContext.schemaObject(),
+                        vars -> vars.put("allKeyspaces", errFmtKeyspaces(metadata))));
               }
               var collections =
                   keyspaceMetadata.getTables().values().stream()

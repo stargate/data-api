@@ -222,6 +222,13 @@ quarkus:
   # MCP (Model Context Protocol) server configuration
   mcp:
     server:
+      server-info:
+        # Clients that support server instructions show this text to their model.
+        instructions: >-
+          Call findKeyspaces first, then findCollections and listTables, to get the names the other
+          tools need. A collection holds JSON documents. A table holds rows with fixed columns.
+          Dates in a collection are {"$date": <milliseconds since 1970-01-01 UTC>}, in filters as
+          well as results. Dates in a table are ISO 8601 strings.
       http:
         root-path: /v1/mcp
         # McpOriginFilter applies the stargate.jsonapi.mcp.allowed-origins policy on every
