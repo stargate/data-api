@@ -431,8 +431,7 @@ class McpSetupErrorsTest {
     var response = call(CommandScope.KEYSPACE).await().atMost(TIMEOUT);
 
     assertThat(response.isError()).isFalse();
-    assertThat(response.content()).isEmpty();
-    assertThat(response.structuredContent()).isNull();
+    assertThat(response.firstContent().asText().text()).isEqualTo("{\"status\":{\"ok\":1}}");
     assertThat(response._meta())
         .containsExactlyEntriesOf(Map.of(MetaKey.of("status"), result.status()));
     verify(commandProcessor).processCommand(any(), eq(keyspaceCommand));
@@ -461,7 +460,7 @@ class McpSetupErrorsTest {
   private JsonNode assertSetupError(Uni<ToolResponse> responseUni, String code) {
     var response = responseUni.await().atMost(TIMEOUT);
     assertThat(response.isError()).isTrue();
-    assertThat(response.content()).isEmpty();
+    assertThat(response.firstContent().asText().text()).startsWith("{\"errors\":[{");
     JsonNode structured = objectMapper.valueToTree(response.structuredContent());
     assertThat(structured.path("errors")).hasSize(1);
     var error = structured.path("errors").get(0);
