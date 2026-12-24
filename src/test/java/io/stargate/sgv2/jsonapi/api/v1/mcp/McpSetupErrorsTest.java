@@ -150,7 +150,9 @@ class McpSetupErrorsTest {
   @ParameterizedTest
   @EnumSource(CommandScope.class)
   void requestContextFailureIsDeferredAndReturnedAsAToolError(CommandScope scope) {
-    var failure = SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing-keyspace");
+    var failure =
+        SchemaException.Code.UNKNOWN_KEYSPACE.get(
+            "keyspace", "missing-keyspace", "allKeyspaces", "shop");
     when(tenantResolver.resolve(any(), any())).thenThrow(failure);
 
     var response = assertDoesNotThrow(() -> call(scope));
@@ -209,7 +211,9 @@ class McpSetupErrorsTest {
 
   @Test
   void keyspaceSchemaFailureReturnsItsActionableError() {
-    var failure = SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing-keyspace");
+    var failure =
+        SchemaException.Code.UNKNOWN_KEYSPACE.get(
+            "keyspace", "missing-keyspace", "allKeyspaces", "shop");
     when(schemaObjectCache.getKeyspace(any(), any(), any(), eq(true)))
         .thenReturn(Uni.createFrom().failure(failure));
 
@@ -265,7 +269,9 @@ class McpSetupErrorsTest {
 
   @Test
   void completionWrappedSetupErrorRetainsItsActionableMessage() {
-    var failure = SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing-keyspace");
+    var failure =
+        SchemaException.Code.UNKNOWN_KEYSPACE.get(
+            "keyspace", "missing-keyspace", "allKeyspaces", "shop");
     // Cache reads can synchronously surface a failed future through CompletionException.
     doThrow(new CompletionException(failure))
         .when(schemaObjectCache)
@@ -351,7 +357,9 @@ class McpSetupErrorsTest {
 
   @Test
   void validCallSucceedsAfterASetupErrorOnTheSameResource() {
-    var failure = SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing-keyspace");
+    var failure =
+        SchemaException.Code.UNKNOWN_KEYSPACE.get(
+            "keyspace", "missing-keyspace", "allKeyspaces", "shop");
     when(schemaObjectCache.getKeyspace(any(), any(), any(), eq(true)))
         .thenReturn(Uni.createFrom().failure(failure))
         .thenReturn(Uni.createFrom().item(TEST_CONSTANTS.KEYSPACE_SCHEMA_OBJECT));

@@ -1,6 +1,7 @@
 package io.stargate.sgv2.jsonapi.service.schema;
 
 import static io.stargate.sgv2.jsonapi.exception.ErrorFormatters.errFmtJoin;
+import static io.stargate.sgv2.jsonapi.exception.ErrorFormatters.errFmtKeyspaces;
 import static io.stargate.sgv2.jsonapi.exception.ErrorFormatters.errVars;
 
 import com.datastax.oss.driver.api.core.metadata.schema.KeyspaceMetadata;
@@ -159,11 +160,17 @@ public class SchemaObjectFactory implements SchemaObjectCache.SchemaObjectFactor
     //        )
 
     return queryExecutor
-        .getKeyspaceMetadata(unscopedName.keyspace(), forceRefresh)
+        .getMetadata(forceRefresh)
         .map(
-            optKeyspace ->
-                optKeyspace.orElseThrow(
-                    () -> SchemaException.Code.UNKNOWN_KEYSPACE.get(errVars(unscopedName))));
+            metadata ->
+                metadata
+                    .getKeyspace(unscopedName.keyspace())
+                    .orElseThrow(
+                        () ->
+                            SchemaException.Code.UNKNOWN_KEYSPACE.get(
+                                errVars(
+                                    unscopedName,
+                                    vars -> vars.put("allKeyspaces", errFmtKeyspaces(metadata))))));
   }
 
   static class SchemaObjectTypeMismatchException extends RuntimeException {
