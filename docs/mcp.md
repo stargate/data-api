@@ -22,6 +22,8 @@ Unknown keyspaces and collections return application errors in a completed tool 
 
 MCP applies the same command validation annotations as HTTP before schema lookup or command execution. Invalid arguments return `COMMAND_FIELD_VALUE_INVALID` as an application error. Validation rules and configurable limits remain on the shared command models.
 
+Argument names a tool does not declare are rejected with `COMMAND_FIELD_UNKNOWN`, as HTTP rejects unknown command fields. An argument that cannot be read returns the same error code and reason as HTTP. Both are checked before the tool runs, so their `errors` JSON is in the text content and there is no structured content.
+
 The [endpoint comparison tests](../src/test/java/io/stargate/sgv2/jsonapi/api/v1/mcp/McpCommandValidationTest.java) cover empty and oversized insert batches, invalid nested find options, and skip without sort. Valid inputs at the batch limit and omitted, null, or empty optional arguments remain accepted.
 
 Use the schemas returned by `tools/list` for accepted arguments. The [query specification](dataapi-spec.md) describes command semantics, and the [configuration guide](../CONFIGURATION.md#operations-configuration) records configurable operation limits.
