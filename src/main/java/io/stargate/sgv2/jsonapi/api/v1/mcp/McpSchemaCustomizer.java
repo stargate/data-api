@@ -38,12 +38,7 @@ public class McpSchemaCustomizer implements SchemaGeneratorConfigCustomizer {
         .forFields()
         // Field descriptions come from @Schema, as they do for Swagger.
         .withDescriptionResolver(
-            field -> {
-              var schema = field.getAnnotationConsideringFieldAndGetter(Schema.class);
-              return schema != null && !schema.description().isBlank()
-                  ? schema.description()
-                  : null;
-            })
+            field -> description(field.getAnnotationConsideringFieldAndGetter(Schema.class)))
         // Leave out fields that are not part of the request JSON.
         .withIgnoreCheck(
             field -> {
@@ -55,11 +50,8 @@ public class McpSchemaCustomizer implements SchemaGeneratorConfigCustomizer {
         // with @Schema(anyOf) or @Schema(oneOf) accepts any of the listed types.
         .withCustomDefinitionProvider(
             (field, context) -> {
-              var annotation = field.getAnnotationConsideringFieldAndGetter(Schema.class);
-              var schema = schemaNode(annotation, false);
-              if (schema == null) {
-                schema = alternativesNode(annotation, context);
-              }
+              var schema =
+                  fieldNode(field.getAnnotationConsideringFieldAndGetter(Schema.class), context);
               return schema == null
                   ? null
                   : new CustomPropertyDefinition(schema, CustomDefinition.AttributeInclusion.YES);
@@ -76,20 +68,12 @@ public class McpSchemaCustomizer implements SchemaGeneratorConfigCustomizer {
         .forTypesInGeneral()
         // Type descriptions come from @Schema on the class.
         .withDescriptionResolver(
-            type -> {
-              var schema = type.getType().getErasedType().getAnnotation(Schema.class);
-              return schema != null && !schema.description().isBlank()
-                  ? schema.description()
-                  : null;
-            })
+            type -> description(type.getType().getErasedType().getAnnotation(Schema.class)))
         // A type with a named @Schema uses that OpenAPI component instead of its Java fields. A
         // map class such as ColumnsDescContainer is a JSON object keyed by caller-chosen names.
         .withCustomDefinitionProvider(
             (javaType, context) -> {
-              var schema = schemaNode(javaType.getErasedType().getAnnotation(Schema.class), true);
-              if (schema == null && isMapClass(javaType.getErasedType())) {
-                schema = JsonNodeFactory.instance.objectNode().put("type", "object");
-              }
+              var schema = typeNode(javaType.getErasedType());
               return schema == null
                   ? null
                   : new CustomDefinition(
@@ -97,6 +81,24 @@ public class McpSchemaCustomizer implements SchemaGeneratorConfigCustomizer {
                       CustomDefinition.DefinitionType.INLINE,
                       CustomDefinition.AttributeInclusion.YES);
             });
+  }
+
+  private static String description(Schema annotation) {
+    return annotation != null && !annotation.description().isBlank()
+        ? annotation.description()
+        : null;
+  }
+
+  private static ObjectNode fieldNode(Schema annotation, SchemaGenerationContext context) {
+    var schema = schemaNode(annotation, false);
+    return schema == null ? alternativesNode(annotation, context) : schema;
+  }
+
+  private static ObjectNode typeNode(Class<?> type) {
+    var schema = schemaNode(type.getAnnotation(Schema.class), true);
+    return schema == null && isMapClass(type)
+        ? JsonNodeFactory.instance.objectNode().put("type", "object")
+        : schema;
   }
 
   /**
