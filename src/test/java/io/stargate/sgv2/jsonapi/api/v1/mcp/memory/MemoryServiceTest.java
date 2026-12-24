@@ -346,7 +346,8 @@ class MemoryServiceTest {
   @Test
   void otherSetupErrorIsReturnedAsIs() {
     tableCommandsReturn(tableMissing());
-    keyspaceCommandsReturn(failing(SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", KS)));
+    keyspaceCommandsReturn(
+        failing(SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", KS, "allKeyspaces", "shop")));
 
     ToolResponse response = await(service.store(null, null, "hello", null));
 

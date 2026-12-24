@@ -8,7 +8,9 @@ The default endpoint is `/v1/mcp`. It follows the HTTP and MCP root paths descri
 
 Tool execution is disabled by default. Enable it with `stargate.feature.flags.mcp=true`, or send `Feature-Flag-mcp` with value `true` when the server has no configured override. This flag does not grant database permissions.
 
-Current tests send protocol version `2026-07-28` and call tools without initialization or a session ID. Each request carries its own protocol metadata. [McpHttpTestSupport](../src/test/java/io/stargate/sgv2/jsonapi/api/v1/mcp/McpHttpTestSupport.java) defines the tested headers and JSON-RPC envelope.
+The server accepts protocol versions `2026-07-28`, `2025-11-25`, and `2025-06-18`. With `2026-07-28`, clients call tools without initialization or a session ID, and each request carries its own protocol metadata. Clients on the older versions start with `initialize` and receive a session ID. Any instance can answer their later requests, even one that does not know the session, so no sticky routing is needed. An idle session is dropped after about a minute, and the client can carry on without it. Those requests still need the `MCP-Protocol-Version` header. The HTTP+SSE transport from `2024-11-05` is not supported.
+
+Most tests use `2026-07-28`. [McpHttpTestSupport](../src/test/java/io/stargate/sgv2/jsonapi/api/v1/mcp/McpHttpTestSupport.java) defines the tested headers and JSON-RPC envelope.
 
 The existing Data API `Token` and `X-Cassandra-Token` headers remain supported on ordinary REST endpoints when header authentication is enabled. MCP retains that behavior until OAuth mode is enabled. Missing credentials return HTTP 401 before tool execution. These tests do not establish compatibility with every MCP client or protocol revision.
 
@@ -44,7 +46,11 @@ OAuth tool calls forward the verified JWT to the database. REST keeps its config
 
 The shared `data-api-auth` HTTP permission selects the Data API authenticator for MCP transport and ordinary `v1` routes, including under strict inclusive authentication. Keep this permission in place when adding route policies. A competing policy that selects a different authenticator can cause requests on those routes to be denied. Public resource discovery remains available without credentials.
 
-The token’s space-separated `scope` claim controls which tools it can call. `astra:db:read` covers reads, `astra:db:write` covers reads and data changes, `astra:db:admin` covers creating and altering schema, and `astra:db:drop` covers dropping a collection, table, index, type, or keyspace. The admin scope does not include drops. A token may also carry an `authorization_details` claim. The server accepts such a token but does not read the claim yet, so the claim neither grants nor limits access. Missing scope returns HTTP 403 with an `insufficient_scope` Bearer challenge naming the required scope. Database permission denials return HTTP 403 with the `UNAUTHORIZED_ACCESS` tool error and a Bearer challenge pointing to resource metadata. The optional `stargate.mcp.auth.scopes-supported` setting controls the scopes advertised in that metadata.
+The token’s space-separated `scope` claim controls which tools it can call. `astra:db:read` covers reads, `astra:db:write` covers reads and data changes, `astra:db:admin` covers creating and altering schema, and `astra:db:drop` covers dropping a collection, table, index, type, or keyspace. The admin scope does not include drops. Missing scope returns HTTP 403 with an `insufficient_scope` Bearer challenge naming the required scope. Database permission denials return HTTP 403 with the `UNAUTHORIZED_ACCESS` tool error and a Bearer challenge pointing to resource metadata. The optional `stargate.mcp.auth.scopes-supported` setting controls the scopes advertised in that metadata.
+
+A token without a `scope` claim can list its scopes in an `scp` array instead, which is what Okta sends by default. When a token has both, only `scope` counts.
+
+A token may also carry an `astra_auth_details` claim. The claim narrows what the scopes grant and never adds to it. The server reads the entries whose `type` is `astra_database`, such as `{"type": "astra_database", "database_id": "<database id>", "keyspaces": ["ks1", "ks2"], "actions": ["read", "write"]}`. A tool call needs one entry that covers all of it. `database_id` must name the request's database, `keyspaces` must list the keyspace the tool acts on, and `actions` must list `read`, `write`, `admin`, or `drop` as the tool requires. The `write` action also covers reads. A field that an entry leaves out sets no limit, and a token without the claim is limited by its scopes alone. When the claim is present and no entry covers the call, the server returns HTTP 403 with a Bearer challenge pointing to resource metadata. `createKeyspace` and `dropKeyspace` are checked against the keyspace they name. `findKeyspaces` and the provider lookups act on no keyspace, so a keyspace-limited token can still list every keyspace name.
 
 This endpoint is an OAuth protected resource, not an authorization server. Browser login, client registration, organization/role selection, and token issuance remain outside Data API. The backend must support the agreed JWT credential contract. Successful initialization or tool discovery does not prove authorized database execution.
 
@@ -80,6 +86,8 @@ Unknown keyspaces and collections return application errors in a completed tool 
 ## Command validation
 
 MCP applies the same command validation annotations as HTTP before schema lookup or command execution. Invalid arguments return `COMMAND_FIELD_VALUE_INVALID` as an application error. Validation rules and configurable limits remain on the shared command models.
+
+Argument names a tool does not declare are rejected with `COMMAND_FIELD_UNKNOWN`, as HTTP rejects unknown command fields. An argument that cannot be read returns the same error code and reason as HTTP. Both are checked before the tool runs, so their `errors` JSON is in the text content and there is no structured content.
 
 The [endpoint comparison tests](../src/test/java/io/stargate/sgv2/jsonapi/api/v1/mcp/McpCommandValidationTest.java) cover empty and oversized insert batches, invalid nested find options, and skip without sort. Valid inputs at the batch limit and omitted, null, or empty optional arguments remain accepted.
 

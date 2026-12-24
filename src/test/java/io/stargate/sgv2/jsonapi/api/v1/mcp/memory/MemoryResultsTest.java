@@ -80,7 +80,8 @@ class MemoryResultsTest {
 
   @Test
   void errorCarriesCodeInTextAndStructuredContent() throws Exception {
-    var failure = SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing");
+    var failure =
+        SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing", "allKeyspaces", "shop");
     CommandResult result =
         CommandResult.statusOnlyBuilder(RequestTracing.NO_OP).addThrowable(failure).build();
 
@@ -100,7 +101,8 @@ class MemoryResultsTest {
 
   @Test
   void errorFromApiExceptionCarriesCodeTitleMessage() throws Exception {
-    var failure = SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing");
+    var failure =
+        SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing", "allKeyspaces", "shop");
     ToolResponse response = MemoryResults.error(failure);
 
     assertThat(response.isError()).isTrue();
@@ -112,7 +114,8 @@ class MemoryResultsTest {
 
   @Test
   void errorWithKeepsTheErrorsAndAddsFields() throws Exception {
-    var failure = SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing");
+    var failure =
+        SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing", "allKeyspaces", "shop");
     ToolResponse response =
         MemoryResults.errorWith(
             MemoryResults.error(failure), Map.of("deleted", 3, "results", List.of("a")));
