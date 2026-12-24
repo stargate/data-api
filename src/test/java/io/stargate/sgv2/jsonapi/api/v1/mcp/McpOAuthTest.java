@@ -1,10 +1,10 @@
 package io.stargate.sgv2.jsonapi.api.v1.mcp;
 
-import static io.restassured.RestAssured.given;
-import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.CURRENT_PROTOCOL_VERSION;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.assertResponseComplete;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.assertRpcError;
+import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.bareRequest;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.request;
+import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.rpcPayload;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.AUTH_SERVER;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.FIRST_ORG;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.FIRST_SUBJECT;
@@ -56,7 +56,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 @QuarkusTest
 @TestProfile(McpOAuthTest.OAuthProfile.class)
 class McpOAuthTest extends McpOAuthRoutingTestBase {
-  private static final int UNSUPPORTED_PROTOCOL_VERSION = -32022;
   // The tests run against a single-tenant database, whose id is fixed.
   private static final String DATABASE_ID = Tenant.create(DatabaseType.CASSANDRA, null).toString();
 
@@ -334,37 +333,44 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
     verifyNoInteractions(commandProcessor);
   }
 
-  @Test
-  void validJwtDoesNotAdmitAnOlderProtocol() {
-    // OAuth admits the caller; it does not widen the supported protocol revisions.
-    var response =
-        given()
-            .contentType("application/json")
-            .accept("application/json, text/event-stream")
+  @ParameterizedTest
+  @ValueSource(strings = {"2025-11-25", "2025-06-18"})
+  void olderProtocolsNeedTheSameTokenAndScope(String version) {
+    var initialize =
+        Map.<String, Object>of(
+            "protocolVersion",
+            version,
+            "capabilities",
+            Map.of(),
+            "clientInfo",
+            Map.of("name", "oauth-compatibility-test", "version", "1"));
+    var session =
+        bareRequest()
             .header("Authorization", "Bearer " + firstToken())
-            .header("MCP-Protocol-Version", "2025-11-25")
-            .header("Mcp-Method", "initialize")
-            .body(
-                Map.of(
-                    "jsonrpc",
-                    "2.0",
-                    "id",
-                    1,
-                    "method",
-                    "initialize",
-                    "params",
-                    Map.of(
-                        "protocolVersion", "2025-11-25",
-                        "capabilities", Map.of(),
-                        "clientInfo", Map.of("name", "oauth-compatibility-test", "version", "1"))))
+            .body(rpcPayload(1, "initialize", initialize, null))
             .post(mcpPath());
+    assertThat(session.statusCode()).as(session.asString()).isEqualTo(200);
+    var sessionId = session.header("Mcp-Session-Id");
+    assertThat(sessionId).isNotBlank();
 
-    var error = assertRpcError(response, 400, UNSUPPORTED_PROTOCOL_VERSION);
-    assertThat(error.getJsonObject("data").getString("requested")).isEqualTo("2025-11-25");
-    assertThat(error.getJsonObject("data").getJsonArray("supported").getList())
-        .containsExactly(CURRENT_PROTOCOL_VERSION);
-    assertThat(response.header("Mcp-Session-Id")).isNull();
+    // The session does not stand in for the token or its scope on later requests.
+    assertChallenge(olderProviderRequest(version, sessionId).post(mcpPath()));
+    String wrongScope =
+        tokenWithScope(
+            FIRST_SUBJECT, FIRST_ORG, "admin-role", "astra:db:admin", expectedResource());
+    assertInsufficientScope(
+        olderProviderRequest(version, sessionId)
+            .header("Authorization", "Bearer " + wrongScope)
+            .post(mcpPath()),
+        "astra:db:read");
     verifyNoInteractions(commandProcessor);
+  }
+
+  private static RequestSpecification olderProviderRequest(String version, String sessionId) {
+    return bareRequest()
+        .header("MCP-Protocol-Version", version)
+        .header("Mcp-Session-Id", sessionId)
+        .body(rpcPayload(1, "tools/call", Map.of("name", "findEmbeddingProviders"), null));
   }
 
   @ParameterizedTest
