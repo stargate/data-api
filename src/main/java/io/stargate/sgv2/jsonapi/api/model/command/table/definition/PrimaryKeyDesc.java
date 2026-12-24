@@ -15,6 +15,7 @@ import io.stargate.sgv2.jsonapi.util.CqlIdentifierUtil;
 import jakarta.annotation.Nullable;
 import jakarta.validation.constraints.NotNull;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.eclipse.microprofile.openapi.annotations.enums.SchemaType;
 import org.eclipse.microprofile.openapi.annotations.media.Schema;
@@ -39,7 +40,12 @@ public record PrimaryKeyDesc(
         @JsonInclude(JsonInclude.Include.NON_NULL)
         String[] keys,
     @Nullable
-        @Schema(description = "Columns that make the ordering keys", type = SchemaType.ARRAY)
+        @Schema(
+            description =
+                "Columns that make the ordering keys, mapping each column name to 1 for ascending or -1 for descending, for example {\"created_at\": -1}",
+            type = SchemaType.OBJECT,
+            // PrimaryKeyDescDeserializer reads an object. The array is the parsed result.
+            anyOf = {Map.class})
         @JsonProperty(TableDescConstants.PrimaryKey.PARTITION_SORT)
         @JsonSerialize(using = OrderingKeyDescSerializer.class)
         OrderingKeyDesc[] orderingKeys) {

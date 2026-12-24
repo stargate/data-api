@@ -71,6 +71,22 @@ class McpSchemaShapeContractTest {
         inputSchema("createTable"), toolInput("readers").set("definition", definition));
   }
 
+  @Test
+  void createTableAcceptsPartitionSortTheServerParses() throws Exception {
+    var input = tableSortedBy("{\"age\": -1}");
+
+    assertDoesNotThrow(() -> command("createTable", input));
+    assertSchemaAccepts(inputSchema("createTable"), input);
+  }
+
+  @Test
+  void createTableRejectsPartitionSortTheServerRejects() throws Exception {
+    var input = tableSortedBy("[{\"column\": \"age\", \"order\": \"DESC\"}]");
+
+    assertThrows(Exception.class, () -> command("createTable", input));
+    assertSchemaRejects(inputSchema("createTable"), input);
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {
@@ -164,6 +180,17 @@ class McpSchemaShapeContractTest {
     }
     return objectMapper.treeToValue(
         objectMapper.createObjectNode().set(tool, arguments), Command.class);
+  }
+
+  private ObjectNode tableSortedBy(String partitionSort) throws Exception {
+    var definition =
+        objectMapper.readTree(
+                """
+            {"columns": {"id": "text", "age": "int"},
+             "primaryKey": {"partitionBy": ["id"], "partitionSort": %s}}
+            """
+                .formatted(partitionSort));
+    return toolInput("readers").set("definition", definition);
   }
 
   private ObjectNode toolInput(String table) {
