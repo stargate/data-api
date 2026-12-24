@@ -1,6 +1,7 @@
 package io.stargate.sgv2.jsonapi.service.operation.collections;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -33,10 +34,12 @@ import io.smallrye.mutiny.helpers.test.UniAssertSubscriber;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.CreateCollectionCommand;
 import io.stargate.sgv2.jsonapi.config.DatabaseLimitsConfig;
 import io.stargate.sgv2.jsonapi.config.constants.TableCommentConstants;
+import io.stargate.sgv2.jsonapi.exception.SchemaException;
 import io.stargate.sgv2.jsonapi.service.cqldriver.CQLSessionCache;
 import io.stargate.sgv2.jsonapi.service.cqldriver.executor.QueryExecutor;
 import io.stargate.sgv2.jsonapi.service.cqldriver.executor.VectorColumnDefinition;
 import io.stargate.sgv2.jsonapi.service.cqldriver.executor.VectorConfig;
+import io.stargate.sgv2.jsonapi.service.operation.Operation;
 import io.stargate.sgv2.jsonapi.service.resolver.CreateCollectionCommandResolver;
 import io.stargate.sgv2.jsonapi.service.schema.EmbeddingSourceModel;
 import io.stargate.sgv2.jsonapi.service.schema.SimilarityFunction;
@@ -435,6 +438,45 @@ public class CreateCollectionOperationTest extends OperationTestBase {
     assertThat(schemaChangeCounter.get()).isEqualTo(2);
     // 1 drop table
     assertThat(schemaDropCounter.get()).isEqualTo(1);
+  }
+
+  @Test
+  public void unknownKeyspaceListsTheExistingOnes() {
+    var existing = new HashMap<CqlIdentifier, KeyspaceMetadata>();
+    existing.put(CqlIdentifier.fromInternal("shop"), mock(KeyspaceMetadata.class));
+    existing.put(CqlIdentifier.fromInternal("helpdesk"), mock(KeyspaceMetadata.class));
+    var driverMetadata = mock(Metadata.class);
+    when(driverMetadata.getKeyspaces()).thenReturn(existing);
+    var queryExecutor = mock(QueryExecutor.class);
+    when(queryExecutor.getDriverMetadata(any())).thenReturn(Uni.createFrom().item(driverMetadata));
+
+    var createCollection =
+        new CreateCollectionOperation(
+            KEYSPACE_CONTEXT,
+            databaseLimitsConfig,
+            mock(CQLSessionCache.class),
+            TEST_CONSTANTS.COLLECTION_IDENTIFIER.table(),
+            10,
+            false,
+            null,
+            null,
+            null,
+            CollectionLexicalDefSchemaFactory.FOR_TESTING_ENABLED.currentVersion(null),
+            CollectionRerankDefSchemaFactory.FOR_TESTING_ENABLED.currentVersion(null));
+    var findCollections =
+        new FindCollectionsCollectionOperation(
+            false, objectMapper, mock(CQLSessionCache.class), KEYSPACE_CONTEXT);
+
+    for (var operation : List.<Operation<?>>of(createCollection, findCollections)) {
+      assertThatThrownBy(
+              () -> operation.execute(requestContext, queryExecutor).await().indefinitely())
+          .isInstanceOfSatisfying(
+              SchemaException.class,
+              error -> {
+                assertThat(error.code).isEqualTo(SchemaException.Code.UNKNOWN_KEYSPACE.name());
+                assertThat(error.body).contains("existing keyspaces: helpdesk, shop.");
+              });
+    }
   }
 
   private List<ColumnMetadata> createCorrectPartitionColumn() {
