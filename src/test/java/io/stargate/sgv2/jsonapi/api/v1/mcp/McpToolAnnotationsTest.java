@@ -50,6 +50,35 @@ class McpToolAnnotationsTest {
     assertThat(tools).hasSize(35);
   }
 
+  @Test
+  void toolsThatAcceptATableSaySo() {
+    var shared =
+        tools.values().stream()
+            .filter(tool -> tool.get("inputSchema").toString().contains("collection or table"))
+            .toList();
+    assertThat(shared).hasSize(7);
+    assertThat(shared)
+        .allSatisfy(tool -> assertThat((String) tool.get("description")).contains("table"));
+  }
+
+  @Test
+  void instructionsNameToolsThatExist() {
+    String instructions =
+        request("server/discover")
+            .header("Token", "annotations-test-credential")
+            .body(rpcPayload(1, "server/discover", Map.of()))
+            .post(endpoint)
+            .then()
+            .statusCode(200)
+            .extract()
+            .path("result.instructions");
+    for (var name : List.of("findKeyspaces", "findCollections", "listTables")) {
+      assertThat(instructions).contains(name);
+      assertThat(tools).containsKey(name);
+    }
+    assertThat(instructions).contains("{\"$date\": <milliseconds");
+  }
+
   @ParameterizedTest(name = "{0}")
   @CsvSource({
     "createKeyspace, false, false, true, false",
