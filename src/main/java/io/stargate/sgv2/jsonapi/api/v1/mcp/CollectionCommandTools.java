@@ -154,7 +154,7 @@ public class CollectionCommandTools {
 
   @Tool(
       description =
-          "Command that finds documents based on the filter and deletes them from a collection",
+          "Command that finds documents in a collection or rows in a table based on the filter and deletes them",
       annotations =
           @Tool.Annotations(
               readOnlyHint = false,
@@ -171,7 +171,8 @@ public class CollectionCommandTools {
   }
 
   @Tool(
-      description = "Command that finds a single document and deletes it from a collection",
+      description =
+          "Command that finds a single document in a collection or row in a table and deletes it",
       annotations =
           @Tool.Annotations(
               readOnlyHint = false,
@@ -230,7 +231,7 @@ public class CollectionCommandTools {
   }
 
   @Tool(
-      description = "Command that finds JSON documents from a collection.",
+      description = "Command that finds JSON documents in a collection or rows in a table.",
       annotations =
           @Tool.Annotations(
               readOnlyHint = true,
@@ -333,7 +334,7 @@ public class CollectionCommandTools {
   }
 
   @Tool(
-      description = "Command that finds a single JSON document from a collection.",
+      description = "Command that finds a single JSON document in a collection or row in a table.",
       annotations =
           @Tool.Annotations(
               readOnlyHint = true,
@@ -376,7 +377,8 @@ public class CollectionCommandTools {
   }
 
   @Tool(
-      description = "Command that inserts multiple JSON documents to a collection.",
+      description =
+          "Command that inserts multiple JSON documents into a collection or rows into a table.",
       annotations =
           @Tool.Annotations(
               readOnlyHint = false,
@@ -395,7 +397,8 @@ public class CollectionCommandTools {
   }
 
   @Tool(
-      description = "Command that inserts a single JSON document to a collection.",
+      description =
+          "Command that inserts a single JSON document into a collection or row into a table.",
       annotations =
           @Tool.Annotations(
               readOnlyHint = false,

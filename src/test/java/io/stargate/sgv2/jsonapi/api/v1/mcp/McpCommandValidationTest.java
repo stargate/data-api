@@ -37,9 +37,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 /** Compares command validation at the real HTTP and MCP boundaries before schema or execution. */
@@ -101,6 +103,78 @@ class McpCommandValidationTest {
             "skip options should be used with sort clause"));
   }
 
+  /** HTTP rejects these while reading the body, MCP must not drop the reason or run the command. */
+  @ParameterizedTest
+  @MethodSource("unreadableCommands")
+  void returnsTheHttpErrorForUnreadableArguments(
+      String command, Map<String, Object> arguments, String reason) {
+    var httpError = callHttp(command, arguments).getJsonArray("errors").getJsonObject(0);
+
+    var mcpError = argumentError(callMcp(command, arguments));
+    assertThat(mcpError.getString("errorCode")).isEqualTo(httpError.getString("errorCode"));
+    assertThat(httpError.getString("message")).contains(reason);
+    assertThat(mcpError.getString("message")).contains(reason);
+    verifyNoInteractions(schemaObjectCacheSupplier, schemaObjectCache, commandProcessor);
+  }
+
+  static Stream<Arguments> unreadableCommands() {
+    return Stream.of(
+        Arguments.of(
+            CommandName.Names.FIND,
+            Map.of("options", Map.of("pageSize", 2)),
+            "Command field 'pageSize' not recognized"),
+        Arguments.of(
+            CommandName.Names.FIND,
+            Map.of("options", Map.of("limit", "many")),
+            "from String \"many\": not a valid `java.lang.Integer` value"));
+  }
+
+  @Test
+  void explainsPartitionSortSentAsAnArray() {
+    var definition =
+        Map.of(
+            "columns", Map.of("scope", "text", "code", "text"),
+            "primaryKey",
+                Map.of(
+                    "partitionBy", List.of("scope"),
+                    "partitionSort", List.of(Map.of("column", "code", "order", "ASC"))));
+
+    var error =
+        argumentError(
+            callTool(
+                CommandName.Names.CREATE_TABLE,
+                Map.of("keyspace", "ks", "table", "t", "definition", definition)));
+    assertThat(error.getString("errorCode"))
+        .isEqualTo(RequestException.Code.REQUEST_STRUCTURE_MISMATCH.name());
+    assertThat(error.getString("message")).contains("partitionSort");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        CommandName.Names.DELETE_MANY,
+        CommandName.Names.FIND,
+        CommandName.Names.COUNT_DOCUMENTS
+      })
+  void rejectsMisspelledArguments(String command) {
+    var arguments = Map.<String, Object>of("filters", Map.of("status", "old"));
+    var httpError = callHttp(command, arguments).getJsonArray("errors").getJsonObject(0);
+
+    var mcpError = argumentError(callMcp(command, arguments));
+    assertThat(mcpError.getString("errorCode"))
+        .isEqualTo(httpError.getString("errorCode"))
+        .isEqualTo(RequestException.Code.COMMAND_FIELD_UNKNOWN.name());
+    assertThat(mcpError.getString("message"))
+        .contains("'filters' not recognized", "'collection', 'filter', 'keyspace'");
+    verifyNoInteractions(schemaObjectCacheSupplier, schemaObjectCache, commandProcessor);
+  }
+
+  private static JsonObject argumentError(JsonObject mcpResult) {
+    assertThat(mcpResult.getBoolean("isError")).as(mcpResult.encode()).isTrue();
+    var text = mcpResult.getJsonArray("content").getJsonObject(0).getString("text");
+    return new JsonObject(text).getJsonArray("errors").getJsonObject(0);
+  }
+
   @ParameterizedTest
   @MethodSource("validCommands")
   void acceptsValidAndOptionalArguments(String command, Map<String, Object> arguments) {
@@ -148,6 +222,10 @@ class McpCommandValidationTest {
     var toolArguments = new HashMap<>(arguments);
     toolArguments.put("keyspace", TEST_CONSTANTS.KEYSPACE_NAME);
     toolArguments.put("collection", TEST_CONSTANTS.COLLECTION_NAME);
+    return callTool(command, toolArguments);
+  }
+
+  private static JsonObject callTool(String command, Map<String, Object> toolArguments) {
     return assertResponseComplete(
         request("tools/call")
             .header("Token", TOKEN)

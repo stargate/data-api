@@ -238,10 +238,13 @@ quarkus:
   # MCP (Model Context Protocol) server configuration
   mcp:
     server:
-      # Admit and advertise only this revision. A stateless-only list also disables initialize,
-      # sessions and the legacy HTTP+SSE endpoints.
+      # Admit and advertise only these revisions. 2026-07-28 is stateless. The older two start
+      # with initialize, which Codex, Muse and Kimi still send.
       # https://docs.quarkiverse.io/quarkus-mcp-server/dev/concepts-transports.html
-      supported-protocol-versions: "2026-07-28"
+      supported-protocol-versions: "2026-07-28,2025-11-25,2025-06-18"
+      # The older two keep a session in memory, and there is no limit on how many. Drop idle ones
+      # soon, since auto-init below answers a client whose session is gone.
+      connection-idle-timeout: 1m
       # Results may depend on the caller's authorization, so keep them private and immediately
       # stale until a cache policy is reviewed.
       discover:
@@ -250,8 +253,19 @@ quarkus:
       tools:
         ttl-ms: 0
         cache-scope: private
+      server-info:
+        # Clients that support server instructions show this text to their model.
+        instructions: >-
+          Call findKeyspaces first, then findCollections and listTables, to get the names the other
+          tools need. A collection holds JSON documents. A table holds rows with fixed columns.
+          Dates in a collection are {"$date": <milliseconds since 1970-01-01 UTC>}, in filters as
+          well as results. Dates in a table are ISO 8601 strings.
       http:
         root-path: /v1/mcp
+        streamable:
+          # The older revisions keep a session in the memory of one instance. This answers a request
+          # whose session is unknown, so another instance can serve it without sticky routing.
+          auto-init: true
         # McpOriginFilter applies the stargate.jsonapi.mcp.allowed-origins policy on every
         # binding. The framework check only runs for localhost bindings and would reject
         # approved non-local Origins there.

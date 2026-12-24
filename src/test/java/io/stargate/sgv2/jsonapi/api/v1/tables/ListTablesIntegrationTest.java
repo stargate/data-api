@@ -9,7 +9,6 @@ import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusIntegrationTest;
 import io.stargate.sgv2.jsonapi.exception.SchemaException;
 import io.stargate.sgv2.jsonapi.testresource.DseTestResource;
-import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.ClassOrderer;
 import org.junit.jupiter.api.MethodOrderer;
@@ -251,12 +250,13 @@ public class ListTablesIntegrationTest extends AbstractTableIntegrationTestBase 
     @Test
     @Order(4)
     public void testInvalidKeyspace() {
-      final SchemaException schemaException =
-          SchemaException.Code.UNKNOWN_KEYSPACE.get(Map.of("keyspace", "invalid_keyspace"));
-
       assertNamespaceCommand("invalid_keyspace")
           .postListTables("{}")
-          .hasSingleApiException(schemaException);
+          .hasSingleApiError(
+              SchemaException.Code.UNKNOWN_KEYSPACE,
+              SchemaException.class,
+              "The keyspace used by the command: invalid_keyspace.",
+              keyspaceName);
     }
   }
 }
