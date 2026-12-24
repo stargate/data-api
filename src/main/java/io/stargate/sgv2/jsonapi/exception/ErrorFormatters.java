@@ -3,6 +3,7 @@ package io.stargate.sgv2.jsonapi.exception;
 import static io.stargate.sgv2.jsonapi.util.CqlIdentifierUtil.cqlIdentifierToMessageString;
 
 import com.datastax.oss.driver.api.core.CqlIdentifier;
+import com.datastax.oss.driver.api.core.metadata.Metadata;
 import com.datastax.oss.driver.api.core.metadata.schema.ColumnMetadata;
 import com.datastax.oss.driver.api.core.metadata.schema.TableMetadata;
 import com.datastax.oss.driver.api.core.type.DataType;
@@ -56,6 +57,14 @@ public abstract class ErrorFormatters {
 
   public static String errFmtCqlIdentifier(Collection<CqlIdentifier> identifiers) {
     return errFmtJoin(identifiers, ErrorFormatters::errFmt);
+  }
+
+  /** Lists the keyspaces in the database, for an error about one that does not exist. */
+  public static String errFmtKeyspaces(Metadata metadata) {
+    return errFmtCqlIdentifier(
+        metadata.getKeyspaces().keySet().stream()
+            .sorted(CqlIdentifierUtil.CQL_IDENTIFIER_COMPARATOR)
+            .toList());
   }
 
   public static String errFmtApiDataType(Collection<? extends ApiDataType> apiDataTypes) {

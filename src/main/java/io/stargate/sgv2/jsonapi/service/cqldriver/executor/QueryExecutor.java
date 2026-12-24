@@ -15,6 +15,7 @@ import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
 import io.stargate.sgv2.jsonapi.api.request.RequestContext;
 import io.stargate.sgv2.jsonapi.config.OperationsConfig;
 import io.stargate.sgv2.jsonapi.config.constants.ErrorConstants;
+import io.stargate.sgv2.jsonapi.exception.ErrorFormatters;
 import io.stargate.sgv2.jsonapi.exception.SchemaException;
 import io.stargate.sgv2.jsonapi.service.cqldriver.CQLSessionCache;
 import java.nio.ByteBuffer;
@@ -337,7 +338,10 @@ public class QueryExecutor {
 
               if (keyspaceMetadata == null) {
                 throw SchemaException.Code.UNKNOWN_KEYSPACE.get(
-                    ErrorConstants.TemplateVars.KEYSPACE, namespace);
+                    ErrorConstants.TemplateVars.KEYSPACE,
+                    namespace,
+                    "allKeyspaces",
+                    ErrorFormatters.errFmtKeyspaces(metadata));
               }
 
               return keyspaceMetadata.getTable(cqlIdentifierFromUserInput(collectionName));
