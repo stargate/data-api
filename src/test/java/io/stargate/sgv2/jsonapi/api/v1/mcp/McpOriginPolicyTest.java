@@ -136,7 +136,11 @@ class McpOriginPolicyTest {
     assertThat(response.header("Access-Control-Allow-Origin")).isEqualTo(APPROVED);
     assertThat(response.header("Access-Control-Allow-Methods")).isEqualTo("POST");
     assertThat(response.header("Access-Control-Allow-Headers"))
-        .isEqualTo("Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name");
+        .isEqualTo(
+            "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Token, "
+                + "x-embedding-api-key, x-embedding-access-id, x-embedding-secret-id, "
+                + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-request-tracing");
+    assertThat(response.header("Access-Control-Max-Age")).isEqualTo("600");
     assertThat(response.header("Access-Control-Allow-Credentials")).isNull();
     assertThat(response.headers().getValues("Vary")).contains("Origin");
     assertThat(response.asString()).isEmpty();
