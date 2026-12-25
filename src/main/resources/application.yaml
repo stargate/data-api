@@ -26,8 +26,13 @@ stargate:
     enabled: false
 
   feature: # See io.stargate.sgv2.jsonapi.config.feature.FeaturesConfig
-    flags:  # Ok to leave out features that have no default value (enabled or disabled)
+    # An environment variable cannot contain a dash, so it only matches a flag with a dash in its
+    # name if the flag is listed here. "*" leaves the flag undefined, a key with no value is ignored.
+    flags:  # Ok to leave out other features that have no default value (enabled or disabled)
+      billing-events-logging: "*"
       lexical:
+      request-tracing: "*"
+      request-tracing-full: "*"
 
   # custom grpc settings
   grpc:
