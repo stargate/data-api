@@ -80,14 +80,15 @@ public final class MemoryCommands {
   }
 
   /**
-   * Table-level index commands, in the order vector, metadata, text: the indexes the tools use
-   * first, then the optional text index. All are idempotent.
+   * Table-level index commands. The vector index is last because a search creates missing indexes
+   * only when it finds no vector index, so its presence has to mean that setup finished. All are
+   * idempotent.
    */
   public static List<ObjectNode> createIndexes() {
     return List.of(
-        indexCommand("createVectorIndex", VECTOR_INDEX, CONTENT_VECTOR),
         indexCommand("createIndex", METADATA_INDEX, METADATA),
-        indexCommand("createTextIndex", TEXT_INDEX, CONTENT));
+        indexCommand("createTextIndex", TEXT_INDEX, CONTENT),
+        indexCommand("createVectorIndex", VECTOR_INDEX, CONTENT_VECTOR));
   }
 
   public static ObjectNode insert(

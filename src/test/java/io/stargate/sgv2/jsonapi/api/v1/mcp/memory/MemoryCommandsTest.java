@@ -55,11 +55,11 @@ class MemoryCommandsTest {
     List<com.fasterxml.jackson.databind.node.ObjectNode> commands = MemoryCommands.createIndexes();
 
     assertThat(commands).hasSize(3);
-    // Vector, then metadata, then the optional text index last.
-    String[] names = {"createVectorIndex", "createIndex", "createTextIndex"};
-    String[] columns = {"content_vector", "metadata", "content"};
+    // A search creates missing indexes only when the vector index is missing, so it is last.
+    String[] names = {"createIndex", "createTextIndex", "createVectorIndex"};
+    String[] columns = {"metadata", "content", "content_vector"};
     String[] indexNames = {
-      "agent_memory_content_vector", "agent_memory_metadata", "agent_memory_content_text"
+      "agent_memory_metadata", "agent_memory_content_text", "agent_memory_content_vector"
     };
     for (int i = 0; i < 3; i++) {
       JsonNode command = commands.get(i);
