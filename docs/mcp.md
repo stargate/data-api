@@ -79,7 +79,7 @@ Run the script's focused tests with `python3 -B -m unittest discover -s docs/mcp
 
 ## Results and errors
 
-A Data API command result keeps text content empty. Successful structured content contains the data, while status remains in `_meta.status`. For application errors, structured content contains the errors and `isError` is true. When a command partly fails, structured content holds only the errors, and status such as inserted IDs stays in `_meta.status`.
+A Data API command result is sent twice, as structured content and as the same JSON in the text content. MCP clients differ in which of the two they show their model. The result holds the documents, the status, and any errors. For example, `findKeyspaces` returns `{"status": {"keyspaces": [...]}}` and `find` returns `{"documents": [...], "nextPageState": null}`. For application errors `isError` is true and the result holds `errors`. When a command partly fails, the result holds the errors and the status, such as the inserted IDs. Status is also sent in `_meta.status` for clients that already read it there. No client we tested shows `_meta` to its model.
 
 Unknown keyspaces and collections return application errors in a completed tool result. Unexpected setup failures return a generic message. Malformed JSON, unknown methods, and unknown tools remain JSON-RPC errors. Missing required tool arguments remain framework tool errors and can contain plain text without structured content. Authentication failures retain their HTTP handling.
 
