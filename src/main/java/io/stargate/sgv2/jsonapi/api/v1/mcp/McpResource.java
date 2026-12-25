@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkiverse.mcp.server.Cancellation;
 import io.quarkiverse.mcp.server.InputRequiredException;
+import io.quarkiverse.mcp.server.JsonRpcErrorCodes;
 import io.quarkiverse.mcp.server.McpException;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.quarkus.security.AuthenticationException;
@@ -14,12 +15,21 @@ import io.quarkus.security.identity.SecurityIdentity;
 import io.smallrye.mutiny.Uni;
 import io.stargate.sgv2.jsonapi.ConfigPreLoader;
 import io.stargate.sgv2.jsonapi.api.model.command.*;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.CreateKeyspaceCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.CreateNamespaceCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.DropKeyspaceCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.DropNamespaceCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.FindKeyspacesCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.FindNamespacesCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
 import io.stargate.sgv2.jsonapi.api.request.EmbeddingCredentialsResolver;
 import io.stargate.sgv2.jsonapi.api.request.RequestContext;
 import io.stargate.sgv2.jsonapi.api.request.tenant.RequestTenantResolver;
+import io.stargate.sgv2.jsonapi.api.request.token.RequestAuthTokenResolver;
+import io.stargate.sgv2.jsonapi.api.security.McpOAuthMetadata;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
 import io.stargate.sgv2.jsonapi.exception.APIException;
+import io.stargate.sgv2.jsonapi.exception.APISecurityException;
 import io.stargate.sgv2.jsonapi.exception.SchemaException;
 import io.stargate.sgv2.jsonapi.exception.ServerException;
 import io.stargate.sgv2.jsonapi.exception.mappers.FrameworkExceptionMapper;
@@ -39,9 +49,15 @@ import jakarta.inject.Provider;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Validator;
 import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.HttpHeaders;
+import jakarta.ws.rs.core.Response;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.function.Supplier;
+import org.eclipse.microprofile.jwt.JsonWebToken;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -56,6 +72,7 @@ public class McpResource {
 
   private final ObjectMapper objectMapper;
   private final Validator validator;
+  private final McpOAuthMetadata oauthMetadata;
   private final MeteredCommandProcessor meteredCommandProcessor;
   private final CommandContext.BuilderSupplier contextBuilderSupplier;
   private final EmbeddingProviderFactory embeddingProviderFactory;
@@ -65,12 +82,14 @@ public class McpResource {
   private final Provider<RoutingContext> routingContextProvider;
   private final Provider<SecurityIdentity> securityIdentityProvider;
   private final Instance<RequestTenantResolver> tenantResolver;
+  private final Instance<RequestAuthTokenResolver> tokenResolver;
   private final Instance<EmbeddingCredentialsResolver> embeddingCredentialsResolver;
 
   @Inject
   public McpResource(
       ObjectMapper objectMapper,
       Validator validator,
+      McpOAuthMetadata oauthMetadata,
       MeteredCommandProcessor meteredCommandProcessor,
       MeterRegistry meterRegistry,
       JsonProcessingMetricsReporter jsonProcessingMetricsReporter,
@@ -81,12 +100,14 @@ public class McpResource {
       Provider<RoutingContext> routingContextProvider,
       Provider<SecurityIdentity> securityIdentityProvider,
       Instance<RequestTenantResolver> tenantResolver,
+      Instance<RequestAuthTokenResolver> tokenResolver,
       Instance<EmbeddingCredentialsResolver> embeddingCredentialsResolver) {
 
     // TODO: these vars are needed to replicate what we do in GeneralResource,
     // KeyspaceResource, etc. We should refactor to avoid duplication later.
     this.objectMapper = objectMapper;
     this.validator = validator;
+    this.oauthMetadata = oauthMetadata;
     this.meteredCommandProcessor = meteredCommandProcessor;
     this.embeddingProviderFactory = embeddingProviderFactory;
     this.schemaObjectCacheSupplier = schemaObjectCacheSupplier;
@@ -94,6 +115,7 @@ public class McpResource {
     this.routingContextProvider = routingContextProvider;
     this.securityIdentityProvider = securityIdentityProvider;
     this.tenantResolver = tenantResolver;
+    this.tokenResolver = tokenResolver;
     this.embeddingCredentialsResolver = embeddingCredentialsResolver;
 
     this.contextBuilderSupplier =
@@ -165,6 +187,7 @@ public class McpResource {
   public Uni<ToolResponse> processCollectionCommand(
       String keyspace, String collection, CollectionCommand command) {
     return processCommand(
+        keyspace,
         () -> {
           var requestContext = createRequestContext();
           var unscopedSchemaIdentifier =
@@ -200,7 +223,7 @@ public class McpResource {
                       embeddingProvider =
                           embeddingProviderFactory.create(
                               requestContext.tenant(),
-                              requestContext.authToken(),
+                              requestContext.providerAuthToken(),
                               vectorColDef.vectorizeDefinition().provider(),
                               vectorColDef.vectorizeDefinition().modelName(),
                               vectorColDef.vectorSize(),
@@ -230,13 +253,22 @@ public class McpResource {
    */
   public Uni<ToolResponse> processCommand(
       Supplier<Uni<CommandContext<?>>> contextSupplier, Command command) {
+    return processCommand(targetKeyspace(command), contextSupplier, command);
+  }
+
+  public Uni<ToolResponse> processCommand(
+      String keyspace, Supplier<Uni<CommandContext<?>>> contextSupplier, Command command) {
     return Uni.createFrom()
         .deferred(
             () -> {
+              RoutingContext routingContext = null;
               Uni<CommandContext<?>> contextUni;
               try {
+                routingContext = routingContextProvider.get();
                 // Mutiny captures context when callbacks are assembled.
-                McpRequestLogging.activate(routingContextProvider.get());
+                McpRequestLogging.activate(routingContext);
+                requireOAuthScope(routingContext, McpOAuthScope.requiredFor(command.commandName()));
+                requireAuthorizationDetails(routingContext, command, keyspace);
                 var violations = validator.validate(command);
                 if (!violations.isEmpty()) {
                   throw new ConstraintViolationException(violations);
@@ -245,6 +277,7 @@ public class McpResource {
               } catch (Exception failure) {
                 contextUni = Uni.createFrom().failure(failure);
               }
+              RoutingContext capturedContext = routingContext;
               return contextUni
                   .onItemOrFailure()
                   .transformToUni(
@@ -253,14 +286,137 @@ public class McpResource {
                               // Command metrics read the clauses again and can rethrow an API
                               // error after the processor has handled it. HTTP maps it here too.
                               ? executeCommand(context, command)
+                                  .map(result -> filterKeyspacesResult(context, command, result))
                                   .onFailure(APIException.class)
                                   .recoverWithUni(this::handleSetupFailure)
                               : handleSetupFailure(failure))
-                  .map(CommandResult::toToolResponse)
+                  .map(result -> toToolResponse(capturedContext, result))
                   .invoke(result -> McpRequestLogging.commandCompleted(command, result))
                   .onFailure()
                   .invoke(failure -> McpRequestLogging.commandFailed(command));
             });
+  }
+
+  void requireOAuthScopeForTool(String toolName) {
+    if (!oauthMetadata.bearerEnabled()) {
+      return;
+    }
+    McpOAuthScope.requiredForTool(toolName)
+        .ifPresent(scope -> requireOAuthScope(routingContextProvider.get(), scope));
+  }
+
+  private ToolResponse toToolResponse(RoutingContext routingContext, CommandResult result) {
+    if (oauthMetadata.bearerEnabled()
+        && result.errors().stream()
+            .anyMatch(
+                error ->
+                    APISecurityException.Code.UNAUTHENTICATED_REQUEST
+                        .name()
+                        .equals(error.errorCode()))) {
+      // A token revoked or expired at the database must trigger OAuth refresh via HTTP 401.
+      var context = routingContext != null ? routingContext : routingContextProvider.get();
+      context
+          .response()
+          .setStatusCode(Response.Status.UNAUTHORIZED.getStatusCode())
+          .putHeader(
+              HttpHeaders.WWW_AUTHENTICATE, oauthMetadata.challenge(context).orElse("Bearer"));
+      throw new McpException(
+          "Authentication token is no longer accepted by the database",
+          JsonRpcErrorCodes.SECURITY_ERROR);
+    }
+    return result.toToolResponse();
+  }
+
+  private void requireOAuthScope(RoutingContext context, McpOAuthScope requiredScope) {
+    if (!oauthMetadata.bearerEnabled()) {
+      return;
+    }
+    // shortcut: Okta puts scopes in an scp array unless it is set up to add a scope claim; remove
+    // the fallback once the token issuer is confirmed to send scope.
+    if (securityIdentityProvider.get().getPrincipal() instanceof JsonWebToken jwt
+        && requiredScope.isGrantedBy(jwt.claim("scope").orElseGet(() -> jwt.getClaim("scp")))) {
+      return;
+    }
+
+    // The transport writes the JSON-RPC error using this HTTP status and challenge.
+    context
+        .response()
+        .setStatusCode(Response.Status.FORBIDDEN.getStatusCode())
+        .putHeader(
+            HttpHeaders.WWW_AUTHENTICATE,
+            oauthMetadata.insufficientScopeChallenge(context, requiredScope.value()));
+    throw new McpException(
+        "Insufficient OAuth scope: requires " + requiredScope.value(),
+        JsonRpcErrorCodes.SECURITY_ERROR);
+  }
+
+  /**
+   * Apply the limits in the token's {@code astra_auth_details} claim. This runs after the scope
+   * check and before bean validation, so the claim can only narrow what the scope grants. Denials
+   * return a completed tool error over HTTP 200 because OAuth step-up cannot grant access.
+   *
+   * @param keyspace The keyspace the command acts on, or null when it acts on none
+   */
+  private void requireAuthorizationDetails(
+      RoutingContext routingContext, Command command, String keyspace) {
+    if (!oauthMetadata.bearerEnabled()) {
+      return;
+    }
+    var databaseId = tenantResolver.get().resolve(routingContext, null).toString();
+    var requiredScope = McpOAuthScope.requiredFor(command.commandName());
+    if (!(securityIdentityProvider.get().getPrincipal() instanceof JsonWebToken jwt)) {
+      throw APISecurityException.Code.TOKEN_AUTHORIZATION_DETAILS_DENIED.get(
+          "reason", "no JWT principal is present");
+    }
+    requiredScope
+        .denialReason(jwt.getClaim("astra_auth_details"), databaseId, keyspace)
+        .ifPresent(
+            reason -> {
+              throw APISecurityException.Code.TOKEN_AUTHORIZATION_DETAILS_DENIED.get(
+                  "reason", reason);
+            });
+  }
+
+  private CommandResult filterKeyspacesResult(
+      CommandContext<?> context, Command command, CommandResult result) {
+    if (!oauthMetadata.bearerEnabled()
+        || !(command instanceof FindKeyspacesCommand || command instanceof FindNamespacesCommand)
+        || !(securityIdentityProvider.get().getPrincipal() instanceof JsonWebToken jwt)) {
+      return result;
+    }
+    var allowed =
+        McpOAuthScope.READ.allowedKeyspaces(
+            jwt.getClaim("astra_auth_details"), context.requestContext().tenant().toString());
+    if (allowed.isEmpty()) {
+      return result;
+    }
+    Set<String> permitted = allowed.get();
+    CommandStatus key =
+        result.status().containsKey(CommandStatus.EXISTING_KEYSPACES)
+            ? CommandStatus.EXISTING_KEYSPACES
+            : CommandStatus.EXISTING_NAMESPACES;
+    if (!(result.status().get(key) instanceof List<?> listed)) {
+      return result;
+    }
+    List<String> filtered =
+        listed.stream()
+            .filter(String.class::isInstance)
+            .map(String.class::cast)
+            .filter(permitted::contains)
+            .toList();
+    var updatedStatus = new HashMap<>(result.status());
+    updatedStatus.put(key, filtered);
+    return new CommandResult(result.data(), updatedStatus, result.errors());
+  }
+
+  private static String targetKeyspace(Command command) {
+    return switch (command) {
+      case CreateKeyspaceCommand create -> create.name();
+      case CreateNamespaceCommand create -> create.name();
+      case DropKeyspaceCommand drop -> drop.name();
+      case DropNamespaceCommand drop -> drop.name();
+      default -> null;
+    };
   }
 
   private Uni<CommandResult> executeCommand(CommandContext<?> context, Command command) {
@@ -344,6 +500,7 @@ public class McpResource {
         routingContextProvider.get(),
         securityIdentityProvider.get(),
         tenantResolver,
+        tokenResolver,
         embeddingCredentialsResolver);
   }
 }

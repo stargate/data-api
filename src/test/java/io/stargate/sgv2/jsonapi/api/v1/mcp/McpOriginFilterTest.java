@@ -187,6 +187,21 @@ class McpOriginFilterTest {
         .containsExactly("WWW-Authenticate", "Mcp-Session-Id");
   }
 
+  @Test
+  void oauthModeOmitsLegacyTokenHeaderFromPreflight() {
+    var oauthFilter = new McpOriginFilter(ENDPOINT, Optional.of(List.of(APPROVED)), true);
+    givenRequest(
+        HttpMethod.OPTIONS,
+        origins(APPROVED).add(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"));
+
+    oauthFilter.filter(context);
+
+    verify(response).setStatusCode(204);
+    verify(response)
+        .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, McpOriginFilter.OAUTH_ALLOWED_HEADERS);
+    assertThat(McpOriginFilter.OAUTH_ALLOWED_HEADERS.split(",\\s*")).doesNotContain("Token");
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"POST", "OPTIONS"})
   void continuesAnApprovedRequestAndAddsCorsHeadersWhenTheResponseIsWritten(String method) {

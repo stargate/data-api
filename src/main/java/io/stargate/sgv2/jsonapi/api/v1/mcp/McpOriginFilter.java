@@ -2,6 +2,7 @@ package io.stargate.sgv2.jsonapi.api.v1.mcp;
 
 import io.quarkus.vertx.http.runtime.filters.Filters;
 import io.quarkus.vertx.http.runtime.security.SecurityHandlerPriorities;
+import io.stargate.sgv2.jsonapi.config.AuthConfig;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpServerRequest;
@@ -36,12 +37,16 @@ public class McpOriginFilter {
   static final int PRIORITY = SecurityHandlerPriorities.CORS + 50;
 
   static final String ALLOWED_METHODS = "POST, DELETE";
+  static final String OAUTH_ALLOWED_HEADERS =
+      "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Session-Id, "
+          + "x-embedding-api-key, x-embedding-access-id, x-embedding-secret-id, "
+          + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-request-tracing";
   static final String ALLOWED_HEADERS =
       "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Session-Id, "
           + "Token, x-embedding-api-key, x-embedding-access-id, x-embedding-secret-id, "
           + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-request-tracing";
   // Cache preflight responses for 10 minutes so browser clients do not preflight every tool call.
-  static final String PREFLIGHT_MAX_AGE = "600";
+  public static final String PREFLIGHT_MAX_AGE = "600";
   // Lets an approved browser read the OAuth challenge and session ID across responses.
   static final String EXPOSED_HEADERS = "WWW-Authenticate, Mcp-Session-Id";
 
@@ -51,13 +56,25 @@ public class McpOriginFilter {
 
   private final McpEndpointConfigSourceFactory.TransportPaths transportPaths;
   private final Set<String> allowedOrigins;
+  private final String allowedHeaders;
 
   @Inject
   public McpOriginFilter(
       @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath,
-      @ConfigProperty(name = ALLOWED_ORIGINS) Optional<List<String>> allowedOrigins) {
+      @ConfigProperty(name = ALLOWED_ORIGINS) Optional<List<String>> allowedOrigins,
+      AuthConfig authConfig) {
+    this(endpointPath, allowedOrigins, authConfig.bearer().enabled());
+  }
+
+  McpOriginFilter(String endpointPath, Optional<List<String>> allowedOrigins) {
+    this(endpointPath, allowedOrigins, false);
+  }
+
+  McpOriginFilter(
+      String endpointPath, Optional<List<String>> allowedOrigins, boolean bearerEnabled) {
     this.transportPaths = McpEndpointConfigSourceFactory.transportPaths(endpointPath);
     this.allowedOrigins = approvedOrigins(allowedOrigins.orElse(List.of()));
+    this.allowedHeaders = bearerEnabled ? OAUTH_ALLOWED_HEADERS : ALLOWED_HEADERS;
   }
 
   void register(@Observes Filters filters) {
@@ -79,8 +96,7 @@ public class McpOriginFilter {
       context.next();
       return;
     }
-    String origin = origins.get(0);
-    if (origins.size() > 1 || !allowedOrigins.contains(origin)) {
+    if (!allowsOrigin(origins)) {
       response
           .setStatusCode(403)
           .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
@@ -88,12 +104,13 @@ public class McpOriginFilter {
       return;
     }
 
+    String origin = origins.getFirst();
     if (isPreflight(request)) {
       response
           .setStatusCode(204)
           .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin)
           .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_METHODS, ALLOWED_METHODS)
-          .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, ALLOWED_HEADERS)
+          .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, allowedHeaders)
           .putHeader(HttpHeaders.ACCESS_CONTROL_MAX_AGE, PREFLIGHT_MAX_AGE)
           .end();
       return;
@@ -104,6 +121,10 @@ public class McpOriginFilter {
                 .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin)
                 .putHeader(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, EXPOSED_HEADERS));
     context.next();
+  }
+
+  public boolean allowsOrigin(List<String> origins) {
+    return origins.size() == 1 && allowedOrigins.contains(origins.getFirst());
   }
 
   private static boolean isPreflight(HttpServerRequest request) {

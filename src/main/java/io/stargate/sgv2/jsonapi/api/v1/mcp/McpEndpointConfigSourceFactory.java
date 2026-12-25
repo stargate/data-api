@@ -4,16 +4,20 @@ import io.quarkus.runtime.annotations.StaticInitSafe;
 import io.smallrye.config.ConfigSourceContext;
 import io.smallrye.config.ConfigSourceFactory;
 import io.smallrye.config.PropertiesConfigSource;
+import io.stargate.sgv2.jsonapi.api.security.ProtectedResourceMetadataResource;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import org.eclipse.microprofile.config.spi.ConfigSource;
 
-/** Shares the normalized MCP endpoint with request logging and Quarkus access logging. */
+/** Shares normalized MCP paths with request logging and HTTP authentication. */
 @StaticInitSafe
 public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
-  static final String ENDPOINT_PATH = "stargate.jsonapi.mcp.endpoint-path";
+  public static final String ENDPOINT_PATH = "stargate.jsonapi.mcp.endpoint-path";
+  public static final String METADATA_PATH = "stargate.jsonapi.mcp.metadata-path";
+  public static final String PUBLIC_PATH_PREFIX = "stargate.mcp.auth.public-path-prefix";
 
   @Override
   public Iterable<ConfigSource> getConfigSources(ConfigSourceContext context) {
@@ -37,6 +41,20 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
     }
     String excludePattern =
         Pattern.quote(endpointPath) + (endpointPath.equals("/") ? ".*" : "(/.*)?");
+    String metadataPath =
+        URI.create(httpRoot)
+            .resolve(ProtectedResourceMetadataResource.PATH.substring(1))
+            .normalize()
+            .getPath();
+    String publicPathPrefix = context.getValue(PUBLIC_PATH_PREFIX).getValue();
+    String publicEndpointPath =
+        publicEndpointPath(endpointPath, Optional.ofNullable(publicPathPrefix));
+    String primaryMetadataPath =
+        publicEndpointPath.equals("/") ? metadataPath : metadataPath + publicEndpointPath;
+    String metadataPermissionPaths =
+        primaryMetadataPath.equals(metadataPath)
+            ? metadataPath
+            : metadataPath + "," + primaryMetadataPath;
     // A config source is needed because Quarkus creates its access logger before CDI startup.
     // The default source ordinal leaves explicit operator exclusions at their normal precedence.
     return List.of(
@@ -44,12 +62,64 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
             Map.of(
                 ENDPOINT_PATH,
                 endpointPath,
+                METADATA_PATH,
+                metadataPath,
                 "quarkus.http.access-log.exclude-pattern",
-                excludePattern),
+                excludePattern,
+                "quarkus.http.auth.permission.mcp.paths",
+                transportPaths(endpointPath).permissionPaths(),
+                "quarkus.http.auth.permission.mcp.policy",
+                "authenticated",
+                "quarkus.http.auth.permission.mcp-metadata.paths",
+                metadataPermissionPaths,
+                "quarkus.http.auth.permission.mcp-metadata.policy",
+                "permit"),
             "MCP endpoint"));
   }
 
-  /** Mirrors the streamable HTTP, SSE, and message routes registered by MCP SDK 2.0.3. */
+  /**
+   * Validates and normalizes {@value #PUBLIC_PATH_PREFIX}. Absent values return the empty string;
+   * present values must be a normalized path starting with {@code /} and without a trailing slash,
+   * query, fragment, whitespace, or dot segments.
+   */
+  public static String normalizePublicPathPrefix(Optional<String> configured) {
+    if (configured == null || configured.isEmpty()) {
+      return "";
+    }
+    String prefix = configured.get();
+    if (!prefix.startsWith("/")
+        || prefix.length() <= 1
+        || prefix.endsWith("/")
+        || prefix.contains("//")
+        || prefix.contains("?")
+        || prefix.contains("#")
+        || prefix.chars().anyMatch(Character::isWhitespace)) {
+      throw invalidPublicPathPrefix();
+    }
+    for (String segment : prefix.substring(1).split("/", -1)) {
+      if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)) {
+        throw invalidPublicPathPrefix();
+      }
+    }
+    return prefix;
+  }
+
+  public static String publicEndpointPath(String endpointPath, Optional<String> publicPathPrefix) {
+    String prefix = normalizePublicPathPrefix(publicPathPrefix);
+    if (prefix.isEmpty()) {
+      return endpointPath;
+    }
+    return endpointPath.equals("/") ? prefix : prefix + endpointPath;
+  }
+
+  private static IllegalArgumentException invalidPublicPathPrefix() {
+    return new IllegalArgumentException(
+        PUBLIC_PATH_PREFIX
+            + " must be a normalized path starting with '/' and without a trailing slash, query,"
+            + " or fragment");
+  }
+
+  /** Mirrors the streamable HTTP, SSE, and message routes registered by MCP SDK 2.1.0. */
   public static TransportPaths transportPaths(String endpointPath) {
     String childRoot = endpointPath.equals("/") ? "" : endpointPath;
     return new TransportPaths(endpointPath, childRoot + "/sse", childRoot + "/messages/");
@@ -69,6 +139,20 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
           || (path.startsWith(messagesPrefix)
               && path.length() > messagesPrefix.length()
               && path.indexOf('/', messagesPrefix.length()) == -1);
+    }
+
+    public String permissionPaths() {
+      return String.join(
+          ",",
+          List.of(
+                  endpoint,
+                  endpoint.equals("/") ? endpoint : endpoint + "/",
+                  sse,
+                  sse + "/",
+                  messagesPrefix + "*")
+              .stream()
+              .distinct()
+              .toList());
     }
   }
 }
