@@ -61,14 +61,14 @@ public final class Mem0Commands {
           TABLE,
           Mem0Commands::createTable,
           List.of(
-              index("createVectorIndex", VECTOR_INDEX, MEMORY_VECTOR),
               index("createIndex", USER_ID_INDEX, USER_ID),
               index("createIndex", AGENT_ID_INDEX, AGENT_ID),
               index("createIndex", APP_ID_INDEX, APP_ID),
               index("createIndex", RUN_ID_INDEX, RUN_ID),
               index("createIndex", METADATA_INDEX, METADATA),
               index("createIndex", CREATED_AT_INDEX, CREATED_AT),
-              index("createIndex", UPDATED_AT_INDEX, UPDATED_AT)),
+              index("createIndex", UPDATED_AT_INDEX, UPDATED_AT),
+              index("createVectorIndex", VECTOR_INDEX, MEMORY_VECTOR)),
           Set.of(),
           true);
 

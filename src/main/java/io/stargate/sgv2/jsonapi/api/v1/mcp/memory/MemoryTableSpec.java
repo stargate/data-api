@@ -10,7 +10,8 @@ import java.util.Set;
  *
  * @param table the table name
  * @param createTable builds the {@code createTable} command for the configured embedding service
- * @param indexes the index commands, run in list order after the table is created
+ * @param indexes the index commands, run in list order after the table is created. The vector index
+ *     must be last, because a search creates missing indexes only when it finds no vector index
  * @param optionalIndexCommands names of index commands (for example {@code createTextIndex}) whose
  *     failure does not fail the setup
  * @param createsKeyspace whether a missing keyspace is a setup trigger for writes and "no memories"

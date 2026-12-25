@@ -47,9 +47,9 @@ public final class MnemoverseCommands {
           TABLE,
           MnemoverseCommands::createTable,
           List.of(
-              index("createVectorIndex", VECTOR_INDEX, CONTENT_VECTOR),
               index("createIndex", MEMORY_ID_INDEX, MEMORY_ID),
-              index("createIndex", CREATED_AT_INDEX, CREATED_AT)),
+              index("createIndex", CREATED_AT_INDEX, CREATED_AT),
+              index("createVectorIndex", VECTOR_INDEX, CONTENT_VECTOR)),
           Set.of(),
           true);
 

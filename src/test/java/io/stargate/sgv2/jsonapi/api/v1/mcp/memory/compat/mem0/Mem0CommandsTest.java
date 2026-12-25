@@ -56,14 +56,14 @@ class Mem0CommandsTest {
     assertThat(spec.optionalIndexCommands()).isEmpty();
     assertThat(spec.indexes())
         .containsExactly(
-            index("createVectorIndex", "memories_memory_vector", "memory_vector"),
             index("createIndex", "memories_user_id", "user_id"),
             index("createIndex", "memories_agent_id", "agent_id"),
             index("createIndex", "memories_app_id", "app_id"),
             index("createIndex", "memories_run_id", "run_id"),
             index("createIndex", "memories_metadata", "metadata"),
             index("createIndex", "memories_created_at", "created_at"),
-            index("createIndex", "memories_updated_at", "updated_at"));
+            index("createIndex", "memories_updated_at", "updated_at"),
+            index("createVectorIndex", "memories_memory_vector", "memory_vector"));
     assertThat(spec.createTable().create("nvidia", "NV-Embed-QA", 1024))
         .isEqualTo(
             json(

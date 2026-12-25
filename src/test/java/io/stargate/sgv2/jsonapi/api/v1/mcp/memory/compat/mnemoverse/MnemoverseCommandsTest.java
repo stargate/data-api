@@ -47,9 +47,9 @@ class MnemoverseCommandsTest {
     assertThat(spec.optionalIndexCommands()).isEmpty();
     assertThat(spec.indexes())
         .containsExactly(
-            index("createVectorIndex", "memories_content_vector", "content_vector"),
             index("createIndex", "memories_memory_id", "memory_id"),
-            index("createIndex", "memories_created_at", "created_at"));
+            index("createIndex", "memories_created_at", "created_at"),
+            index("createVectorIndex", "memories_content_vector", "content_vector"));
     assertThat(spec.createTable().create("nvidia", "NV-Embed-QA", 1024))
         .isEqualTo(
             json(

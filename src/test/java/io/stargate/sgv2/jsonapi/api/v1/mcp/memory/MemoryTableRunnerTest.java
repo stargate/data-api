@@ -181,13 +181,13 @@ class MemoryTableRunnerTest {
         .runKeyspaceCommand(eq(KS), isA(CreateTableCommand.class), eq(ApiFeature.MCP_MEMORY));
     order
         .verify(runner)
-        .runTableCommand(eq(KS), eq(TABLE), isA(CreateVectorIndexCommand.class), any(), eq(true));
-    order
-        .verify(runner)
         .runTableCommand(eq(KS), eq(TABLE), isA(CreateIndexCommand.class), any(), eq(true));
     order
         .verify(runner)
         .runTableCommand(eq(KS), eq(TABLE), isA(CreateTextIndexCommand.class), any(), eq(true));
+    order
+        .verify(runner)
+        .runTableCommand(eq(KS), eq(TABLE), isA(CreateVectorIndexCommand.class), any(), eq(true));
     order
         .verify(runner)
         .runTableCommand(eq(KS), eq(TABLE), isA(InsertOneCommand.class), any(), eq(true));
