@@ -217,6 +217,7 @@ class McpOriginFilterTest {
             "x-embedding-secret-id",
             "reranking-api-key",
             "Feature-Flag-mcp",
+            "Feature-Flag-mcp-memory",
             "Feature-Flag-request-tracing");
     assertThat(McpOriginFilter.EXPOSED_HEADERS.split(",\\s*"))
         .containsExactly("WWW-Authenticate", "Mcp-Session-Id");
@@ -234,7 +235,9 @@ class McpOriginFilterTest {
     verify(response).setStatusCode(204);
     verify(response)
         .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, McpOriginFilter.OAUTH_ALLOWED_HEADERS);
-    assertThat(McpOriginFilter.OAUTH_ALLOWED_HEADERS.split(",\\s*")).doesNotContain("Token");
+    assertThat(McpOriginFilter.OAUTH_ALLOWED_HEADERS.split(",\\s*"))
+        .contains("Feature-Flag-mcp-memory")
+        .doesNotContain("Token");
   }
 
   @ParameterizedTest

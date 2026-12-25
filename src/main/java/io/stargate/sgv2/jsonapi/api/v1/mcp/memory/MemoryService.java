@@ -7,25 +7,32 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.NoArgGenerator;
 import io.quarkiverse.mcp.server.ToolResponse;
+import io.quarkus.runtime.Startup;
+import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
 import io.stargate.sgv2.jsonapi.api.model.command.CollectionCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
 import io.stargate.sgv2.jsonapi.api.model.command.KeyspaceCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.ResponseData;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthScope;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.McpResource;
 import io.stargate.sgv2.jsonapi.config.McpMemoryConfig;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
 import io.stargate.sgv2.jsonapi.exception.DocumentException;
+import io.stargate.sgv2.jsonapi.exception.RequestException;
 import io.stargate.sgv2.jsonapi.exception.SchemaException;
+import io.stargate.sgv2.jsonapi.exception.ServerException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -64,6 +71,11 @@ public class MemoryService {
     this.objectMapper = objectMapper;
   }
 
+  @Startup
+  void validateConfig() {
+    McpMemoryConfig.validate(config.vectorize());
+  }
+
   /** Either a successful command result or the tool response that ends the operation. */
   private record Outcome(CommandResult result, ToolResponse failure) {
     static Outcome ok(CommandResult result) {
@@ -77,66 +89,77 @@ public class MemoryService {
 
   public Uni<ToolResponse> store(
       String keyspace, String namespace, String content, Map<String, String> metadata) {
-    String ks = keyspace(keyspace);
-    String ns = namespace(namespace);
-    if (isBlank(ks)) {
-      return invalid("keyspace must not be blank");
-    }
-    if (isBlank(ns)) {
-      return invalid("namespace must not be blank");
-    }
-    if (isBlank(content)) {
-      return invalid("content must not be blank");
-    }
-    UUID id = UUID_V7_GENERATOR.generate();
-    Instant now = now();
-    return runWithSetup(ks, MemoryCommands.insert(ns, id, content, metadata, now))
-        .map(
-            o ->
-                o.failure() != null
-                    ? o.failure()
-                    : MemoryResults.success(
-                        fields(
-                            "memory_id",
-                            id.toString(),
-                            "namespace",
-                            ns,
-                            "created_at",
-                            now.toString())));
+    return guarded(
+        keyspace,
+        McpOAuthScope.WRITE,
+        ks -> {
+          String ns = namespace(namespace);
+          if (isBlank(ns)) {
+            return invalid("namespace must not be blank");
+          }
+          if (isBlank(content)) {
+            return invalid("content must not be blank");
+          }
+          Optional<String> metadataError = validateMetadata(metadata);
+          if (metadataError.isPresent()) {
+            return invalid(metadataError.get());
+          }
+          UUID id = UUID_V7_GENERATOR.generate();
+          Instant now = now();
+          return runWithSetup(ks, MemoryCommands.insert(ns, id, content, metadata, now))
+              .map(
+                  o ->
+                      o.failure() != null
+                          ? o.failure()
+                          : MemoryResults.success(
+                              fields(
+                                  "memory_id",
+                                  id.toString(),
+                                  "namespace",
+                                  ns,
+                                  "created_at",
+                                  now.toString())));
+        });
   }
 
   public Uni<ToolResponse> search(
       String keyspace, String namespace, String query, int topK, Map<String, String> metadata) {
-    String ks = keyspace(keyspace);
-    String ns = namespace(namespace);
-    if (isBlank(ks)) {
-      return invalid("keyspace must not be blank");
-    }
-    if (isBlank(ns)) {
-      return invalid("namespace must not be blank");
-    }
-    if (isBlank(query)) {
-      return invalid("query must not be blank");
-    }
-    if (topK < 1 || topK > MAX_TOP_K) {
-      return invalid("top_k must be between 1 and " + MAX_TOP_K);
-    }
-    return searchWithRepair(ks, MemoryCommands.search(ns, query, topK, metadata));
+    return guarded(
+        keyspace,
+        McpOAuthScope.READ,
+        ks -> {
+          String ns = namespace(namespace);
+          if (isBlank(ns)) {
+            return invalid("namespace must not be blank");
+          }
+          if (isBlank(query)) {
+            return invalid("query must not be blank");
+          }
+          if (topK < 1 || topK > MAX_TOP_K) {
+            return invalid("top_k must be between 1 and " + MAX_TOP_K);
+          }
+          Optional<String> metadataError = validateMetadata(metadata);
+          if (metadataError.isPresent()) {
+            return invalid(metadataError.get());
+          }
+          return searchWithRepair(ks, MemoryCommands.search(ns, query, topK, metadata));
+        });
   }
 
   public Uni<ToolResponse> list(String keyspace, String namespace, int limit) {
-    String ks = keyspace(keyspace);
-    String ns = namespace(namespace);
-    if (isBlank(ks)) {
-      return invalid("keyspace must not be blank");
-    }
-    if (isBlank(ns)) {
-      return invalid("namespace must not be blank");
-    }
-    if (limit < 1 || limit > MAX_LIMIT) {
-      return invalid("limit must be between 1 and " + MAX_LIMIT);
-    }
-    return listPages(ks, ns, limit, null, new ArrayList<>());
+    return guarded(
+        keyspace,
+        McpOAuthScope.READ,
+        ks -> {
+          String ns = namespace(namespace);
+          if (isBlank(ns)) {
+            return invalid("namespace must not be blank");
+          }
+          if (limit < 1 || limit > MAX_LIMIT) {
+            return invalid("limit must be between 1 and " + MAX_LIMIT);
+          }
+          return listPages(ks, ns, limit);
+        });
   }
 
   public Uni<ToolResponse> update(
@@ -145,109 +168,183 @@ public class MemoryService {
       String memoryId,
       String content,
       Map<String, String> metadata) {
-    String ks = keyspace(keyspace);
-    String ns = namespace(namespace);
-    if (isBlank(ks)) {
-      return invalid("keyspace must not be blank");
-    }
-    if (isBlank(ns)) {
-      return invalid("namespace must not be blank");
-    }
-    if (content == null && metadata == null) {
-      return invalid("update needs content, metadata or both");
-    }
-    if (content != null && content.isBlank()) {
-      return invalid("content must not be blank");
-    }
-    Optional<UUID> id = parseId(memoryId);
-    if (id.isEmpty()) {
-      return invalid(invalidIdDetail(memoryId));
-    }
-    Instant now = now();
-    return readThen(
-        ks,
-        ns,
-        id.get(),
-        () ->
-            tableCommand(ks, MemoryCommands.update(ns, id.get(), content, metadata, now), false)
-                .map(r -> classify(ks, r))
-                .map(
-                    o ->
-                        o.failure() != null
-                            ? o.failure()
-                            : MemoryResults.success(
-                                fields(
-                                    "memory_id",
-                                    id.get().toString(),
-                                    "namespace",
-                                    ns,
-                                    "updated_at",
-                                    now.toString()))));
+    return guarded(
+        keyspace,
+        McpOAuthScope.WRITE,
+        ks -> {
+          String ns = namespace(namespace);
+          if (isBlank(ns)) {
+            return invalid("namespace must not be blank");
+          }
+          if (content == null && metadata == null) {
+            return invalid("update needs content, metadata or both");
+          }
+          if (content != null && content.isBlank()) {
+            return invalid("content must not be blank");
+          }
+          Optional<String> metadataError = validateMetadata(metadata);
+          if (metadataError.isPresent()) {
+            return invalid(metadataError.get());
+          }
+          Optional<UUID> id = parseId(memoryId);
+          if (id.isEmpty()) {
+            return invalid(invalidIdDetail(memoryId));
+          }
+          Instant now = now();
+          return readThen(
+              ks,
+              ns,
+              id.get(),
+              () ->
+                  tableCommand(
+                          ks, MemoryCommands.update(ns, id.get(), content, metadata, now), false)
+                      .map(r -> classify(ks, r))
+                      .map(
+                          o ->
+                              o.failure() != null
+                                  ? o.failure()
+                                  : MemoryResults.success(
+                                      fields(
+                                          "memory_id",
+                                          id.get().toString(),
+                                          "namespace",
+                                          ns,
+                                          "updated_at",
+                                          now.toString()))));
+        });
   }
 
   public Uni<ToolResponse> delete(String keyspace, String namespace, String memoryId) {
-    String ks = keyspace(keyspace);
-    String ns = namespace(namespace);
-    if (isBlank(ks)) {
-      return invalid("keyspace must not be blank");
-    }
-    if (isBlank(ns)) {
-      return invalid("namespace must not be blank");
-    }
-    Optional<UUID> id = parseId(memoryId);
-    if (id.isEmpty()) {
-      return invalid(invalidIdDetail(memoryId));
-    }
-    return readThen(
-        ks,
-        ns,
-        id.get(),
-        () ->
-            tableCommand(ks, MemoryCommands.delete(ns, id.get()), false)
-                .map(r -> classify(ks, r))
-                .map(
-                    o -> {
-                      if (o.failure() != null) {
-                        return o.failure();
-                      }
-                      Map<String, Object> payload = new LinkedHashMap<>();
-                      payload.put("deleted", true);
-                      payload.put("memory_id", id.get().toString());
-                      payload.put("namespace", ns);
-                      return MemoryResults.success(payload);
-                    }));
+    return guarded(
+        keyspace,
+        McpOAuthScope.WRITE,
+        ks -> {
+          String ns = namespace(namespace);
+          if (isBlank(ns)) {
+            return invalid("namespace must not be blank");
+          }
+          Optional<UUID> id = parseId(memoryId);
+          if (id.isEmpty()) {
+            return invalid(invalidIdDetail(memoryId));
+          }
+          return readThen(
+              ks,
+              ns,
+              id.get(),
+              () ->
+                  tableCommand(ks, MemoryCommands.delete(ns, id.get()), false)
+                      .map(r -> classify(ks, r))
+                      .map(
+                          o -> {
+                            if (o.failure() != null) {
+                              return o.failure();
+                            }
+                            Map<String, Object> payload = new LinkedHashMap<>();
+                            payload.put("deleted", true);
+                            payload.put("memory_id", id.get().toString());
+                            payload.put("namespace", ns);
+                            return MemoryResults.success(payload);
+                          }));
+        });
+  }
+
+  /**
+   * Checks authorization details and the {@code mcp-memory} feature flag before validating tool
+   * arguments or running preliminary reads.
+   */
+  private Uni<ToolResponse> guarded(
+      String keyspace,
+      McpOAuthScope requiredScope,
+      java.util.function.Function<String, Uni<ToolResponse>> action) {
+    return Uni.createFrom()
+        .deferred(
+            () -> {
+              String ks = keyspace(keyspace);
+              var denied = runner.checkToolAccess(isBlank(ks) ? null : ks, FEATURE, requiredScope);
+              if (denied.isPresent()) {
+                return Uni.createFrom().item(MemoryResults.error(denied.get()));
+              }
+              if (isBlank(ks)) {
+                return invalid("keyspace must not be blank");
+              }
+              return action.apply(ks);
+            });
   }
 
   /**
    * Reads the newest {@code limit} memories of a namespace. One table read returns at most one
    * database page, so this follows {@code nextPageState} until it has {@code limit} memories or
-   * there is no next page. It never creates the table: when the table does not exist there are no
-   * memories.
+   * there is no next page. It never creates the table: when the table does not exist on the first
+   * page there are no memories.
    */
-  private Uni<ToolResponse> listPages(
-      String keyspace,
-      String namespace,
-      int limit,
-      String pageState,
-      List<MemoryRecord> collected) {
-    return tableCommand(keyspace, MemoryCommands.list(namespace, limit, pageState), false)
-        .flatMap(
-            result -> {
-              if (isTableMissing(result)) {
-                return Uni.createFrom().item(memories(collected));
-              }
-              Outcome o = classify(keyspace, result);
-              if (o.failure() != null) {
-                return Uni.createFrom().item(o.failure());
-              }
-              collected.addAll(MemoryResults.records(result));
-              Optional<String> next = nextPageState(result);
-              if (collected.size() >= limit || next.isEmpty()) {
-                return Uni.createFrom()
-                    .item(memories(collected.subList(0, Math.min(limit, collected.size()))));
-              }
-              return listPages(keyspace, namespace, limit, next.get(), collected);
+  private Uni<ToolResponse> listPages(String keyspace, String namespace, int limit) {
+    return Uni.createFrom()
+        .deferred(
+            () -> {
+              ListState state = new ListState(limit);
+              return Multi.createBy()
+                  .repeating()
+                  .uni(
+                      () -> state,
+                      s ->
+                          tableCommand(
+                                  keyspace,
+                                  // Keep the same limit across continuations: Cassandra binds
+                                  // pagingState to the query's LIMIT and caps the final page.
+                                  MemoryCommands.list(namespace, limit, s.pageState),
+                                  false)
+                              .map(result -> s.take(keyspace, result)))
+                  .whilst(s -> !s.done)
+                  .collect()
+                  .last()
+                  .map(
+                      ignored -> state.failure != null ? state.failure : memories(state.collected));
             });
+  }
+
+  private final class ListState {
+    private final int limit;
+    private final List<MemoryRecord> collected = new ArrayList<>();
+    private final Set<String> seenPageStates = new HashSet<>();
+    private String pageState;
+    private boolean firstPage = true;
+    private ToolResponse failure;
+    private boolean done;
+
+    private ListState(int limit) {
+      this.limit = limit;
+    }
+
+    private ListState take(String keyspace, CommandResult result) {
+      boolean wasFirstPage = firstPage;
+      firstPage = false;
+      if (wasFirstPage && isTableMissing(result)) {
+        done = true;
+        return this;
+      }
+      Outcome o = classify(keyspace, result);
+      if (o.failure() != null) {
+        failure = o.failure();
+        done = true;
+        return this;
+      }
+      List<MemoryRecord> records = MemoryResults.records(result);
+      int count = Math.min(limit - collected.size(), records.size());
+      collected.addAll(records.subList(0, count));
+      Optional<String> next = nextPageState(result);
+      if (collected.size() >= limit || next.isEmpty()) {
+        done = true;
+      } else if (!seenPageStates.add(next.get())) {
+        failure =
+            MemoryResults.error(
+                ServerException.Code.UNEXPECTED_SERVER_ERROR.withPreformattedMessage(
+                    "Paging state did not advance while listing memories."));
+        done = true;
+      } else {
+        pageState = next.get();
+      }
+      return this;
+    }
   }
 
   /**
@@ -260,14 +357,14 @@ public class MemoryService {
         .flatMap(
             result -> {
               if (isTableMissing(result)) {
-                return Uni.createFrom().item(notFound(namespace, id));
+                return Uni.createFrom().item(notFound(keyspace, namespace, id));
               }
               Outcome o = classify(keyspace, result);
               if (o.failure() != null) {
                 return Uni.createFrom().item(o.failure());
               }
               if (!found(o.result())) {
-                return Uni.createFrom().item(notFound(namespace, id));
+                return Uni.createFrom().item(notFound(keyspace, namespace, id));
               }
               return next.get();
             });
@@ -316,13 +413,16 @@ public class MemoryService {
             });
   }
 
-  /** Runs a command on the memory table; a database denial also challenges the HTTP request. */
+  /** Runs a command on the memory table. */
   private Uni<CommandResult> tableCommand(
       String keyspace, ObjectNode command, boolean forceSchemaRefresh) {
-    return runner
-        .runTableCommand(
-            keyspace, MemoryCommands.TABLE, collectionCommand(command), FEATURE, forceSchemaRefresh)
-        .invoke(runner::challengeIfUnauthorized);
+    return runner.runTableCommand(
+        keyspace,
+        MemoryCommands.TABLE,
+        collectionCommand(command),
+        FEATURE,
+        forceSchemaRefresh,
+        MemoryCommands.COLUMNS);
   }
 
   private Outcome classify(String keyspace, CommandResult result) {
@@ -334,7 +434,12 @@ public class MemoryService {
       return Outcome.failed(
           MemoryResults.error(
               SchemaException.Code.MCP_MEMORY_TABLE_INCOMPATIBLE.get(
-                  "keyspace", keyspace, "table", MemoryCommands.TABLE, "detail", first.message())));
+                  "keyspace",
+                  keyspace,
+                  "table",
+                  MemoryCommands.TABLE,
+                  "detail",
+                  "The table does not have the expected MCP memory columns.")));
     }
     return Outcome.failed(MemoryResults.error(result));
   }
@@ -344,24 +449,24 @@ public class MemoryService {
    * empty when setup succeeded.
    */
   private Uni<Optional<ToolResponse>> setup(String keyspace) {
-    Optional<String> provider = config.vectorize().provider();
-    Optional<String> model = config.vectorize().modelName();
-    Optional<Integer> dimension = config.vectorize().dimension();
-    if (provider.isEmpty() || model.isEmpty() || dimension.isEmpty()) {
+    McpMemoryConfig.Vectorize vectorize = config.vectorize();
+    if (!McpMemoryConfig.isConfigured(vectorize)) {
       return Uni.createFrom()
           .item(
               Optional.of(
                   MemoryResults.error(
-                      SchemaException.Code.MCP_MEMORY_NOT_CONFIGURED.get(
+                      ServerException.Code.MCP_MEMORY_NOT_CONFIGURED.get(
                           "table", MemoryCommands.TABLE))));
     }
     return runner
         .runKeyspaceCommand(
             keyspace,
             keyspaceCommand(
-                MemoryCommands.createTable(provider.get(), model.get(), dimension.get())),
+                MemoryCommands.createTable(
+                    vectorize.provider().get(),
+                    vectorize.modelName().get(),
+                    vectorize.dimension().get())),
             FEATURE)
-        .invoke(runner::challengeIfUnauthorized)
         .map(result -> setupFailure(keyspace, result))
         .flatMap(
             failure ->
@@ -426,10 +531,13 @@ public class MemoryService {
         : Optional.empty();
   }
 
-  private static ToolResponse notFound(String namespace, UUID id) {
+  private static ToolResponse notFound(String keyspace, String namespace, UUID id) {
     return MemoryResults.error(
         DocumentException.Code.MCP_MEMORY_NOT_FOUND.get(
-            "memoryId", id.toString(), "namespace", namespace));
+            "memoryId",
+            id.toString(),
+            "location",
+            "in namespace '" + namespace + "' of keyspace '" + keyspace + "'"));
   }
 
   private static boolean isTableMissing(CommandResult result) {
@@ -465,19 +573,43 @@ public class MemoryService {
     }
   }
 
+  private static Optional<String> validateMetadata(Map<String, String> metadata) {
+    if (metadata == null) {
+      return Optional.empty();
+    }
+    for (Map.Entry<String, String> entry : metadata.entrySet()) {
+      if (entry.getKey() == null) {
+        return Optional.of("metadata keys must not be null");
+      }
+      if (entry.getValue() == null) {
+        return Optional.of("metadata value for key '" + entry.getKey() + "' must not be null");
+      }
+    }
+    return Optional.empty();
+  }
+
   private static Optional<UUID> parseId(String memoryId) {
     if (memoryId == null) {
       return Optional.empty();
     }
+    String trimmed = memoryId.trim();
+    if (trimmed.length() != 36) {
+      return Optional.empty();
+    }
     try {
-      UUID id = UUID.fromString(memoryId.trim());
-      return id.version() == 7 ? Optional.of(id) : Optional.empty();
+      UUID id = UUID.fromString(trimmed);
+      return id.version() == 7 && id.toString().equalsIgnoreCase(trimmed)
+          ? Optional.of(id)
+          : Optional.empty();
     } catch (IllegalArgumentException e) {
       return Optional.empty();
     }
   }
 
   private static String invalidIdDetail(String memoryId) {
+    if (memoryId == null || memoryId.isBlank()) {
+      return "memory_id must not be blank";
+    }
     return "memory_id '" + memoryId + "' is not a memory id returned by this server";
   }
 
@@ -485,7 +617,7 @@ public class MemoryService {
     return Uni.createFrom()
         .item(
             MemoryResults.error(
-                DocumentException.Code.MCP_MEMORY_INVALID_ARGUMENT.get("detail", detail)));
+                RequestException.Code.MCP_MEMORY_INVALID_ARGUMENT.get("detail", detail)));
   }
 
   private static String keyspace(String keyspace) {

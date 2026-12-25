@@ -105,10 +105,6 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
    * The path-specific protected resource metadata path for the memory endpoint: the well-known path
    * followed by the memory endpoint's public path.
    */
-  public static String memoryMetadataPath(String metadataPath, String memoryEndpointPath) {
-    return memoryMetadataPath(metadataPath, memoryEndpointPath, Optional.empty());
-  }
-
   public static String memoryMetadataPath(
       String metadataPath, String memoryEndpointPath, Optional<String> publicPathPrefix) {
     String httpRoot =
@@ -119,7 +115,8 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
       throw new IllegalArgumentException(
           MEMORY_ROOT_PATH + " must resolve to a path within quarkus.http.root-path");
     }
-    return metadataPath + publicEndpointPath(memoryEndpointPath, publicPathPrefix);
+    String publicPath = publicEndpointPath(memoryEndpointPath, publicPathPrefix);
+    return publicPath.equals("/") ? metadataPath : metadataPath + publicPath;
   }
 
   /**

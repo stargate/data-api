@@ -229,6 +229,18 @@ class McpOAuthScopeTest {
     assertThat(McpOAuthScope.requiredForTool("unknownTool")).isEmpty();
   }
 
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource({
+    "search_memory, READ",
+    "list_memories, READ",
+    "store_memory, WRITE",
+    "update_memory, WRITE",
+    "delete_memory, WRITE"
+  })
+  void requiredForToolMapsEveryMemoryTool(String tool, McpOAuthScope expected) {
+    assertThat(McpOAuthScope.requiredForTool(tool)).contains(expected);
+  }
+
   private static JsonArray details(String json) {
     try (var reader = Json.createReader(new StringReader(json))) {
       return reader.readArray();

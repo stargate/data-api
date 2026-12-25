@@ -7,6 +7,8 @@ import io.stargate.sgv2.jsonapi.api.request.RequestContext;
 import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
+import jakarta.inject.Inject;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -21,11 +23,17 @@ public class McpRequestLogging {
   private static final Logger LOGGER = LoggerFactory.getLogger(McpRequestLogging.class);
   private static final Set<String> METHODS = Set.of("server/discover", "tools/list", "tools/call");
 
-  @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH)
-  String endpointPath;
+  private final String endpointPath;
+  private final Optional<String> memoryEndpointPath;
 
-  @ConfigProperty(name = McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
-  Optional<String> memoryEndpointPath = Optional.empty();
+  @Inject
+  public McpRequestLogging(
+      @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath,
+      @ConfigProperty(name = McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
+          Optional<String> memoryEndpointPath) {
+    this.endpointPath = Objects.requireNonNull(endpointPath, "endpointPath");
+    this.memoryEndpointPath = Objects.requireNonNull(memoryEndpointPath, "memoryEndpointPath");
+  }
 
   void register(@Observes Filters filters) {
     // Run before authentication and MCP parsing, so failures there are protected too.

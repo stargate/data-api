@@ -36,6 +36,7 @@ public class ServerException extends APIException {
   public enum Code implements ErrorCode<ServerException> {
     // Error code for "should never happen" style server errors
     INTERNAL_SERVER_ERROR,
+    MCP_MEMORY_NOT_CONFIGURED,
     // Error code for any other unknown / unexpected server error
     UNEXPECTED_SERVER_ERROR;
 

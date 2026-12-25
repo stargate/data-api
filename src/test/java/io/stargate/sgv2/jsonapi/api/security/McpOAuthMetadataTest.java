@@ -323,6 +323,7 @@ class McpOAuthMetadataTest {
     assertThat(metadata.acceptsAudience(request, Set.of(otherAudience))).isFalse();
     assertThat(metadata.acceptsAudience(request, Set.of(resource, otherAudience))).isTrue();
     assertThat(metadata.acceptsAudience(request, null)).isFalse();
+    assertThat(metadata.acceptsAudience(request("/v1/collections"), Set.of(resource))).isFalse();
   }
 
   @ParameterizedTest
@@ -457,7 +458,7 @@ class McpOAuthMetadataTest {
 
       assertThat(metadata.challenge(request(MEMORY)))
           .contains("Bearer resource_metadata=\"" + PUBLIC_BASE + MEMORY_METADATA + "\"");
-      assertThat(metadata.memoryDocument(request(MEMORY_METADATA)).orElseThrow().resource())
+      assertThat(metadata.documentFor(request(MEMORY_METADATA), MEMORY).orElseThrow().resource())
           .isEqualTo(URI.create(MEMORY_RESOURCE));
       assertThat(metadata.document(request(METADATA))).isEmpty();
       assertThat(metadata.challenge(request(ENDPOINT))).isEmpty();
@@ -483,7 +484,7 @@ class McpOAuthMetadataTest {
               PUBLIC_BASE + ENDPOINT);
 
       assertThat(metadata.challenge(request(MEMORY))).isEmpty();
-      assertThat(metadata.memoryDocument(request(MEMORY_METADATA))).isEmpty();
+      assertThat(metadata.documentFor(request(MEMORY_METADATA), MEMORY)).isEmpty();
       assertThat(metadata.challenge(request(ENDPOINT))).isPresent();
       assertThat(metadata.document(request(METADATA))).isPresent();
       assertThat(logs.logRecords()).isEmpty();

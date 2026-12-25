@@ -25,12 +25,13 @@ import java.util.regex.Pattern;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
- * Keeps discovery, authentication challenges and audience checks on the same public resource.
+ * Keeps discovery, authentication challenges and audience checks on the same public resource for
+ * each MCP endpoint ({@code /v1/mcp} and, when configured, {@code /v1/mcp/memory}).
  *
- * <p>The resource is the public URL of the MCP endpoint. A deployment with one public host
- * configures it with {@code stargate.mcp.auth.public-base-url}. A deployment that serves one public
- * host per database configures {@code stargate.mcp.auth.public-host-suffix} instead, and each
- * request host under that suffix is its own resource.
+ * <p>Each endpoint's resource is its public URL. A deployment with one public host configures it
+ * with {@code stargate.mcp.auth.public-base-url}. A deployment that serves one public host per
+ * database configures {@code stargate.mcp.auth.public-host-suffix} instead, and each request host
+ * under that suffix is its own resource.
  */
 @Startup
 @ApplicationScoped
@@ -198,11 +199,7 @@ public class McpOAuthMetadata {
     return publishedDefault ? document(context, publicEndpointPath) : Optional.empty();
   }
 
-  /**
-   * The metadata of the memory endpoint, empty when it is not published. It is served at a
-   * path-specific location, see {@link #memoryMetadataSuffix()}.
-   */
-  public Optional<ProtectedResourceMetadata> memoryDocument(RoutingContext context) {
+  private Optional<ProtectedResourceMetadata> memoryDocument(RoutingContext context) {
     return publishedMemory ? document(context, publicMemoryEndpointPath) : Optional.empty();
   }
 
@@ -236,11 +233,7 @@ public class McpOAuthMetadata {
                     scopesSupported));
   }
 
-  /**
-   * The part of the memory metadata URL that follows the well-known path, such as {@code
-   * /v1/mcp/memory}; null when there is no memory endpoint.
-   */
-  public String memoryMetadataSuffix() {
+  private String memoryMetadataSuffix() {
     return memoryMetadataPath == null ? null : memoryMetadataPath.substring(metadataPath.length());
   }
 
@@ -292,8 +285,10 @@ public class McpOAuthMetadata {
    * resources too, because one session can cover several MCP servers.
    */
   public boolean acceptsAudience(RoutingContext context, Set<String> audience) {
-    String addressed = endpointFor(context);
-    String endpoint = addressed != null ? addressed : publicEndpointPath;
+    String endpoint = endpointFor(context);
+    if (endpoint == null) {
+      return false;
+    }
     return audience != null
         && resourceBase(context)
             .map(base -> base.resolve(endpoint).toString())

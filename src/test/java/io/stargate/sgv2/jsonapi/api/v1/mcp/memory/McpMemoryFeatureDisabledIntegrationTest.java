@@ -47,15 +47,29 @@ class McpMemoryFeatureDisabledIntegrationTest extends McpMemoryTestSupport {
   }
 
   @Test
-  void storeFailsWhenMemoryDisabled() {
+  void allMemoryToolsFailWhenMemoryDisabled() {
     // A keyspace of its own: storeSucceedsWithHeaderEnable creates the table in the shared one.
     String keyspace = randomName("mcp_mem_off_");
     createKeyspace(keyspace);
+    String id = com.fasterxml.uuid.Generators.timeBasedEpochGenerator().generate().toString();
     try {
       assertErrorCode(
           call(
               "store_memory",
               Map.of("keyspace", keyspace, "content", SAMPLE_VECTORIZE_CONTENTS.get(0))),
+          "MCP_MEMORY_FEATURE_NOT_ENABLED");
+      assertErrorCode(
+          call(
+              "search_memory",
+              Map.of("keyspace", keyspace, "query", SAMPLE_VECTORIZE_CONTENTS.get(0))),
+          "MCP_MEMORY_FEATURE_NOT_ENABLED");
+      assertErrorCode(
+          call("list_memories", Map.of("keyspace", keyspace)), "MCP_MEMORY_FEATURE_NOT_ENABLED");
+      assertErrorCode(
+          call("update_memory", Map.of("keyspace", keyspace, "memory_id", id, "content", "new")),
+          "MCP_MEMORY_FEATURE_NOT_ENABLED");
+      assertErrorCode(
+          call("delete_memory", Map.of("keyspace", keyspace, "memory_id", id)),
           "MCP_MEMORY_FEATURE_NOT_ENABLED");
       assertNoMemoryTable(keyspace);
     } finally {

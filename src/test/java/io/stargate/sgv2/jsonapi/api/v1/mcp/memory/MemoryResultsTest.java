@@ -117,4 +117,27 @@ class MemoryResultsTest {
     assertThat(MemoryResults.firstErrorCode(resultWithRows(row(newId(), "")))).isEmpty();
     assertThat(MemoryResults.records(resultWithRows())).isEqualTo(List.of());
   }
+
+  @Test
+  void recordsHandlesSingleResponseDataWithNullOrDocument() throws Exception {
+    var empty = new CommandResult(new ResponseData.SingleResponseData(null), null, null);
+    assertThat(MemoryResults.records(empty)).isEmpty();
+
+    String id = newId();
+    var single =
+        new CommandResult(
+            new ResponseData.SingleResponseData(MAPPER.readTree(row(id, ""))), null, null);
+    assertThat(MemoryResults.records(single))
+        .hasSize(1)
+        .first()
+        .extracting(MemoryRecord::memoryId)
+        .isEqualTo(id);
+  }
+
+  @Test
+  void errorRejectsResultWithoutErrors() {
+    var empty = new CommandResult(null, null, List.of());
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(() -> MemoryResults.error(empty));
+  }
 }

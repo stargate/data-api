@@ -126,7 +126,7 @@ stargate:
           dimension: 1024
 ```
 
-The same keys can be set as `stargate.jsonapi.mcp.memory.vectorize.provider`, `.model-name` and `.dimension` or through environment variables. The server creates the table only when all three are set. With any of them missing, the first `store_memory` in a keyspace without the table returns `MCP_MEMORY_NOT_CONFIGURED`. Changing these values later does not change a table that already exists. See the [configuration guide](../CONFIGURATION.md#mcp-agent-memory-configuration).
+The same keys can be set as `stargate.jsonapi.mcp.memory.vectorize.provider`, `.model-name` and `.dimension` or through environment variables. Leave all three unset, or set all three with non-blank names and a positive dimension; setting only a subset or invalid values stops startup. When all three are unset, the first `store_memory` in a keyspace without the table returns `MCP_MEMORY_NOT_CONFIGURED`. Changing these values later does not change a table that already exists. See the [configuration guide](../CONFIGURATION.md#mcp-agent-memory-configuration).
 
 With OAuth, memory with a provider that needs no API key, such as the NVIDIA model above, has not been verified yet. If your provider needs a key, send it in the `x-embedding-api-key` header.
 

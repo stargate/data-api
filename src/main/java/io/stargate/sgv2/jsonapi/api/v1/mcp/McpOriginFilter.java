@@ -40,11 +40,13 @@ public class McpOriginFilter {
   static final String OAUTH_ALLOWED_HEADERS =
       "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Session-Id, "
           + "x-embedding-api-key, x-embedding-access-id, x-embedding-secret-id, "
-          + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-request-tracing";
+          + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-mcp-memory, "
+          + "Feature-Flag-request-tracing";
   static final String ALLOWED_HEADERS =
       "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Session-Id, "
           + "Token, x-embedding-api-key, x-embedding-access-id, x-embedding-secret-id, "
-          + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-request-tracing";
+          + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-mcp-memory, "
+          + "Feature-Flag-request-tracing";
   // Cache preflight responses for 10 minutes so browser clients do not preflight every tool call.
   public static final String PREFLIGHT_MAX_AGE = "600";
   // Lets an approved browser read the OAuth challenge and session ID across responses.
@@ -66,10 +68,6 @@ public class McpOriginFilter {
       @ConfigProperty(name = ALLOWED_ORIGINS) Optional<List<String>> allowedOrigins,
       AuthConfig authConfig) {
     this(endpointPath, memoryEndpointPath, allowedOrigins, authConfig.bearer().enabled());
-  }
-
-  McpOriginFilter(String endpointPath, Optional<List<String>> allowedOrigins) {
-    this(endpointPath, Optional.empty(), allowedOrigins, false);
   }
 
   McpOriginFilter(

@@ -31,12 +31,13 @@ class McpRequestLoggingPathTest {
   @Test
   void leavesOtherPathsAlone() {
     var logging = logging("/service/tools", Optional.of("/service/memory"));
-    when(context.normalizedPath()).thenReturn("/service/other");
-
-    logging.handle(context);
+    for (String path : new String[] {"/service/other", "/service/memory-other"}) {
+      when(context.normalizedPath()).thenReturn(path);
+      logging.handle(context);
+    }
 
     verify(context, never()).addEndHandler(any());
-    verify(context).next();
+    verify(context, org.mockito.Mockito.times(2)).next();
   }
 
   @Test
@@ -51,9 +52,6 @@ class McpRequestLoggingPathTest {
   }
 
   private static McpRequestLogging logging(String endpoint, Optional<String> memory) {
-    var logging = new McpRequestLogging();
-    logging.endpointPath = endpoint;
-    logging.memoryEndpointPath = memory;
-    return logging;
+    return new McpRequestLogging(endpoint, memory);
   }
 }

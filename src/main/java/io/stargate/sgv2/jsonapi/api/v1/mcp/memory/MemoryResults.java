@@ -8,6 +8,7 @@ import io.quarkiverse.mcp.server.TextContent;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandError;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
+import io.stargate.sgv2.jsonapi.api.model.command.ResponseData;
 import io.stargate.sgv2.jsonapi.exception.APIException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -38,8 +39,15 @@ public final class MemoryResults {
     if (result == null || result.data() == null) {
       return List.of();
     }
+    List<JsonNode> docs;
+    if (result.data() instanceof ResponseData.SingleResponseData single) {
+      JsonNode doc = single.document();
+      docs = doc == null || doc.isNull() ? List.of() : List.of(doc);
+    } else {
+      docs = result.data().getResponseDocuments();
+    }
     List<MemoryRecord> records = new ArrayList<>();
-    for (JsonNode doc : result.data().getResponseDocuments()) {
+    for (JsonNode doc : docs) {
       if (doc == null || doc.isNull()) {
         continue;
       }
@@ -63,6 +71,9 @@ public final class MemoryResults {
   }
 
   public static ToolResponse error(CommandResult result) {
+    if (result == null || result.errors() == null || result.errors().isEmpty()) {
+      throw new IllegalArgumentException("CommandResult must contain at least one error");
+    }
     List<Map<String, String>> errors = new ArrayList<>();
     for (CommandError e : result.errors()) {
       errors.add(errorObject(e.errorCode(), e.title(), e.message()));

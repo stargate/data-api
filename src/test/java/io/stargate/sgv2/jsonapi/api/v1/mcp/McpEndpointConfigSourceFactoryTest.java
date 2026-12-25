@@ -230,6 +230,19 @@ class McpEndpointConfigSourceFactoryTest {
   }
 
   @Test
+  void rootMemoryEndpointDoesNotAddTrailingSlashToMetadataPath() {
+    var config =
+        config(
+            Map.of(
+                "quarkus.mcp.server.http.root-path", "/v1/mcp",
+                "quarkus.mcp.server.memory.http.root-path", "/"));
+    assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.paths", String.class))
+        .isEqualTo(
+            "/.well-known/oauth-protected-resource,"
+                + "/.well-known/oauth-protected-resource/v1/mcp");
+  }
+
+  @Test
   void explicitExclusionsKeepTheirNormalPrecedence() {
     var config =
         config(

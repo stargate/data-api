@@ -147,6 +147,66 @@ class McpMemoryOAuthTest {
   }
 
   @Test
+  void authorizationDetailsBlockMemoryWriteToolsBeforePreliminaryReads() {
+    String writeScopeReadDetails =
+        tokenWithClaim(
+            "astra:db:write",
+            "astra_auth_details",
+            List.of(Map.of("type", "astra_database", "actions", List.of("read"))),
+            MEMORY_RESOURCE);
+    String id = com.fasterxml.uuid.Generators.timeBasedEpochGenerator().generate().toString();
+    for (var call :
+        List.of(
+            toolRequest(
+                "update_memory",
+                Map.of("memory_id", id, "content", "updated"),
+                writeScopeReadDetails),
+            toolRequest("delete_memory", Map.of("memory_id", id), writeScopeReadDetails))) {
+      var response = call.post(MEMORY_PATH);
+      assertThat(response.statusCode()).as(response.asString()).isEqualTo(200);
+      assertThat(response.header("WWW-Authenticate")).isNull();
+      assertThat(response.jsonPath().getBoolean("result.isError")).isTrue();
+      assertThat(
+              response
+                  .jsonPath()
+                  .getList("result.structuredContent.errors.errorCode", String.class))
+          .containsExactly("TOKEN_AUTHORIZATION_DETAILS_DENIED");
+      assertThat(response.jsonPath().getString("result.structuredContent.errors[0].message"))
+          .contains("action 'write'");
+    }
+    org.mockito.Mockito.verifyNoInteractions(commandProcessor);
+  }
+
+  @Test
+  void authorizationDetailsBlockMemoryWriteToUnlistedKeyspace() {
+    String ks1Only =
+        tokenWithClaim(
+            "astra:db:write",
+            "astra_auth_details",
+            List.of(
+                Map.of(
+                    "type",
+                    "astra_database",
+                    "keyspaces",
+                    List.of("ks1"),
+                    "actions",
+                    List.of("write"))),
+            MEMORY_RESOURCE);
+    var response =
+        toolRequest("store_memory", Map.of("keyspace", "ks2", "content", "hello"), ks1Only)
+            .post(MEMORY_PATH);
+    assertThat(response.statusCode()).as(response.asString()).isEqualTo(200);
+    assertThat(response.jsonPath().getBoolean("result.isError")).isTrue();
+    assertThat(
+            response.jsonPath().getList("result.structuredContent.errors.errorCode", String.class))
+        .containsExactly("TOKEN_AUTHORIZATION_DETAILS_DENIED");
+    assertThat(response.jsonPath().getString("result.structuredContent.errors[0].message"))
+        .contains("keyspace 'ks2'")
+        .doesNotContain("ks1");
+    org.mockito.Mockito.verifyNoInteractions(commandProcessor);
+  }
+
+  @Test
   void writeScopeOnFreshKeyspaceGetsAdminChallenge() {
     givenAKeyspaceWithoutTheMemoryTable();
 

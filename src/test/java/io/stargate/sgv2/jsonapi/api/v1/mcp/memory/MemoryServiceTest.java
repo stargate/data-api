@@ -6,13 +6,11 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isA;
-import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -36,6 +34,7 @@ import io.stargate.sgv2.jsonapi.api.model.command.impl.FindOneCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.InsertOneCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.UpdateOneCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthScope;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.McpResource;
 import io.stargate.sgv2.jsonapi.config.McpMemoryConfig;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
@@ -116,14 +115,14 @@ class MemoryServiceTest {
             CreateVectorIndexCommand.class,
             CreateIndexCommand.class,
             CreateTextIndexCommand.class)) {
-      when(runner.runTableCommand(anyString(), anyString(), isA(type), any(), anyBoolean()))
+      when(runner.runTableCommand(anyString(), anyString(), isA(type), any(), anyBoolean(), any()))
           .thenReturn(Uni.createFrom().item(result));
     }
   }
 
   private void searchReturns(boolean forceSchemaRefresh, CommandResult result) {
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(FindCommand.class), any(), eq(forceSchemaRefresh)))
+            anyString(), anyString(), isA(FindCommand.class), any(), eq(forceSchemaRefresh), any()))
         .thenReturn(Uni.createFrom().item(result));
   }
 
@@ -144,13 +143,19 @@ class MemoryServiceTest {
 
   private void tableCommandsReturn(CommandResult result) {
     when(runner.runTableCommand(
-            anyString(), anyString(), any(CollectionCommand.class), any(), anyBoolean()))
+            anyString(), anyString(), any(CollectionCommand.class), any(), anyBoolean(), any()))
         .thenReturn(Uni.createFrom().item(result));
   }
 
   private void keyspaceCommandsReturn(CommandResult result) {
     when(runner.runKeyspaceCommand(anyString(), any(KeyspaceCommand.class), any()))
         .thenReturn(Uni.createFrom().item(result));
+  }
+
+  private void verifyNoCommandsRun() {
+    verify(runner, never())
+        .runTableCommand(anyString(), anyString(), any(), any(), anyBoolean(), any());
+    verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
   }
 
   private static ToolResponse await(Uni<ToolResponse> uni) {
@@ -174,19 +179,29 @@ class MemoryServiceTest {
   @Test
   void storeOnMissingTableCreatesThenRetries() {
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(false)))
+            anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(false), any()))
         .thenReturn(Uni.createFrom().item(tableMissing()));
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(true)))
+            anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(true), any()))
         .thenReturn(Uni.createFrom().item(ok()));
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean()))
+            anyString(),
+            anyString(),
+            isA(CreateVectorIndexCommand.class),
+            any(),
+            anyBoolean(),
+            any()))
         .thenReturn(Uni.createFrom().item(ok()));
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(CreateTextIndexCommand.class), any(), anyBoolean()))
+            anyString(),
+            anyString(),
+            isA(CreateTextIndexCommand.class),
+            any(),
+            anyBoolean(),
+            any()))
         .thenReturn(Uni.createFrom().item(ok()));
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean()))
+            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean(), any()))
         .thenReturn(Uni.createFrom().item(ok()));
     keyspaceCommandsReturn(ok());
 
@@ -199,6 +214,7 @@ class MemoryServiceTest {
     assertThat(body.get("created_at").asText()).isNotBlank();
 
     InOrder order = inOrder(runner);
+    order.verify(runner).checkToolAccess(KS, ApiFeature.MCP_MEMORY, McpOAuthScope.WRITE);
     order
         .verify(runner)
         .runTableCommand(
@@ -206,7 +222,8 @@ class MemoryServiceTest {
             eq("agent_memory"),
             isA(InsertOneCommand.class),
             eq(ApiFeature.MCP_MEMORY),
-            eq(false));
+            eq(false),
+            eq(MemoryCommands.COLUMNS));
     order
         .verify(runner)
         .runKeyspaceCommand(eq(KS), isA(CreateTableCommand.class), eq(ApiFeature.MCP_MEMORY));
@@ -218,7 +235,8 @@ class MemoryServiceTest {
             eq("agent_memory"),
             isA(CreateIndexCommand.class),
             eq(ApiFeature.MCP_MEMORY),
-            anyBoolean());
+            anyBoolean(),
+            eq(MemoryCommands.COLUMNS));
     order
         .verify(runner)
         .runTableCommand(
@@ -226,7 +244,8 @@ class MemoryServiceTest {
             eq("agent_memory"),
             isA(CreateTextIndexCommand.class),
             eq(ApiFeature.MCP_MEMORY),
-            anyBoolean());
+            anyBoolean(),
+            eq(MemoryCommands.COLUMNS));
     order
         .verify(runner)
         .runTableCommand(
@@ -234,7 +253,8 @@ class MemoryServiceTest {
             eq("agent_memory"),
             isA(CreateVectorIndexCommand.class),
             eq(ApiFeature.MCP_MEMORY),
-            anyBoolean());
+            anyBoolean(),
+            eq(MemoryCommands.COLUMNS));
     order
         .verify(runner)
         .runTableCommand(
@@ -242,9 +262,8 @@ class MemoryServiceTest {
             eq("agent_memory"),
             isA(InsertOneCommand.class),
             eq(ApiFeature.MCP_MEMORY),
-            eq(true));
-    // Every command result is also passed to the runner for the OAuth denial check.
-    order.verify(runner, atLeastOnce()).challengeIfUnauthorized(any());
+            eq(true),
+            eq(MemoryCommands.COLUMNS));
     order.verifyNoMoreInteractions();
   }
 
@@ -252,12 +271,12 @@ class MemoryServiceTest {
   @Test
   void setupThatStopsPartWayCreatesNoVectorIndex() {
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(InsertOneCommand.class), any(), anyBoolean()))
+            anyString(), anyString(), isA(InsertOneCommand.class), any(), anyBoolean(), any()))
         .thenReturn(Uni.createFrom().item(tableMissing()));
     keyspaceCommandsReturn(ok());
     indexCommandsReturn(ok());
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean()))
+            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean(), any()))
         .thenReturn(Uni.createFrom().item(failingWithCode("INDEX_TIMEOUT")));
 
     ToolResponse response = await(service.store(null, null, "hello", null));
@@ -265,7 +284,12 @@ class MemoryServiceTest {
     assertThat(errorCode(response)).isEqualTo("INDEX_TIMEOUT");
     verify(runner, never())
         .runTableCommand(
-            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean());
+            anyString(),
+            anyString(),
+            isA(CreateVectorIndexCommand.class),
+            any(),
+            anyBoolean(),
+            any());
   }
 
   @Test
@@ -276,8 +300,11 @@ class MemoryServiceTest {
     ToolResponse response = await(service.store(null, null, "hello", null));
 
     assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_NOT_CONFIGURED");
+    assertThat(errorMessage(response))
+        .contains("agent_memory")
+        .doesNotContain("stargate.jsonapi.mcp.memory.vectorize");
     verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
-    verify(runner).runTableCommand(anyString(), anyString(), any(), any(), anyBoolean());
+    verify(runner).runTableCommand(anyString(), anyString(), any(), any(), anyBoolean(), any());
   }
 
   @ParameterizedTest
@@ -289,19 +316,29 @@ class MemoryServiceTest {
       })
   void textIndexErrorDoesNotBlockSetup(String code) {
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(false)))
+            anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(false), any()))
         .thenReturn(Uni.createFrom().item(tableMissing()));
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(true)))
+            anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(true), any()))
         .thenReturn(Uni.createFrom().item(ok()));
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(CreateTextIndexCommand.class), any(), anyBoolean()))
+            anyString(),
+            anyString(),
+            isA(CreateTextIndexCommand.class),
+            any(),
+            anyBoolean(),
+            any()))
         .thenReturn(Uni.createFrom().item(failingWithCode(code)));
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean()))
+            anyString(),
+            anyString(),
+            isA(CreateVectorIndexCommand.class),
+            any(),
+            anyBoolean(),
+            any()))
         .thenReturn(Uni.createFrom().item(ok()));
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean()))
+            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean(), any()))
         .thenReturn(Uni.createFrom().item(ok()));
     keyspaceCommandsReturn(ok());
 
@@ -309,7 +346,8 @@ class MemoryServiceTest {
 
     assertThat(response.isError()).as("%s", response.structuredContent()).isFalse();
     verify(runner)
-        .runTableCommand(anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(true));
+        .runTableCommand(
+            anyString(), anyString(), isA(InsertOneCommand.class), any(), eq(true), any());
   }
 
   @Test
@@ -326,35 +364,29 @@ class MemoryServiceTest {
     assertThat(errorMessage(response)).contains("agent_memory");
     verify(runner, never())
         .runTableCommand(
-            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean());
+            anyString(),
+            anyString(),
+            isA(CreateVectorIndexCommand.class),
+            any(),
+            anyBoolean(),
+            any());
   }
 
   @Test
-  void unauthorizedSetupAlsoChallengesTheRequest() {
-    tableCommandsReturn(tableMissing());
-    var denied =
-        failing(
-            APISecurityException.Code.UNAUTHORIZED_ACCESS.get(
-                "keyspace", KS, "table", "agent_memory"));
-    keyspaceCommandsReturn(denied);
+  void toolAccessDenialStopsBeforeArgumentsAndDatabase() {
+    when(runner.checkToolAccess(eq(KS), eq(ApiFeature.MCP_MEMORY), any()))
+        .thenReturn(Optional.of(SchemaException.Code.MCP_MEMORY_FEATURE_NOT_ENABLED.get()));
 
-    await(service.store(null, null, "hello", null));
-
-    verify(runner).challengeIfUnauthorized(denied);
-  }
-
-  @Test
-  void unauthorizedCommandChallengesTheRequest() {
-    var denied =
-        failing(
-            APISecurityException.Code.UNAUTHORIZED_ACCESS.get(
-                "keyspace", KS, "table", "agent_memory"));
-    tableCommandsReturn(denied);
-
-    ToolResponse response = await(service.search(null, null, "hello", 5, null));
-
-    assertThat(errorCode(response)).isEqualTo("UNAUTHORIZED_ACCESS");
-    verify(runner).challengeIfUnauthorized(denied);
+    for (ToolResponse response :
+        List.of(
+            await(service.store(null, null, "", null)),
+            await(service.search(null, null, "", 0, null)),
+            await(service.list(null, null, 0)),
+            await(service.update(null, null, "bad", null, null)),
+            await(service.delete(null, null, "bad")))) {
+      assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_FEATURE_NOT_ENABLED");
+    }
+    verifyNoCommandsRun();
   }
 
   @Test
@@ -401,9 +433,11 @@ class MemoryServiceTest {
         .contains(
             KS
                 + ".agent_memory exists but is not the MCP memory table. MCP memory did not"
-                + " change it.");
+                + " change it.")
+        .contains("Use a different keyspace")
+        .doesNotContain("Resend the command");
     verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
-    verify(runner).runTableCommand(anyString(), anyString(), any(), any(), anyBoolean());
+    verify(runner).runTableCommand(anyString(), anyString(), any(), any(), anyBoolean(), any());
   }
 
   @Test
@@ -422,27 +456,28 @@ class MemoryServiceTest {
 
     assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_TABLE_INCOMPATIBLE");
     verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
-    verify(runner).runTableCommand(anyString(), anyString(), any(), any(), anyBoolean());
+    verify(runner).runTableCommand(anyString(), anyString(), any(), any(), anyBoolean(), any());
   }
 
   @Test
   void deleteUnknownIdIsNotFound() {
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(FindOneCommand.class), any(), anyBoolean()))
+            anyString(), anyString(), isA(FindOneCommand.class), any(), anyBoolean(), any()))
         .thenReturn(Uni.createFrom().item(noRow()));
 
     ToolResponse response = await(service.delete(null, null, newId()));
 
     assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_NOT_FOUND");
+    assertThat(errorMessage(response)).contains(KS, "default", "list or search");
     verify(runner, never())
         .runTableCommand(
-            anyString(), anyString(), isA(DeleteOneCommand.class), any(), anyBoolean());
+            anyString(), anyString(), isA(DeleteOneCommand.class), any(), anyBoolean(), any());
   }
 
   @Test
   void updateNeverUpserts() {
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(FindOneCommand.class), any(), anyBoolean()))
+            anyString(), anyString(), isA(FindOneCommand.class), any(), anyBoolean(), any()))
         .thenReturn(Uni.createFrom().item(noRow()));
 
     ToolResponse response = await(service.update(null, null, newId(), "new", null));
@@ -450,20 +485,20 @@ class MemoryServiceTest {
     assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_NOT_FOUND");
     verify(runner, never())
         .runTableCommand(
-            anyString(), anyString(), isA(UpdateOneCommand.class), any(), anyBoolean());
+            anyString(), anyString(), isA(UpdateOneCommand.class), any(), anyBoolean(), any());
   }
 
   @Test
   void deleteAndUpdateRunAfterTheRowIsFound() throws Exception {
     String id = newId();
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(FindOneCommand.class), any(), anyBoolean()))
+            anyString(), anyString(), isA(FindOneCommand.class), any(), anyBoolean(), any()))
         .thenReturn(Uni.createFrom().item(row()));
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(DeleteOneCommand.class), any(), anyBoolean()))
+            anyString(), anyString(), isA(DeleteOneCommand.class), any(), anyBoolean(), any()))
         .thenReturn(Uni.createFrom().item(ok()));
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(UpdateOneCommand.class), any(), anyBoolean()))
+            anyString(), anyString(), isA(UpdateOneCommand.class), any(), anyBoolean(), any()))
         .thenReturn(Uni.createFrom().item(ok()));
 
     JsonNode deleted =
@@ -481,13 +516,18 @@ class MemoryServiceTest {
   @Test
   void malformedIdIsInvalidArgument() {
     String v4 = UUID.randomUUID().toString();
-    for (String bad : new String[] {"not-a-uuid", v4}) {
+    for (String bad : new String[] {"not-a-uuid", v4, "0-0-7000-8000-1"}) {
       assertThat(errorCode(await(service.delete(null, null, bad))))
           .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
       assertThat(errorCode(await(service.update(null, null, bad, "c", null))))
           .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
     }
-    verifyNoInteractions(runner);
+    for (String blank : new String[] {null, "", "  "}) {
+      ToolResponse deleted = await(service.delete(null, null, blank));
+      assertThat(errorCode(deleted)).isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+      assertThat(errorMessage(deleted)).isEqualTo("memory_id must not be blank");
+    }
+    verifyNoCommandsRun();
   }
 
   @Test
@@ -496,7 +536,7 @@ class MemoryServiceTest {
         .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
     assertThat(errorCode(await(service.search(null, null, "q", 51, null))))
         .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
-    verifyNoInteractions(runner);
+    verifyNoCommandsRun();
   }
 
   @Test
@@ -513,7 +553,27 @@ class MemoryServiceTest {
         .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
     assertThat(errorCode(await(service.update(null, null, newId(), null, null))))
         .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
-    verifyNoInteractions(runner);
+    assertThat(errorCode(await(service.update(null, null, newId(), "  ", Map.of("k", "v")))))
+        .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+    verifyNoCommandsRun();
+  }
+
+  @Test
+  void nullMetadataKeyOrValueIsInvalidArgument() {
+    Map<String, String> nullValue = new java.util.HashMap<>();
+    nullValue.put("k", null);
+    Map<String, String> nullKey = new java.util.HashMap<>();
+    nullKey.put(null, "v");
+    String id = newId();
+    for (Map<String, String> bad : List.of(nullValue, nullKey)) {
+      assertThat(errorCode(await(service.store(null, null, "c", bad))))
+          .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+      assertThat(errorCode(await(service.search(null, null, "q", 5, bad))))
+          .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+      assertThat(errorCode(await(service.update(null, null, id, "c", bad))))
+          .isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
+    }
+    verifyNoCommandsRun();
   }
 
   @ParameterizedTest
@@ -530,7 +590,7 @@ class MemoryServiceTest {
       assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_INVALID_ARGUMENT");
       assertThat(errorMessage(response)).contains("keyspace must not be blank");
     }
-    verifyNoInteractions(runner);
+    verifyNoCommandsRun();
   }
 
   @Test
@@ -561,13 +621,23 @@ class MemoryServiceTest {
     verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
     verify(runner, never())
         .runTableCommand(
-            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean());
+            anyString(),
+            anyString(),
+            isA(CreateVectorIndexCommand.class),
+            any(),
+            anyBoolean(),
+            any());
     verify(runner, never())
         .runTableCommand(
-            anyString(), anyString(), isA(CreateTextIndexCommand.class), any(), anyBoolean());
+            anyString(),
+            anyString(),
+            isA(CreateTextIndexCommand.class),
+            any(),
+            anyBoolean(),
+            any());
     verify(runner, never())
         .runTableCommand(
-            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean());
+            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean(), any());
   }
 
   @Test
@@ -596,11 +666,11 @@ class MemoryServiceTest {
     ToolResponse response = await(service.update(null, "ns", newId(), "new", null));
 
     assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_NOT_FOUND");
-    assertThat(errorMessage(response)).contains("ns");
+    assertThat(errorMessage(response)).contains("ns", KS);
     verifyNoDdl();
     verify(runner, never())
         .runTableCommand(
-            anyString(), anyString(), isA(UpdateOneCommand.class), any(), anyBoolean());
+            anyString(), anyString(), isA(UpdateOneCommand.class), any(), anyBoolean(), any());
   }
 
   @Test
@@ -614,7 +684,7 @@ class MemoryServiceTest {
     verifyNoDdl();
     verify(runner, never())
         .runTableCommand(
-            anyString(), anyString(), isA(DeleteOneCommand.class), any(), anyBoolean());
+            anyString(), anyString(), isA(DeleteOneCommand.class), any(), anyBoolean(), any());
   }
 
   @Test
@@ -630,6 +700,7 @@ class MemoryServiceTest {
             MAPPER.valueToTree(response.structuredContent()).at("/memories/0/memory_id").asText())
         .isEqualTo("m1");
     InOrder order = inOrder(runner);
+    order.verify(runner).checkToolAccess(KS, ApiFeature.MCP_MEMORY, McpOAuthScope.READ);
     order
         .verify(runner)
         .runTableCommand(
@@ -637,7 +708,8 @@ class MemoryServiceTest {
             eq("agent_memory"),
             isA(FindCommand.class),
             eq(ApiFeature.MCP_MEMORY),
-            eq(false));
+            eq(false),
+            eq(MemoryCommands.COLUMNS));
     order
         .verify(runner)
         .runTableCommand(
@@ -645,7 +717,8 @@ class MemoryServiceTest {
             eq("agent_memory"),
             isA(CreateIndexCommand.class),
             eq(ApiFeature.MCP_MEMORY),
-            anyBoolean());
+            anyBoolean(),
+            eq(MemoryCommands.COLUMNS));
     order
         .verify(runner)
         .runTableCommand(
@@ -653,7 +726,8 @@ class MemoryServiceTest {
             eq("agent_memory"),
             isA(CreateTextIndexCommand.class),
             eq(ApiFeature.MCP_MEMORY),
-            anyBoolean());
+            anyBoolean(),
+            eq(MemoryCommands.COLUMNS));
     order
         .verify(runner)
         .runTableCommand(
@@ -661,7 +735,8 @@ class MemoryServiceTest {
             eq("agent_memory"),
             isA(CreateVectorIndexCommand.class),
             eq(ApiFeature.MCP_MEMORY),
-            anyBoolean());
+            anyBoolean(),
+            eq(MemoryCommands.COLUMNS));
     order
         .verify(runner)
         .runTableCommand(
@@ -669,9 +744,8 @@ class MemoryServiceTest {
             eq("agent_memory"),
             isA(FindCommand.class),
             eq(ApiFeature.MCP_MEMORY),
-            eq(true));
-    // The search, three index commands and the retry are each checked for an OAuth denial.
-    verify(runner, times(5)).challengeIfUnauthorized(any());
+            eq(true),
+            eq(MemoryCommands.COLUMNS));
     verify(runner, never()).runKeyspaceCommand(anyString(), any(), any());
   }
 
@@ -681,7 +755,12 @@ class MemoryServiceTest {
     searchReturns(true, rows("m1"));
     indexCommandsReturn(ok());
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(CreateTextIndexCommand.class), any(), anyBoolean()))
+            anyString(),
+            anyString(),
+            isA(CreateTextIndexCommand.class),
+            any(),
+            anyBoolean(),
+            any()))
         .thenReturn(
             Uni.createFrom().item(failingWithCode("UNSUPPORTED_TEXT_INDEX_FOR_DATA_TYPES")));
 
@@ -689,7 +768,7 @@ class MemoryServiceTest {
 
     assertThat(response.isError()).as("%s", response.structuredContent()).isFalse();
     verify(runner)
-        .runTableCommand(anyString(), anyString(), isA(FindCommand.class), any(), eq(true));
+        .runTableCommand(anyString(), anyString(), isA(FindCommand.class), any(), eq(true), any());
   }
 
   @Test
@@ -704,12 +783,16 @@ class MemoryServiceTest {
     ToolResponse response = await(service.search(null, null, "hello", 5, null));
 
     assertThat(errorCode(response)).isEqualTo("MCP_MEMORY_SETUP_NOT_ALLOWED");
-    verify(runner).challengeIfUnauthorized(denied);
     verify(runner, never())
         .runTableCommand(
-            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean());
+            anyString(),
+            anyString(),
+            isA(CreateVectorIndexCommand.class),
+            any(),
+            anyBoolean(),
+            any());
     verify(runner, never())
-        .runTableCommand(anyString(), anyString(), isA(FindCommand.class), any(), eq(true));
+        .runTableCommand(anyString(), anyString(), isA(FindCommand.class), any(), eq(true), any());
   }
 
   @Test
@@ -717,7 +800,7 @@ class MemoryServiceTest {
     searchReturns(false, vectorNotIndexed());
     indexCommandsReturn(ok());
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean()))
+            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean(), any()))
         .thenReturn(Uni.createFrom().item(failingWithCode("UNKNOWN_INDEX_COLUMN")));
 
     ToolResponse response = await(service.search(null, null, "hello", 5, null));
@@ -725,9 +808,14 @@ class MemoryServiceTest {
     assertThat(errorCode(response)).isEqualTo("UNKNOWN_INDEX_COLUMN");
     verify(runner, never())
         .runTableCommand(
-            anyString(), anyString(), isA(CreateTextIndexCommand.class), any(), anyBoolean());
+            anyString(),
+            anyString(),
+            isA(CreateTextIndexCommand.class),
+            any(),
+            anyBoolean(),
+            any());
     verify(runner, never())
-        .runTableCommand(anyString(), anyString(), isA(FindCommand.class), any(), eq(true));
+        .runTableCommand(anyString(), anyString(), isA(FindCommand.class), any(), eq(true), any());
   }
 
   @Test
@@ -741,9 +829,15 @@ class MemoryServiceTest {
     assertThat(errorCode(response)).isEqualTo("CANNOT_VECTOR_SORT_NON_INDEXED_VECTOR_COLUMNS");
     verify(runner, times(1))
         .runTableCommand(
-            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean());
+            anyString(),
+            anyString(),
+            isA(CreateVectorIndexCommand.class),
+            any(),
+            anyBoolean(),
+            any());
     verify(runner, times(2))
-        .runTableCommand(anyString(), anyString(), isA(FindCommand.class), any(), anyBoolean());
+        .runTableCommand(
+            anyString(), anyString(), isA(FindCommand.class), any(), anyBoolean(), any());
   }
 
   private static CommandResult page(String nextPageState, String... ids) throws Exception {
@@ -767,7 +861,7 @@ class MemoryServiceTest {
   /** Serves pages keyed by the request's page state: none, then "p1", then "p2". */
   private void listPagesReturn(CommandResult first, CommandResult second, CommandResult third) {
     when(runner.runTableCommand(
-            anyString(), anyString(), isA(FindCommand.class), any(), anyBoolean()))
+            anyString(), anyString(), isA(FindCommand.class), any(), anyBoolean(), any()))
         .thenAnswer(
             invocation -> {
               FindCommand find = invocation.getArgument(2);
@@ -787,12 +881,12 @@ class MemoryServiceTest {
     assertThat(memoryIds(response)).containsExactly("m1", "m2", "m3");
     var commands = org.mockito.ArgumentCaptor.forClass(CollectionCommand.class);
     verify(runner, times(2))
-        .runTableCommand(anyString(), anyString(), commands.capture(), any(), anyBoolean());
+        .runTableCommand(anyString(), anyString(), commands.capture(), any(), anyBoolean(), any());
+    FindCommand first = (FindCommand) commands.getAllValues().get(0);
     FindCommand second = (FindCommand) commands.getAllValues().get(1);
+    assertThat(first.options().limit()).isEqualTo(3);
     assertThat(second.options().pageState()).isEqualTo("p1");
     assertThat(second.options().limit()).isEqualTo(3);
-    // Each page is checked for an OAuth denial.
-    verify(runner, times(2)).challengeIfUnauthorized(any());
   }
 
   @Test
@@ -803,7 +897,35 @@ class MemoryServiceTest {
 
     assertThat(memoryIds(response)).containsExactly("m1", "m2", "m3", "m4", "m5");
     verify(runner, times(3))
-        .runTableCommand(anyString(), anyString(), isA(FindCommand.class), any(), anyBoolean());
+        .runTableCommand(
+            anyString(), anyString(), isA(FindCommand.class), any(), anyBoolean(), any());
+  }
+
+  @Test
+  void listSkipsEmptyMiddlePageAndCanBeResubscribed() throws Exception {
+    listPagesReturn(page("p1", "m1"), page("p2"), page(null, "m2"));
+
+    Uni<ToolResponse> uni = service.list(null, null, 5);
+    assertThat(memoryIds(await(uni))).containsExactly("m1", "m2");
+    assertThat(memoryIds(await(uni))).containsExactly("m1", "m2");
+  }
+
+  @Test
+  void listFailsWhenTableDropsOnContinuationPage() throws Exception {
+    listPagesReturn(page("p1", "m1"), tableMissing(), tableMissing());
+
+    ToolResponse response = await(service.list(null, null, 5));
+
+    assertThat(errorCode(response)).isEqualTo("UNKNOWN_COLLECTION_OR_TABLE");
+  }
+
+  @Test
+  void listFailsWhenPageStateRepeats() throws Exception {
+    listPagesReturn(page("p1", "m1"), page("p1"), page("p1"));
+
+    ToolResponse response = await(service.list(null, null, 5));
+
+    assertThat(errorCode(response)).isEqualTo("UNEXPECTED_SERVER_ERROR");
   }
 
   @Test
@@ -814,7 +936,8 @@ class MemoryServiceTest {
 
     assertThat(memoryIds(response)).containsExactly("m1", "m2");
     verify(runner, times(1))
-        .runTableCommand(anyString(), anyString(), isA(FindCommand.class), any(), anyBoolean());
+        .runTableCommand(
+            anyString(), anyString(), isA(FindCommand.class), any(), anyBoolean(), any());
   }
 
   @Test
@@ -828,12 +951,11 @@ class MemoryServiceTest {
     ToolResponse response = await(service.list(null, null, 10));
 
     assertThat(errorCode(response)).isEqualTo("UNAUTHORIZED_ACCESS");
-    verify(runner).challengeIfUnauthorized(denied);
   }
 
   @Test
   void runnerFailurePropagates() {
-    when(runner.runTableCommand(anyString(), anyString(), any(), any(), anyBoolean()))
+    when(runner.runTableCommand(anyString(), anyString(), any(), any(), anyBoolean(), any()))
         .thenReturn(Uni.createFrom().failure(new IllegalStateException("scope")));
 
     var failure =

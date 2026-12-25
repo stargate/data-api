@@ -123,6 +123,19 @@ public class DseTestResource extends StargateTestResource {
     return "true";
   }
 
+  // Overridable MCP memory vectorize settings (return null to leave unset)
+  public String getMcpMemoryVectorizeProvider() {
+    return "custom";
+  }
+
+  public String getMcpMemoryVectorizeModelName() {
+    return "text-embedding-ada-002";
+  }
+
+  public String getMcpMemoryVectorizeDimension() {
+    return "5";
+  }
+
   @Override
   public Map<String, String> start() {
     Map<String, String> env = super.start();
@@ -163,9 +176,18 @@ public class DseTestResource extends StargateTestResource {
     }
 
     // MCP agent-memory table embeds with the deterministic test provider (dimension 5)
-    propsBuilder.put("stargate.jsonapi.mcp.memory.vectorize.provider", "custom");
-    propsBuilder.put("stargate.jsonapi.mcp.memory.vectorize.model-name", "text-embedding-ada-002");
-    propsBuilder.put("stargate.jsonapi.mcp.memory.vectorize.dimension", "5");
+    String memoryVectorizeProvider = getMcpMemoryVectorizeProvider();
+    if (memoryVectorizeProvider != null) {
+      propsBuilder.put("stargate.jsonapi.mcp.memory.vectorize.provider", memoryVectorizeProvider);
+    }
+    String memoryVectorizeModel = getMcpMemoryVectorizeModelName();
+    if (memoryVectorizeModel != null) {
+      propsBuilder.put("stargate.jsonapi.mcp.memory.vectorize.model-name", memoryVectorizeModel);
+    }
+    String memoryVectorizeDimension = getMcpMemoryVectorizeDimension();
+    if (memoryVectorizeDimension != null) {
+      propsBuilder.put("stargate.jsonapi.mcp.memory.vectorize.dimension", memoryVectorizeDimension);
+    }
 
     propsBuilder.put(
         "stargate.jsonapi.custom.embedding.clazz",
