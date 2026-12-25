@@ -38,6 +38,26 @@ public class NvidiaEmbeddingProvider extends EmbeddingProvider {
       ServiceConfigStore.ServiceConfig serviceConfig,
       int dimension,
       Map<String, Object> vectorizeServiceParameters) {
+    this(
+        providerConfig,
+        modelConfig,
+        serviceConfig,
+        dimension,
+        vectorizeServiceParameters,
+        QuarkusRestClientBuilder.newBuilder()
+            .baseUri(URI.create(serviceConfig.getBaseUrl(modelConfig.name())))
+            .readTimeout(
+                serviceConfig.requestProperties().readTimeoutMillis(), TimeUnit.MILLISECONDS)
+            .build(NvidiaEmbeddingProviderClient.class));
+  }
+
+  NvidiaEmbeddingProvider(
+      EmbeddingProvidersConfig.EmbeddingProviderConfig providerConfig,
+      EmbeddingProvidersConfig.EmbeddingProviderConfig.ModelConfig modelConfig,
+      ServiceConfigStore.ServiceConfig serviceConfig,
+      int dimension,
+      Map<String, Object> vectorizeServiceParameters,
+      NvidiaEmbeddingProviderClient nvidiaClient) {
     super(
         ModelProvider.NVIDIA,
         providerConfig,
@@ -45,12 +65,7 @@ public class NvidiaEmbeddingProvider extends EmbeddingProvider {
         serviceConfig,
         dimension,
         vectorizeServiceParameters);
-
-    nvidiaClient =
-        QuarkusRestClientBuilder.newBuilder()
-            .baseUri(URI.create(serviceConfig.getBaseUrl(modelName())))
-            .readTimeout(requestProperties().readTimeoutMillis(), TimeUnit.MILLISECONDS)
-            .build(NvidiaEmbeddingProviderClient.class);
+    this.nvidiaClient = nvidiaClient;
   }
 
   /**
@@ -83,11 +98,14 @@ public class NvidiaEmbeddingProvider extends EmbeddingProvider {
         new NvidiaEmbeddingRequest(
             texts.toArray(new String[texts.size()]), modelName(), input_type);
 
-    // user specified the embedding key in the request header, use that.
-    // fall back to whatever they provided as the auth token for the API
-    var accessToken =
-        HttpConstants.BEARER_PREFIX_FOR_API_KEY
-            + embeddingCredentials.apiKey().or(embeddingCredentials::authToken).orElse(null);
+    // Use the explicit embedding key when provided, falling back to the legacy API auth token.
+    var credential =
+        embeddingCredentials
+            .apiKey()
+            .filter(key -> !key.isBlank())
+            .or(() -> embeddingCredentials.authToken().filter(token -> !token.isBlank()));
+    checkEmbeddingApiKeyHeader(credential);
+    var accessToken = HttpConstants.BEARER_PREFIX_FOR_API_KEY + credential.get();
 
     long callStartNano = System.nanoTime();
     return retryHTTPCall(
