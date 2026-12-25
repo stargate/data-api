@@ -46,7 +46,7 @@ public class McpOriginFilter {
           + "Token, x-embedding-api-key, x-embedding-access-id, x-embedding-secret-id, "
           + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-request-tracing";
   // Cache preflight responses for 10 minutes so browser clients do not preflight every tool call.
-  static final String PREFLIGHT_MAX_AGE = "600";
+  public static final String PREFLIGHT_MAX_AGE = "600";
   // Lets an approved browser read the OAuth challenge and session ID across responses.
   static final String EXPOSED_HEADERS = "WWW-Authenticate, Mcp-Session-Id";
 

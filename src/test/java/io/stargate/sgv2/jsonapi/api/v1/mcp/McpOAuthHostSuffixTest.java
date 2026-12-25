@@ -41,12 +41,15 @@ class McpOAuthHostSuffixTest {
   @ParameterizedTest
   @ValueSource(strings = {FIRST_HOST, SECOND_HOST})
   void discoveryNamesTheRequestedDatabaseHost(String host) {
-    var metadata =
-        given().header("Host", host).get(METADATA_PATH).then().statusCode(200).extract().jsonPath();
+    for (String path : new String[] {METADATA_PATH + MCP_PATH, METADATA_PATH}) {
+      var metadata =
+          given().header("Host", host).get(path).then().statusCode(200).extract().jsonPath();
 
-    assertThat(metadata.getString("resource")).isEqualTo(resource(host));
-    assertThat(metadata.getList("authorization_servers", String.class))
-        .containsExactly(AUTH_SERVER);
+      assertThat(metadata.getString("resource")).as(path).isEqualTo(resource(host));
+      assertThat(metadata.getList("authorization_servers", String.class))
+          .as(path)
+          .containsExactly(AUTH_SERVER);
+    }
   }
 
   @Test
@@ -195,7 +198,8 @@ class McpOAuthHostSuffixTest {
     assertThat(response.statusCode()).as(response.asString()).isEqualTo(401);
     assertThat(response.header("WWW-Authenticate"))
         .as("HTTP headers: %s; body: %s", response.headers(), response.asString())
-        .contains("Bearer", "resource_metadata=\"https://" + host + METADATA_PATH + "\"");
+        .contains(
+            "Bearer", "resource_metadata=\"https://" + host + METADATA_PATH + MCP_PATH + "\"");
   }
 
   public static class HostSuffixProfile implements NoGlobalResourcesTestProfile {

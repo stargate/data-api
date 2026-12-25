@@ -114,9 +114,26 @@ class McpEndpointConfigSourceFactoryTest {
     assertThat(config.getValue(McpEndpointConfigSourceFactory.METADATA_PATH, String.class))
         .isEqualTo(path);
     assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.paths", String.class))
-        .isEqualTo(path);
+        .isEqualTo(path + "," + path + "/service/tools");
     assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.policy", String.class))
         .isEqualTo("permit");
+  }
+
+  @Test
+  void publicPathPrefixAddsPrefixedMetadataPathToPublicPermissions() {
+    var config =
+        config(
+            Map.of(
+                "quarkus.http.root-path",
+                "/",
+                "quarkus.mcp.server.http.root-path",
+                "/v1/mcp",
+                "stargate.mcp.auth.public-path-prefix",
+                "/api/json"));
+    assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.paths", String.class))
+        .isEqualTo(
+            "/.well-known/oauth-protected-resource,"
+                + "/.well-known/oauth-protected-resource/api/json/v1/mcp");
   }
 
   @Test

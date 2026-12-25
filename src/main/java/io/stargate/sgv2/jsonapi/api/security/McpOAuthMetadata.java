@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import io.quarkus.runtime.Startup;
 import io.smallrye.jwt.auth.principal.JWTAuthContextInfo;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.McpEndpointConfigSourceFactory;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthScope;
 import io.stargate.sgv2.jsonapi.config.AuthConfig;
 import io.stargate.sgv2.jsonapi.config.McpAuthConfig;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
@@ -41,8 +42,8 @@ public class McpOAuthMetadata {
   private static final Pattern HOST_LABEL = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?");
 
   private final McpEndpointConfigSourceFactory.TransportPaths transportPaths;
-  private final String endpointPath;
-  private final String metadataPath;
+  private final String publicEndpointPath;
+  private final String primaryMetadataPath;
 
   private final boolean bearerEnabled;
 
@@ -67,8 +68,6 @@ public class McpOAuthMetadata {
       @ConfigProperty(name = McpEndpointConfigSourceFactory.METADATA_PATH) String metadataPath,
       JWTAuthContextInfo jwtConfig) {
     this.transportPaths = McpEndpointConfigSourceFactory.transportPaths(endpointPath);
-    this.endpointPath = endpointPath;
-    this.metadataPath = metadataPath;
     this.bearerEnabled = authConfig.bearer().enabled();
     String httpRoot =
         metadataPath.substring(
@@ -76,10 +75,15 @@ public class McpOAuthMetadata {
     if (bearerEnabled
         && (endpointPath.equals(httpRoot.isEmpty() ? "/" : httpRoot)
             || !endpointPath.startsWith(httpRoot + "/"))) {
-      // SDK 2.0.3 registers root endpoints on a different router from their auth permissions.
+      // SDK 2.1.0 registers root endpoints on a different router from their auth permissions.
       throw new IllegalArgumentException(
           "OAuth requires quarkus.mcp.server.http.root-path to use a dedicated path below the HTTP root");
     }
+    this.publicEndpointPath =
+        McpEndpointConfigSourceFactory.publicEndpointPath(
+            endpointPath, bearerEnabled ? config.publicPathPrefix() : Optional.empty());
+    this.primaryMetadataPath =
+        publicEndpointPath.equals("/") ? metadataPath : metadataPath + publicEndpointPath;
     // The audience check must hold whenever a Bearer token can reach MCP, and a request header can
     // enable MCP when server configuration leaves the feature undefined.
     this.hostSuffix = bearerEnabled ? hostSuffix(config) : null;
@@ -112,12 +116,17 @@ public class McpOAuthMetadata {
         && (jwtConfig.getExpectedAudience() == null
             || !jwtConfig
                 .getExpectedAudience()
-                .contains(fixedBase.resolve(endpointPath).toString()))) {
+                .contains(fixedBase.resolve(publicEndpointPath).toString()))) {
       throw new IllegalArgumentException(
           "mp.jwt.verify.audiences must include the configured public MCP resource");
     }
     this.authorizationServers = List.of(authorizationServer);
-    this.scopesSupported = List.copyOf(config.scopesSupported().orElseGet(List::of));
+    this.scopesSupported =
+        List.copyOf(
+            config
+                .scopesSupported()
+                .filter(scopes -> !scopes.isEmpty())
+                .orElseGet(McpOAuthScope::allValues));
   }
 
   /** Empty when discovery is disabled or the request host is not one this deployment serves. */
@@ -126,10 +135,19 @@ public class McpOAuthMetadata {
         .map(
             base ->
                 new ProtectedResourceMetadata(
-                    base.resolve(endpointPath),
+                    base.resolve(publicEndpointPath),
                     authorizationServers,
                     List.of("header"),
                     scopesSupported));
+  }
+
+  /**
+   * RFC 9728 §3.1 path-inserted metadata document for the MCP endpoint, empty when {@code
+   * metadataSuffix} does not match the endpoint's public path or discovery is disabled.
+   */
+  public Optional<ProtectedResourceMetadata> documentFor(
+      RoutingContext context, String metadataSuffix) {
+    return publicEndpointPath.equals(metadataSuffix) ? document(context) : Optional.empty();
   }
 
   public boolean isMcpRequest(RoutingContext context) {
@@ -141,7 +159,7 @@ public class McpOAuthMetadata {
       return Optional.empty();
     }
     return publicBase(context)
-        .map(base -> "Bearer resource_metadata=\"" + base.resolve(metadataPath) + "\"");
+        .map(base -> "Bearer resource_metadata=\"" + base.resolve(primaryMetadataPath) + "\"");
   }
 
   public String insufficientScopeChallenge(RoutingContext context, String scope) {
@@ -162,7 +180,7 @@ public class McpOAuthMetadata {
   public boolean acceptsAudience(RoutingContext context, Set<String> audience) {
     return audience != null
         && resourceBase(context)
-            .map(base -> base.resolve(endpointPath).toString())
+            .map(base -> base.resolve(publicEndpointPath).toString())
             .filter(audience::contains)
             .isPresent();
   }

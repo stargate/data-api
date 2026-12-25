@@ -6,9 +6,10 @@ import jakarta.json.JsonObject;
 import jakarta.json.JsonString;
 import jakarta.json.JsonValue;
 import java.util.Arrays;
+import java.util.List;
 
 /** Scope required for an MCP tool in addition to the underlying database permissions. */
-enum McpOAuthScope {
+public enum McpOAuthScope {
   READ("astra:db:read"),
   WRITE("astra:db:write"),
   ADMIN("astra:db:admin"),
@@ -21,8 +22,12 @@ enum McpOAuthScope {
     this.value = value;
   }
 
-  String value() {
+  public String value() {
     return value;
+  }
+
+  public static List<String> allValues() {
+    return Arrays.stream(values()).map(McpOAuthScope::value).toList();
   }
 
   /** Whether the token's scopes, a space-separated string or an array, grant this one. */
