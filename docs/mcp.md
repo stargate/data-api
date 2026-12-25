@@ -170,7 +170,7 @@ Memories are stored in a table named `agent_memory` in the requested keyspace. O
 
 The primary key is `((namespace), memory_id)` with `memory_id` sorted descending, so `list_memories` returns the newest memories first without sorting. The server generates each id as a UUIDv7, which sorts by creation time. It is stored in a `uuid` column because the Data API cannot create `timeuuid` columns.
 
-The table has three indexes, created in this order: a vector index `agent_memory_content_vector` on `content_vector`, an index `agent_memory_metadata` on the entries of `metadata`, and a text index `agent_memory_content_text` on `content`. The text index is for a later keyword search, and the tools do not use it yet. An error creating it, for example on a database without the lexical feature, does not stop setup.
+The table has three indexes, created in this order: an index `agent_memory_metadata` on the entries of `metadata`, a text index `agent_memory_content_text` on `content`, and a vector index `agent_memory_content_vector` on `content_vector`. The vector index is last, so a table that has it has finished setup. The text index is for a later keyword search, and the tools do not use it yet. An error creating it, for example on a database without the lexical feature, does not stop setup.
 
 If `search_memory` finds the table without its vector index, for example because an earlier setup stopped part way, it creates any missing index in the same order and runs the search once more. A second failure is returned as is.
 

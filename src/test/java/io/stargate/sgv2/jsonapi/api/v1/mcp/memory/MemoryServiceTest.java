@@ -210,15 +210,7 @@ class MemoryServiceTest {
     order
         .verify(runner)
         .runKeyspaceCommand(eq(KS), isA(CreateTableCommand.class), eq(ApiFeature.MCP_MEMORY));
-    order
-        .verify(runner)
-        .runTableCommand(
-            eq(KS),
-            eq("agent_memory"),
-            isA(CreateVectorIndexCommand.class),
-            eq(ApiFeature.MCP_MEMORY),
-            anyBoolean());
-    // Vector, then metadata, then the optional text index last.
+    // Metadata, then the optional text index, then the vector index last.
     order
         .verify(runner)
         .runTableCommand(
@@ -240,12 +232,40 @@ class MemoryServiceTest {
         .runTableCommand(
             eq(KS),
             eq("agent_memory"),
+            isA(CreateVectorIndexCommand.class),
+            eq(ApiFeature.MCP_MEMORY),
+            anyBoolean());
+    order
+        .verify(runner)
+        .runTableCommand(
+            eq(KS),
+            eq("agent_memory"),
             isA(InsertOneCommand.class),
             eq(ApiFeature.MCP_MEMORY),
             eq(true));
     // Every command result is also passed to the runner for the OAuth denial check.
     order.verify(runner, atLeastOnce()).challengeIfUnauthorized(any());
     order.verifyNoMoreInteractions();
+  }
+
+  /** The next search creates the missing indexes only if there is no vector index. */
+  @Test
+  void setupThatStopsPartWayCreatesNoVectorIndex() {
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(InsertOneCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(tableMissing()));
+    keyspaceCommandsReturn(ok());
+    indexCommandsReturn(ok());
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean()))
+        .thenReturn(Uni.createFrom().item(failingWithCode("INDEX_TIMEOUT")));
+
+    ToolResponse response = await(service.store(null, null, "hello", null));
+
+    assertThat(errorCode(response)).isEqualTo("INDEX_TIMEOUT");
+    verify(runner, never())
+        .runTableCommand(
+            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean());
   }
 
   @Test
@@ -623,14 +643,6 @@ class MemoryServiceTest {
         .runTableCommand(
             eq(KS),
             eq("agent_memory"),
-            isA(CreateVectorIndexCommand.class),
-            eq(ApiFeature.MCP_MEMORY),
-            anyBoolean());
-    order
-        .verify(runner)
-        .runTableCommand(
-            eq(KS),
-            eq("agent_memory"),
             isA(CreateIndexCommand.class),
             eq(ApiFeature.MCP_MEMORY),
             anyBoolean());
@@ -640,6 +652,14 @@ class MemoryServiceTest {
             eq(KS),
             eq("agent_memory"),
             isA(CreateTextIndexCommand.class),
+            eq(ApiFeature.MCP_MEMORY),
+            anyBoolean());
+    order
+        .verify(runner)
+        .runTableCommand(
+            eq(KS),
+            eq("agent_memory"),
+            isA(CreateVectorIndexCommand.class),
             eq(ApiFeature.MCP_MEMORY),
             anyBoolean());
     order
@@ -687,7 +707,7 @@ class MemoryServiceTest {
     verify(runner).challengeIfUnauthorized(denied);
     verify(runner, never())
         .runTableCommand(
-            anyString(), anyString(), isA(CreateIndexCommand.class), any(), anyBoolean());
+            anyString(), anyString(), isA(CreateVectorIndexCommand.class), any(), anyBoolean());
     verify(runner, never())
         .runTableCommand(anyString(), anyString(), isA(FindCommand.class), any(), eq(true));
   }
