@@ -19,6 +19,8 @@ import io.stargate.sgv2.jsonapi.api.model.command.impl.CreateKeyspaceCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.CreateNamespaceCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.DropKeyspaceCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.DropNamespaceCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.FindKeyspacesCommand;
+import io.stargate.sgv2.jsonapi.api.model.command.impl.FindNamespacesCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
 import io.stargate.sgv2.jsonapi.api.request.EmbeddingCredentialsResolver;
 import io.stargate.sgv2.jsonapi.api.request.RequestContext;
@@ -49,6 +51,9 @@ import jakarta.validation.Validator;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.function.Supplier;
@@ -132,18 +137,6 @@ public class McpResource {
         .deferred(
             () -> {
               var requestContext = createRequestContext();
-              // shortcut: findKeyspaces has no keyspace target, so a keyspace-limited token still
-              // lists every keyspace name; filter its result if the names must stay hidden.
-              requireAuthorizationDetails(
-                  requestContext,
-                  command,
-                  switch (command) {
-                    case CreateKeyspaceCommand create -> create.name();
-                    case CreateNamespaceCommand create -> create.name();
-                    case DropKeyspaceCommand drop -> drop.name();
-                    case DropNamespaceCommand drop -> drop.name();
-                    default -> null;
-                  });
               var dbIdentifier = SchemaObjectIdentifier.forDatabase(requestContext.tenant());
 
               return schemaObjectCacheSupplier
@@ -168,7 +161,6 @@ public class McpResource {
         .deferred(
             () -> {
               var requestContext = createRequestContext();
-              requireAuthorizationDetails(requestContext, command, keyspace);
               var keyspaceIdentifier =
                   SchemaObjectIdentifier.forKeyspace(
                       requestContext.tenant(), cqlIdentifierFromUserInput(keyspace));
@@ -195,9 +187,9 @@ public class McpResource {
   public Uni<ToolResponse> processCollectionCommand(
       String keyspace, String collection, CollectionCommand command) {
     return processCommand(
+        keyspace,
         () -> {
           var requestContext = createRequestContext();
-          requireAuthorizationDetails(requestContext, command, keyspace);
           var unscopedSchemaIdentifier =
               new UnscopedSchemaObjectIdentifier.DefaultKeyspaceScopedName(
                   cqlIdentifierFromUserInput(keyspace), cqlIdentifierFromUserInput(collection));
@@ -261,15 +253,22 @@ public class McpResource {
    */
   public Uni<ToolResponse> processCommand(
       Supplier<Uni<CommandContext<?>>> contextSupplier, Command command) {
+    return processCommand(targetKeyspace(command), contextSupplier, command);
+  }
+
+  public Uni<ToolResponse> processCommand(
+      String keyspace, Supplier<Uni<CommandContext<?>>> contextSupplier, Command command) {
     return Uni.createFrom()
         .deferred(
             () -> {
+              RoutingContext routingContext = null;
               Uni<CommandContext<?>> contextUni;
               try {
-                var routingContext = routingContextProvider.get();
+                routingContext = routingContextProvider.get();
                 // Mutiny captures context when callbacks are assembled.
                 McpRequestLogging.activate(routingContext);
-                requireOAuthScope(routingContext, command);
+                requireOAuthScope(routingContext, McpOAuthScope.requiredFor(command.commandName()));
+                requireAuthorizationDetails(routingContext, command, keyspace);
                 var violations = validator.validate(command);
                 if (!violations.isEmpty()) {
                   throw new ConstraintViolationException(violations);
@@ -278,6 +277,7 @@ public class McpResource {
               } catch (Exception failure) {
                 contextUni = Uni.createFrom().failure(failure);
               }
+              RoutingContext capturedContext = routingContext;
               return contextUni
                   .onItemOrFailure()
                   .transformToUni(
@@ -286,40 +286,51 @@ public class McpResource {
                               // Command metrics read the clauses again and can rethrow an API
                               // error after the processor has handled it. HTTP maps it here too.
                               ? executeCommand(context, command)
+                                  .map(result -> filterKeyspacesResult(context, command, result))
                                   .onFailure(APIException.class)
                                   .recoverWithUni(this::handleSetupFailure)
                               : handleSetupFailure(failure))
-                  .map(this::toToolResponse)
+                  .map(result -> toToolResponse(capturedContext, result))
                   .invoke(result -> McpRequestLogging.commandCompleted(command, result))
                   .onFailure()
                   .invoke(failure -> McpRequestLogging.commandFailed(command));
             });
   }
 
-  private ToolResponse toToolResponse(CommandResult result) {
+  void requireOAuthScopeForTool(String toolName) {
+    if (!oauthMetadata.bearerEnabled()) {
+      return;
+    }
+    McpOAuthScope.requiredForTool(toolName)
+        .ifPresent(scope -> requireOAuthScope(routingContextProvider.get(), scope));
+  }
+
+  private ToolResponse toToolResponse(RoutingContext routingContext, CommandResult result) {
     if (oauthMetadata.bearerEnabled()
         && result.errors().stream()
             .anyMatch(
                 error ->
-                    APISecurityException.Code.UNAUTHORIZED_ACCESS
+                    APISecurityException.Code.UNAUTHENTICATED_REQUEST
                         .name()
                         .equals(error.errorCode()))) {
-      // The token already has the required scope. Only database permissions can grant this action.
-      var context = routingContextProvider.get();
+      // A token revoked or expired at the database must trigger OAuth refresh via HTTP 401.
+      var context = routingContext != null ? routingContext : routingContextProvider.get();
       context
           .response()
-          .setStatusCode(Response.Status.FORBIDDEN.getStatusCode())
+          .setStatusCode(Response.Status.UNAUTHORIZED.getStatusCode())
           .putHeader(
               HttpHeaders.WWW_AUTHENTICATE, oauthMetadata.challenge(context).orElse("Bearer"));
+      throw new McpException(
+          "Authentication token is no longer accepted by the database",
+          JsonRpcErrorCodes.SECURITY_ERROR);
     }
     return result.toToolResponse();
   }
 
-  private void requireOAuthScope(RoutingContext context, Command command) {
+  private void requireOAuthScope(RoutingContext context, McpOAuthScope requiredScope) {
     if (!oauthMetadata.bearerEnabled()) {
       return;
     }
-    var requiredScope = McpOAuthScope.requiredFor(command.commandName());
     // shortcut: Okta puts scopes in an scp array unless it is set up to add a scope claim; remove
     // the fallback once the token issuer is confirmed to send scope.
     if (securityIdentityProvider.get().getPrincipal() instanceof JsonWebToken jwt
@@ -334,36 +345,78 @@ public class McpResource {
         .putHeader(
             HttpHeaders.WWW_AUTHENTICATE,
             oauthMetadata.insufficientScopeChallenge(context, requiredScope.value()));
-    throw new McpException("Insufficient OAuth scope", JsonRpcErrorCodes.SECURITY_ERROR);
+    throw new McpException(
+        "Insufficient OAuth scope: requires " + requiredScope.value(),
+        JsonRpcErrorCodes.SECURITY_ERROR);
   }
 
   /**
    * Apply the limits in the token's {@code astra_auth_details} claim. This runs after the scope
-   * check, once the request's database and keyspace are known, so the claim can only narrow what
-   * the scope grants.
+   * check and before bean validation, so the claim can only narrow what the scope grants. Denials
+   * return a completed tool error over HTTP 200 because OAuth step-up cannot grant access.
    *
    * @param keyspace The keyspace the command acts on, or null when it acts on none
    */
   private void requireAuthorizationDetails(
-      RequestContext requestContext, Command command, String keyspace) {
+      RoutingContext routingContext, Command command, String keyspace) {
     if (!oauthMetadata.bearerEnabled()) {
       return;
     }
-    if (securityIdentityProvider.get().getPrincipal() instanceof JsonWebToken jwt
-        && McpOAuthScope.requiredFor(command.commandName())
-            .isAllowedBy(
-                jwt.getClaim("astra_auth_details"), requestContext.tenant().toString(), keyspace)) {
-      return;
+    var databaseId = tenantResolver.get().resolve(routingContext, null).toString();
+    var requiredScope = McpOAuthScope.requiredFor(command.commandName());
+    if (!(securityIdentityProvider.get().getPrincipal() instanceof JsonWebToken jwt)) {
+      throw APISecurityException.Code.TOKEN_AUTHORIZATION_DETAILS_DENIED.get(
+          "reason", "no JWT principal is present");
     }
+    requiredScope
+        .denialReason(jwt.getClaim("astra_auth_details"), databaseId, keyspace)
+        .ifPresent(
+            reason -> {
+              throw APISecurityException.Code.TOKEN_AUTHORIZATION_DETAILS_DENIED.get(
+                  "reason", reason);
+            });
+  }
 
-    // No scope would change the answer, so the challenge names none.
-    var context = routingContextProvider.get();
-    context
-        .response()
-        .setStatusCode(Response.Status.FORBIDDEN.getStatusCode())
-        .putHeader(HttpHeaders.WWW_AUTHENTICATE, oauthMetadata.challenge(context).orElse("Bearer"));
-    throw new McpException(
-        "Token authorization details do not allow this request", JsonRpcErrorCodes.SECURITY_ERROR);
+  private CommandResult filterKeyspacesResult(
+      CommandContext<?> context, Command command, CommandResult result) {
+    if (!oauthMetadata.bearerEnabled()
+        || !(command instanceof FindKeyspacesCommand || command instanceof FindNamespacesCommand)
+        || !(securityIdentityProvider.get().getPrincipal() instanceof JsonWebToken jwt)) {
+      return result;
+    }
+    var allowed =
+        McpOAuthScope.READ.allowedKeyspaces(
+            jwt.getClaim("astra_auth_details"), context.requestContext().tenant().toString());
+    if (allowed.isEmpty()) {
+      return result;
+    }
+    Set<String> permitted = allowed.get();
+    CommandStatus key =
+        result.status().containsKey(CommandStatus.EXISTING_KEYSPACES)
+            ? CommandStatus.EXISTING_KEYSPACES
+            : CommandStatus.EXISTING_NAMESPACES;
+    if (!(result.status().get(key) instanceof List<?> listed)) {
+      return result;
+    }
+    List<String> filtered =
+        listed.stream()
+            .filter(String.class::isInstance)
+            .map(String.class::cast)
+            .filter(permitted::contains)
+            .toList();
+    var updatedStatus = new HashMap<>(result.status());
+    updatedStatus.put(key, filtered);
+    return new CommandResult(result.data(), updatedStatus, result.errors());
+  }
+
+  private static String targetKeyspace(Command command) {
+    return switch (command) {
+      case CreateKeyspaceCommand create -> create.name();
+      case CreateNamespaceCommand create -> create.name();
+      case DropKeyspaceCommand drop -> drop.name();
+      case DropNamespaceCommand drop -> drop.name();
+      default -> null;
+    };
   }
 
   private Uni<CommandResult> executeCommand(CommandContext<?> context, Command command) {

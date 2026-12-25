@@ -18,6 +18,7 @@ public class APISecurityException extends RequestException {
 
   public enum Code implements ErrorCode<APISecurityException> {
     MISSING_AUTHENTICATION_TOKEN,
+    TOKEN_AUTHORIZATION_DETAILS_DENIED,
     UNAUTHENTICATED_REQUEST,
     UNAUTHORIZED_ACCESS;
 

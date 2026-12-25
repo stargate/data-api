@@ -51,6 +51,12 @@ class McpToolAnnotationsTest {
   }
 
   @Test
+  void everyRegisteredToolHasAnOAuthScope() {
+    assertThat(tools.keySet())
+        .allSatisfy(name -> assertThat(McpOAuthScope.requiredForTool(name)).as(name).isPresent());
+  }
+
+  @Test
   void toolsThatAcceptATableSaySo() {
     var shared =
         tools.values().stream()

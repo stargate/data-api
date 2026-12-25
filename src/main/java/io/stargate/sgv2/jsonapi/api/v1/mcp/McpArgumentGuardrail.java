@@ -12,6 +12,7 @@ import io.stargate.sgv2.jsonapi.exception.RequestException;
 import io.stargate.sgv2.jsonapi.exception.mappers.FrameworkExceptionMapper;
 import io.vertx.core.json.Json;
 import io.vertx.core.json.JsonObject;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -26,13 +27,19 @@ import java.util.stream.Collectors;
 @Singleton
 public class McpArgumentGuardrail implements ToolInputGuardrail {
   private final ObjectMapper objectMapper;
+  private final McpResource mcpResource;
 
-  public McpArgumentGuardrail(ObjectMapper objectMapper) {
+  @Inject
+  public McpArgumentGuardrail(ObjectMapper objectMapper, McpResource mcpResource) {
     this.objectMapper = objectMapper;
+    this.mcpResource = mcpResource;
   }
 
   @Override
   public void apply(ToolInputContext context) {
+    // Enforce OAuth scope before inspecting arguments so unauthorized tokens receive 403
+    // insufficient_scope rather than argument schema errors.
+    mcpResource.requireOAuthScopeForTool(context.getTool().name());
     var known =
         context.getTool().arguments().stream()
             .collect(Collectors.toMap(ToolArgument::name, ToolArgument::type));

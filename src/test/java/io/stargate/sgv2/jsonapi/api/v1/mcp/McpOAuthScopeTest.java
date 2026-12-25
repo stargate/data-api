@@ -147,6 +147,88 @@ class McpOAuthScopeTest {
         .isFalse();
   }
 
+  @Test
+  void denialReasonNamesTheFailingDimensionWithoutLeakingPermittedKeyspaces() {
+    var claim =
+        details(
+            """
+            [{"type": "astra_database", "database_id": "db1",
+              "keyspaces": ["secret_ks"], "actions": ["read"]}]
+            """);
+
+    assertThat(McpOAuthScope.READ.denialReason(claim, "db2", "secret_ks"))
+        .isPresent()
+        .get()
+        .asString()
+        .contains("database_id 'db2'")
+        .doesNotContain("db1", "secret_ks");
+    assertThat(McpOAuthScope.READ.denialReason(claim, "db1", "other_ks"))
+        .isPresent()
+        .get()
+        .asString()
+        .contains("keyspace 'other_ks'")
+        .doesNotContain("secret_ks");
+    assertThat(McpOAuthScope.WRITE.denialReason(claim, "db1", "secret_ks"))
+        .isPresent()
+        .get()
+        .asString()
+        .contains("action 'write'");
+    assertThat(McpOAuthScope.WRITE.denialReason(claim, "db1", null))
+        .isPresent()
+        .get()
+        .asString()
+        .contains("action 'write'");
+    assertThat(McpOAuthScope.READ.denialReason(details("[{\"type\": \"other\"}]"), "db1", "ks1"))
+        .isPresent()
+        .get()
+        .asString()
+        .contains("no astra_database entry");
+  }
+
+  @Test
+  void allowedKeyspacesReturnsRestrictedUnionOrEmptyWhenUnrestricted() {
+    assertThat(McpOAuthScope.READ.allowedKeyspaces(null, "db1")).isEmpty();
+    assertThat(
+            McpOAuthScope.READ.allowedKeyspaces(
+                details("[{\"type\": \"astra_database\", \"actions\": [\"read\"]}]"), "db1"))
+        .isEmpty();
+
+    var restricted =
+        details(
+            """
+            [{"type": "astra_database", "database_id": "db1", "keyspaces": ["ks1"], "actions": ["read"]},
+             {"type": "astra_database", "database_id": "db1", "keyspaces": ["ks2"], "actions": ["write"]},
+             {"type": "astra_database", "database_id": "db1", "keyspaces": ["ks3"], "actions": ["admin"]},
+             {"type": "astra_database", "database_id": "db2", "keyspaces": ["ks4"], "actions": ["read"]}]
+            """);
+    assertThat(McpOAuthScope.READ.allowedKeyspaces(restricted, "db1"))
+        .isPresent()
+        .get()
+        .satisfies(allowed -> assertThat(allowed).containsExactlyInAnyOrder("ks1", "ks2"));
+
+    var mixedWithUnrestricted =
+        details(
+            """
+            [{"type": "astra_database", "database_id": "db1", "keyspaces": ["ks1"], "actions": ["read"]},
+             {"type": "astra_database", "database_id": "db1", "actions": ["write"]}]
+            """);
+    assertThat(McpOAuthScope.READ.allowedKeyspaces(mixedWithUnrestricted, "db1")).isEmpty();
+    assertThat(McpOAuthScope.READ.allowedKeyspaces("not-an-array", "db1"))
+        .isPresent()
+        .get()
+        .satisfies(allowed -> assertThat(allowed).isEmpty());
+  }
+
+  @Test
+  void requiredForToolMapsEveryMcpCommandName() {
+    assertThat(McpOAuthScope.requiredForTool("findOne")).contains(McpOAuthScope.READ);
+    assertThat(McpOAuthScope.requiredForTool("insertOne")).contains(McpOAuthScope.WRITE);
+    assertThat(McpOAuthScope.requiredForTool("createTable")).contains(McpOAuthScope.ADMIN);
+    assertThat(McpOAuthScope.requiredForTool("deleteCollection")).contains(McpOAuthScope.DROP);
+    assertThat(McpOAuthScope.requiredForTool("beginOfflineSession")).isEmpty();
+    assertThat(McpOAuthScope.requiredForTool("unknownTool")).isEmpty();
+  }
+
   private static JsonArray details(String json) {
     try (var reader = Json.createReader(new StringReader(json))) {
       return reader.readArray();

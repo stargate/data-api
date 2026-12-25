@@ -38,7 +38,7 @@ public class KeyspaceCommandTools {
 
     var command = new CreateCollectionCommand(collection, options);
     return mcpResource.processCommand(
-        () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
+        keyspace, () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
   }
 
   @Tool(
@@ -55,7 +55,7 @@ public class KeyspaceCommandTools {
 
     var command = new DeleteCollectionCommand(collection);
     return mcpResource.processCommand(
-        () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
+        keyspace, () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
   }
 
   @Tool(
@@ -73,7 +73,7 @@ public class KeyspaceCommandTools {
 
     var command = new FindCollectionsCommand(options);
     return mcpResource.processCommand(
-        () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
+        keyspace, () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
   }
 
   /**
@@ -96,7 +96,7 @@ public class KeyspaceCommandTools {
 
     var command = new AlterTypeCommand(name, rename, add);
     return mcpResource.processCommand(
-        () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
+        keyspace, () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
   }
 
   @Tool(
@@ -116,7 +116,7 @@ public class KeyspaceCommandTools {
 
     var command = new CreateTableCommand(table, definition, options);
     return mcpResource.processCommand(
-        () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
+        keyspace, () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
   }
 
   @Tool(
@@ -136,7 +136,7 @@ public class KeyspaceCommandTools {
 
     var command = new CreateTypeCommand(name, definition, options);
     return mcpResource.processCommand(
-        () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
+        keyspace, () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
   }
 
   @Tool(
@@ -155,7 +155,7 @@ public class KeyspaceCommandTools {
 
     var command = new DropIndexCommand(name, options);
     return mcpResource.processCommand(
-        () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
+        keyspace, () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
   }
 
   @Tool(
@@ -174,7 +174,7 @@ public class KeyspaceCommandTools {
 
     var command = new DropTableCommand(table, options);
     return mcpResource.processCommand(
-        () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
+        keyspace, () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
   }
 
   @Tool(
@@ -193,7 +193,7 @@ public class KeyspaceCommandTools {
 
     var command = new DropTypeCommand(name, options);
     return mcpResource.processCommand(
-        () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
+        keyspace, () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
   }
 
   @Tool(
@@ -211,7 +211,7 @@ public class KeyspaceCommandTools {
 
     var command = new ListTablesCommand(options);
     return mcpResource.processCommand(
-        () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
+        keyspace, () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
   }
 
   @Tool(
@@ -229,6 +229,6 @@ public class KeyspaceCommandTools {
 
     var command = new ListTypesCommand(options);
     return mcpResource.processCommand(
-        () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
+        keyspace, () -> mcpResource.buildKeyspaceContext(keyspace, command), command);
   }
 }
