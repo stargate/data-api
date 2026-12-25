@@ -107,7 +107,7 @@ Follow [MCP logging](../CONFIGURATION.md#mcp-logging) for request correlation, r
 
 ## Agent memory
 
-The Data API can also serve long-term memory for agents. Memory is a separate MCP server at `/v1/mcp/memory` with only five tools. The 35 data tools stay on `/v1/mcp`. Add the memory endpoint to an MCP client as its own server. It uses the same authentication as `/v1/mcp`: the `Token` header, or `Authorization: Bearer` in OAuth mode. Like the default endpoint, its path follows the HTTP root, so a configured root such as `/service` gives `/service/v1/mcp/memory`.
+The Data API can also serve long-term memory for agents. Memory is a separate MCP server at `/v1/mcp/memory` with only five tools. The 35 data tools stay on `/v1/mcp`. Add the memory endpoint to an MCP client as its own server. It uses the same authentication as `/v1/mcp`: the `Token` header, or `Authorization: Bearer` in OAuth mode. It also accepts the same protocol versions. Like the default endpoint, its path follows the HTTP root, so a configured root such as `/service` gives `/service/v1/mcp/memory`.
 
 ### Enable it
 

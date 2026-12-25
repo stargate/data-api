@@ -1,5 +1,6 @@
 package io.stargate.sgv2.jsonapi.api.v1.mcp.memory;
 
+import static io.restassured.RestAssured.given;
 import static io.stargate.sgv2.jsonapi.service.embedding.operation.test.CustomITEmbeddingProvider.SAMPLE_VECTORIZE_CONTENTS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -9,6 +10,7 @@ import io.quarkus.test.junit.QuarkusIntegrationTest;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandName;
 import io.stargate.sgv2.jsonapi.testresource.DseTestResource;
 import io.vertx.core.json.JsonArray;
+import io.vertx.core.json.JsonObject;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -22,6 +24,8 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Integration tests for the agent-memory tools served at {@code /v1/mcp/memory}. The embedding
@@ -111,6 +115,30 @@ class McpMemoryToolsIntegrationTest extends McpMemoryTestSupport {
               assertThat(names).contains("find", "createKeyspace");
             })
         .thenAssertResults();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"2025-06-18", "2025-11-25"})
+  void olderClientCanCallAToolWithoutAKnownSession(String version) {
+    store(sharedKeyspace, "older-" + version, content(0));
+    var request =
+        given()
+            .contentType("application/json")
+            .accept("application/json, text/event-stream")
+            .header("MCP-Protocol-Version", version)
+            .header("Mcp-Session-Id", "session-from-another-instance");
+    authHeaders().forEach(header -> request.header(header.getKey(), header.getValue()));
+    var arguments = args("keyspace", sharedKeyspace, "namespace", "older-" + version);
+    var params = args("name", "list_memories", "arguments", arguments);
+
+    var response =
+        request
+            .body(args("jsonrpc", "2.0", "id", 1, "method", "tools/call", "params", params))
+            .post(MEMORY_PATH);
+
+    assertThat(response.statusCode()).as(response.asString()).isEqualTo(200);
+    var result = new JsonObject(response.asString()).getJsonObject("result");
+    assertThat(result.getJsonObject("structuredContent").getJsonArray("memories")).hasSize(1);
   }
 
   @Test

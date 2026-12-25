@@ -280,9 +280,12 @@ quarkus:
       memory:
         http:
           root-path: /v1/mcp/memory
+          streamable:
+            auto-init: true
           dns-rebinding-check:
             enabled: false
-        supported-protocol-versions: "2026-07-28"
+        supported-protocol-versions: "2026-07-28,2025-11-25,2025-06-18"
+        connection-idle-timeout: 1m
         server-info:
           instructions: >-
             Long-term memory for agents, stored in this database. Search before storing so you

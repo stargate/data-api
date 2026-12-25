@@ -6,6 +6,8 @@ import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
+import java.util.List;
+import java.util.Optional;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
@@ -18,12 +20,15 @@ public class McpLegacyTransportFilter {
   // After authorization, so a caller without credentials still gets the usual 401.
   static final int PRIORITY = SecurityHandlerPriorities.AUTHORIZATION - 50;
 
-  private final McpEndpointConfigSourceFactory.TransportPaths transportPaths;
+  private final List<McpEndpointConfigSourceFactory.TransportPaths> transportPaths;
 
   @Inject
   public McpLegacyTransportFilter(
-      @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath) {
-    this.transportPaths = McpEndpointConfigSourceFactory.transportPaths(endpointPath);
+      @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath,
+      @ConfigProperty(name = McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
+          Optional<String> memoryEndpointPath) {
+    this.transportPaths =
+        McpEndpointConfigSourceFactory.allTransportPaths(endpointPath, memoryEndpointPath);
   }
 
   void register(@Observes Filters filters) {
@@ -32,11 +37,16 @@ public class McpLegacyTransportFilter {
 
   void filter(RoutingContext context) {
     String path = context.normalizedPath();
-    String endpoint = transportPaths.endpoint();
-    if (transportPaths.matches(path) && !path.equals(endpoint) && !path.equals(endpoint + "/")) {
+    if (transportPaths.stream().anyMatch(paths -> isLegacyRoute(paths, path))) {
       context.response().setStatusCode(404).end();
       return;
     }
     context.next();
+  }
+
+  private static boolean isLegacyRoute(
+      McpEndpointConfigSourceFactory.TransportPaths paths, String path) {
+    String endpoint = paths.endpoint();
+    return paths.matches(path) && !path.equals(endpoint) && !path.equals(endpoint + "/");
   }
 }
