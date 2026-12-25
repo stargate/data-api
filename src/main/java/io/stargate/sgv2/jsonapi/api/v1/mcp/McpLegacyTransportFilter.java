@@ -6,8 +6,8 @@ import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
@@ -25,10 +25,12 @@ public class McpLegacyTransportFilter {
   @Inject
   public McpLegacyTransportFilter(
       @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath,
-      @ConfigProperty(name = McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
-          Optional<String> memoryEndpointPath) {
-    this.transportPaths =
-        McpEndpointConfigSourceFactory.allTransportPaths(endpointPath, memoryEndpointPath);
+      McpMemoryEndpoints memoryEndpoints) {
+    // McpFrameworkGate answers the endpoints of frameworks that are not turned on.
+    var paths = new ArrayList<McpEndpointConfigSourceFactory.TransportPaths>();
+    paths.add(McpEndpointConfigSourceFactory.transportPaths(endpointPath));
+    paths.addAll(memoryEndpoints.enabledTransportPaths());
+    this.transportPaths = List.copyOf(paths);
   }
 
   void register(@Observes Filters filters) {

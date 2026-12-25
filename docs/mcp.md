@@ -240,7 +240,7 @@ Each framework writes to its own keyspace, in a table named `memories`:
 | Supermemory | `/v1/mcp/common/supermemory` | `mcp_supermemory` |
 | Mnemoverse | `/v1/mcp/common/mnemoverse` | `mcp_mnemoverse` |
 
-Memories are not shared between frameworks, and not with `/v1/mcp/memory`. Each endpoint only sees its own keyspace, and these endpoints ignore a `keyspace` the client might send.
+Each endpoint accepts the same MCP protocol versions as `/v1/mcp`. Memories are not shared between frameworks, and not with `/v1/mcp/memory`. Each endpoint only sees its own keyspace, and these endpoints ignore a `keyspace` the client might send.
 
 Only the first write creates anything. Reads, lists and deletes never create a keyspace or a table. Before the first write they return no memories.
 

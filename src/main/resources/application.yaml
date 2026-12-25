@@ -306,9 +306,12 @@ quarkus:
       supermemory:
         http:
           root-path: /v1/mcp/common/supermemory
+          streamable:
+            auto-init: true
           dns-rebinding-check:
             enabled: false
-        supported-protocol-versions: "2026-07-28"
+        supported-protocol-versions: "2026-07-28,2025-11-25,2025-06-18"
+        connection-idle-timeout: 1m
         server-info:
           instructions: >-
             Supermemory-compatible memory tools backed by this database. Memories live in its
@@ -328,9 +331,12 @@ quarkus:
       mnemoverse:
         http:
           root-path: /v1/mcp/common/mnemoverse
+          streamable:
+            auto-init: true
           dns-rebinding-check:
             enabled: false
-        supported-protocol-versions: "2026-07-28"
+        supported-protocol-versions: "2026-07-28,2025-11-25,2025-06-18"
+        connection-idle-timeout: 1m
         server-info:
           instructions: >-
             Mnemoverse-compatible memory tools backed by this database. Memories live in its
@@ -350,9 +356,12 @@ quarkus:
       mem0:
         http:
           root-path: /v1/mcp/common/mem0
+          streamable:
+            auto-init: true
           dns-rebinding-check:
             enabled: false
-        supported-protocol-versions: "2026-07-28"
+        supported-protocol-versions: "2026-07-28,2025-11-25,2025-06-18"
+        connection-idle-timeout: 1m
         server-info:
           instructions: >-
             Mem0-compatible memory tools backed by this database. Memories live in its mcp_mem0
