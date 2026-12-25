@@ -134,7 +134,7 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
   }
 
   @Test
-  void databaseDenialDuringSchemaLookupReturnsForbidden() {
+  void databaseDenialDuringSchemaLookupReturnsToolError() {
     var cache = mock(SchemaObjectCache.class);
     when(cache.getDatabase(any(), any(), any()))
         .thenReturn(Uni.createFrom().failure(databaseDenial()));
@@ -147,7 +147,7 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
   }
 
   @Test
-  void databaseDenialDuringExecutionReturnsForbidden() {
+  void databaseDenialDuringExecutionReturnsToolError() {
     var denied =
         CommandResult.statusOnlyBuilder(RequestTracing.NO_OP)
             .addThrowable(databaseDenial())
@@ -155,6 +155,39 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
     when(commandProcessor.processCommand(any(), any()))
         .thenReturn(Uni.createFrom().item(denied).emitOn(ForkJoinPool.commonPool()));
     assertDatabaseDenial();
+  }
+
+  @Test
+  void unauthenticatedDatabaseErrorDuringExecutionReturnsHttp401Challenge() {
+    var unauthenticated =
+        CommandResult.statusOnlyBuilder(RequestTracing.NO_OP)
+            .addThrowable(APISecurityException.Code.UNAUTHENTICATED_REQUEST.get())
+            .build();
+    when(commandProcessor.processCommand(any(), any()))
+        .thenReturn(Uni.createFrom().item(unauthenticated).emitOn(ForkJoinPool.commonPool()));
+
+    var response =
+        providerRequest(1).header("Authorization", "Bearer " + firstToken()).post(mcpPath());
+    assertChallenge(response);
+    assertThat(response.jsonPath().getInt("error.code"))
+        .isEqualTo(JsonRpcErrorCodes.SECURITY_ERROR);
+  }
+
+  @Test
+  void unauthenticatedDatabaseErrorDuringSchemaLookupReturnsHttp401Challenge() {
+    var cache = mock(SchemaObjectCache.class);
+    when(cache.getDatabase(any(), any(), any()))
+        .thenReturn(
+            Uni.createFrom().failure(APISecurityException.Code.UNAUTHENTICATED_REQUEST.get()));
+
+    var supplier = mock(SchemaObjectCacheSupplier.class);
+    when(supplier.get()).thenReturn(cache);
+    QuarkusMock.installMockForType(supplier, SchemaObjectCacheSupplier.class);
+
+    var response =
+        providerRequest(1).header("Authorization", "Bearer " + firstToken()).post(mcpPath());
+    assertChallenge(response);
+    verifyNoInteractions(commandProcessor);
   }
 
   private APISecurityException databaseDenial() {
@@ -168,9 +201,8 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
   }
 
   private void assertDatabaseDenial(Response response) {
-    assertThat(response.statusCode()).as(response.asString()).isEqualTo(403);
-    assertThat(response.header("WWW-Authenticate"))
-        .isEqualTo("Bearer resource_metadata=\"" + expectedMetadataUrl() + "\"");
+    assertThat(response.statusCode()).as(response.asString()).isEqualTo(200);
+    assertThat(response.header("WWW-Authenticate")).isNull();
     assertThat(response.jsonPath().getBoolean("result.isError")).isTrue();
     assertThat(
             response.jsonPath().getList("result.structuredContent.errors.errorCode", String.class))
@@ -250,10 +282,12 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
         tokenWithDetails(
             "astra:db:read", Map.of("type", "astra_database", "keyspaces", List.of("ks1")));
 
-    assertBlockedByAuthorizationDetails(
-        toolRequest("findCollections", Map.of("keyspace", "ks2"))
-            .header("Authorization", "Bearer " + jwt)
-            .post(mcpPath()));
+    var message =
+        assertBlockedByAuthorizationDetails(
+            toolRequest("findCollections", Map.of("keyspace", "ks2"))
+                .header("Authorization", "Bearer " + jwt)
+                .post(mcpPath()));
+    assertThat(message).contains("keyspace 'ks2'").doesNotContain("ks1");
   }
 
   @Test
@@ -263,12 +297,14 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
             "astra:db:write", Map.of("type", "astra_database", "keyspaces", List.of("ks1")));
 
     // The collection has the listed keyspace's name, so the check must read the keyspace argument.
-    assertBlockedByAuthorizationDetails(
-        toolRequest(
-                "insertOne",
-                Map.of("keyspace", "ks2", "collection", "ks1", "document", Map.of("x", 1)))
-            .header("Authorization", "Bearer " + jwt)
-            .post(mcpPath()));
+    var message =
+        assertBlockedByAuthorizationDetails(
+            toolRequest(
+                    "insertOne",
+                    Map.of("keyspace", "ks2", "collection", "ks1", "document", Map.of("x", 1)))
+                .header("Authorization", "Bearer " + jwt)
+                .post(mcpPath()));
+    assertThat(message).contains("keyspace 'ks2'").doesNotContain("ks1");
   }
 
   @ParameterizedTest
@@ -278,10 +314,12 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
     String jwt =
         tokenWithDetails(scope, Map.of("type", "astra_database", "keyspaces", List.of("ks1")));
 
-    assertBlockedByAuthorizationDetails(
-        toolRequest(tool, Map.of("name", "ks2"))
-            .header("Authorization", "Bearer " + jwt)
-            .post(mcpPath()));
+    var message =
+        assertBlockedByAuthorizationDetails(
+            toolRequest(tool, Map.of("name", "ks2"))
+                .header("Authorization", "Bearer " + jwt)
+                .post(mcpPath()));
+    assertThat(message).contains("keyspace 'ks2'").doesNotContain("ks1");
   }
 
   @Test
@@ -290,12 +328,14 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
         tokenWithDetails(
             "astra:db:write", Map.of("type", "astra_database", "actions", List.of("read")));
 
-    assertBlockedByAuthorizationDetails(
-        toolRequest(
-                "insertOne",
-                Map.of("keyspace", "ks1", "collection", "items", "document", Map.of("x", 1)))
-            .header("Authorization", "Bearer " + jwt)
-            .post(mcpPath()));
+    var message =
+        assertBlockedByAuthorizationDetails(
+            toolRequest(
+                    "insertOne",
+                    Map.of("keyspace", "ks1", "collection", "items", "document", Map.of("x", 1)))
+                .header("Authorization", "Bearer " + jwt)
+                .post(mcpPath()));
+    assertThat(message).contains("action 'write'");
   }
 
   @Test
@@ -304,8 +344,10 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
         tokenWithDetails(
             "astra:db:read", Map.of("type", "astra_database", "database_id", "another-database"));
 
-    assertBlockedByAuthorizationDetails(
-        providerRequest(1).header("Authorization", "Bearer " + jwt).post(mcpPath()));
+    var message =
+        assertBlockedByAuthorizationDetails(
+            providerRequest(1).header("Authorization", "Bearer " + jwt).post(mcpPath()));
+    assertThat(message).contains("database_id").doesNotContain("another-database");
   }
 
   @Test
@@ -314,6 +356,154 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
 
     assertBlockedByAuthorizationDetails(
         providerRequest(1).header("Authorization", "Bearer " + jwt).post(mcpPath()));
+  }
+
+  @Test
+  void scopeCheckRunsBeforeArgumentGuardrail() {
+    String jwt =
+        tokenWithScope(FIRST_SUBJECT, FIRST_ORG, "read-role", "astra:db:read", expectedResource());
+    var response =
+        toolRequest("deleteCollection", Map.of("keyspace", "ks1", "bogus", 1))
+            .header("Authorization", "Bearer " + jwt)
+            .post(mcpPath());
+
+    assertInsufficientScope(response, "astra:db:drop");
+    verifyNoInteractions(commandProcessor);
+  }
+
+  @Test
+  void authorizationDetailsCheckRunsBeforeBeanValidation() {
+    String jwt =
+        tokenWithDetails(
+            "astra:db:write",
+            Map.of(
+                "type",
+                "astra_database",
+                "keyspaces",
+                List.of("ks1"),
+                "actions",
+                List.of("write")));
+    var response =
+        toolRequest(
+                "insertMany",
+                Map.of("keyspace", "ks2", "collection", "items", "documents", List.of()))
+            .header("Authorization", "Bearer " + jwt)
+            .post(mcpPath());
+
+    var message = assertBlockedByAuthorizationDetails(response);
+    assertThat(message).contains("keyspace 'ks2'").doesNotContain("ks1");
+  }
+
+  @Test
+  void findKeyspacesFiltersKeyspacesByAuthorizationDetails() {
+    when(commandProcessor.processCommand(any(), any()))
+        .thenAnswer(
+            invocation -> {
+              CommandContext<?> context = invocation.getArgument(0);
+              return Uni.createFrom()
+                  .item(
+                      CommandResult.statusOnlyBuilder(context.requestTracing())
+                          .addStatus(CommandStatus.EXISTING_KEYSPACES, List.of("ks1", "ks2", "ks3"))
+                          .build());
+            });
+    String restrictedJwt =
+        tokenWithClaim(
+            "astra:db:read",
+            "astra_auth_details",
+            List.of(
+                Map.of(
+                    "type",
+                    "astra_database",
+                    "keyspaces",
+                    List.of("ks1"),
+                    "actions",
+                    List.of("read")),
+                Map.of(
+                    "type",
+                    "astra_database",
+                    "keyspaces",
+                    List.of("ks3"),
+                    "actions",
+                    List.of("write")),
+                Map.of(
+                    "type",
+                    "astra_database",
+                    "keyspaces",
+                    List.of("ks2"),
+                    "actions",
+                    List.of("admin"))),
+            expectedResource());
+
+    var filtered =
+        toolRequest("findKeyspaces", Map.of())
+            .header("Authorization", "Bearer " + restrictedJwt)
+            .post(mcpPath());
+    assertResponseComplete(filtered, 1);
+    assertThat(
+            filtered.jsonPath().getList("result.structuredContent.status.keyspaces", String.class))
+        .containsExactly("ks1", "ks3");
+
+    String unrestrictedJwt =
+        tokenWithDetails(
+            "astra:db:read", Map.of("type", "astra_database", "actions", List.of("read")));
+    var unfiltered =
+        toolRequest("findKeyspaces", Map.of())
+            .header("Authorization", "Bearer " + unrestrictedJwt)
+            .post(mcpPath());
+    assertResponseComplete(unfiltered, 1);
+    assertThat(
+            unfiltered
+                .jsonPath()
+                .getList("result.structuredContent.status.keyspaces", String.class))
+        .containsExactly("ks1", "ks2", "ks3");
+  }
+
+  @Test
+  void toolsListHidesToolsDisallowedByAuthorizationDetailsActions() {
+    String readOnlyDetails =
+        tokenWithDetails(
+            "astra:db:read", Map.of("type", "astra_database", "actions", List.of("read")));
+    var readResponse =
+        catalogRequest(1).header("Authorization", "Bearer " + readOnlyDetails).post(mcpPath());
+    assertResponseComplete(readResponse, 1);
+    assertThat(readResponse.jsonPath().getList("result.tools.name", String.class))
+        .containsExactlyInAnyOrder(
+            "countDocuments",
+            "estimatedDocumentCount",
+            "find",
+            "findAndRerank",
+            "findCollections",
+            "findEmbeddingProviders",
+            "findKeyspaces",
+            "findOne",
+            "findRerankingProviders",
+            "listIndexes",
+            "listTables",
+            "listTypes");
+
+    String writeOnlyDetails =
+        tokenWithDetails(
+            "astra:db:write", Map.of("type", "astra_database", "actions", List.of("write")));
+    var writeResponse =
+        catalogRequest(2).header("Authorization", "Bearer " + writeOnlyDetails).post(mcpPath());
+    assertResponseComplete(writeResponse, 2);
+    assertThat(writeResponse.jsonPath().getList("result.tools.name", String.class))
+        .contains("findOne", "insertOne", "deleteMany")
+        .doesNotContain("createCollection", "dropTable", "deleteCollection");
+
+    String otherDbDetails =
+        tokenWithDetails(
+            "astra:db:read", Map.of("type", "astra_database", "database_id", "another-database"));
+    var otherDbResponse =
+        catalogRequest(3).header("Authorization", "Bearer " + otherDbDetails).post(mcpPath());
+    assertResponseComplete(otherDbResponse, 3);
+    assertThat(otherDbResponse.jsonPath().getList("result.tools.name", String.class)).isEmpty();
+
+    // Without astra_auth_details, all tools stay visible so step-up OAuth can still request scopes.
+    var noDetailsResponse =
+        catalogRequest(4).header("Authorization", "Bearer " + firstToken()).post(mcpPath());
+    assertResponseComplete(noDetailsResponse, 4);
+    assertThat(noDetailsResponse.jsonPath().getList("result.tools.name", String.class)).hasSize(35);
   }
 
   @ParameterizedTest
@@ -519,17 +709,20 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
     return tokenWithClaim(scope, "astra_auth_details", List.of(entry), expectedResource());
   }
 
-  private void assertBlockedByAuthorizationDetails(Response response) {
-    assertThat(assertRpcError(response, 403, JsonRpcErrorCodes.SECURITY_ERROR).getString("message"))
-        .isEqualTo("Token authorization details do not allow this request");
-    assertThat(response.header("WWW-Authenticate"))
-        .isEqualTo("Bearer resource_metadata=\"" + expectedMetadataUrl() + "\"");
+  private String assertBlockedByAuthorizationDetails(Response response) {
+    assertThat(response.statusCode()).as(response.asString()).isEqualTo(200);
+    assertThat(response.header("WWW-Authenticate")).isNull();
+    assertThat(response.jsonPath().getBoolean("result.isError")).isTrue();
+    assertThat(
+            response.jsonPath().getList("result.structuredContent.errors.errorCode", String.class))
+        .containsExactly("TOKEN_AUTHORIZATION_DETAILS_DENIED");
     verifyNoInteractions(commandProcessor);
+    return response.jsonPath().getString("result.structuredContent.errors[0].message");
   }
 
   private void assertInsufficientScope(Response response, String requiredScope) {
     assertThat(assertRpcError(response, 403, JsonRpcErrorCodes.SECURITY_ERROR).getString("message"))
-        .isEqualTo("Insufficient OAuth scope");
+        .isEqualTo("Insufficient OAuth scope: requires " + requiredScope);
     assertThat(response.header("WWW-Authenticate"))
         .contains(
             "Bearer",

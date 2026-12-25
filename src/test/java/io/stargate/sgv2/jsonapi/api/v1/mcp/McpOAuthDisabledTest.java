@@ -83,6 +83,19 @@ class McpOAuthDisabledTest {
     assertResponseComplete(response, 1);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"", " "})
+  void blankLegacyTokenHeaderIsRejectedWhenOAuthIsDisabled(String blank) {
+    var response =
+        request("tools/list")
+            .header("Token", blank)
+            .body(rpcPayload(1, "tools/list", Map.of()))
+            .post("/v1/mcp");
+
+    assertThat(response.statusCode()).as(response.asString()).isEqualTo(401);
+    assertThat(response.asString()).contains("MISSING_AUTHENTICATION_TOKEN");
+  }
+
   public static class DisabledProfile extends McpOAuthTest.OAuthProfile {
     @Override
     public Map<String, String> getConfigOverrides() {

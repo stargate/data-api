@@ -369,6 +369,14 @@ request-errors:
       Resend the command using the correct authentication details.
 
   - scope: SECURITY
+    code: TOKEN_AUTHORIZATION_DETAILS_DENIED
+    title: Token authorization details deny request
+    body: |-
+      The token's authorization details do not allow this request: ${reason}.
+      
+      Obtain a token whose astra_auth_details claim covers the target database, keyspace, and action.
+
+  - scope: SECURITY
     http-status-override: 401
     code: UNAUTHORIZED_ACCESS
     title: Unauthorized access to the database

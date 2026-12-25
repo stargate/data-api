@@ -49,24 +49,85 @@ abstract class McpOAuthRoutingTestBase {
     assertThat(challenge.header("Access-Control-Allow-Origin")).isEqualTo(BROWSER_ORIGIN);
     assertThat(challenge.header("Access-Control-Expose-Headers")).contains("WWW-Authenticate");
 
-    var response = given().header("Origin", BROWSER_ORIGIN).get(METADATA_PATH);
-    assertThat(response.statusCode()).isEqualTo(200);
-    assertThat(response.header("Access-Control-Allow-Origin")).isEqualTo(BROWSER_ORIGIN);
-    assertThat(response.getHeaders().getValues("Vary")).contains("Origin");
-    var metadata = response.jsonPath();
+    for (String path : new String[] {primaryMetadataPath(), METADATA_PATH}) {
+      var preflight =
+          given()
+              .header("Origin", BROWSER_ORIGIN)
+              .header("Access-Control-Request-Method", "GET")
+              .header("Access-Control-Request-Headers", "mcp-protocol-version")
+              .options(path);
+      assertThat(preflight.statusCode()).as(path).isEqualTo(204);
+      assertThat(preflight.header("Access-Control-Allow-Origin"))
+          .as(path)
+          .isEqualTo(BROWSER_ORIGIN);
+      assertThat(preflight.header("Access-Control-Allow-Methods")).as(path).isEqualTo("GET");
+      assertThat(preflight.header("Access-Control-Allow-Headers"))
+          .as(path)
+          .isEqualTo("MCP-Protocol-Version");
+      assertThat(preflight.header("Access-Control-Max-Age")).as(path).isEqualTo("600");
+      assertThat(preflight.getHeaders().getValues("Vary")).as(path).contains("Origin");
 
-    assertThat(metadata.getString("resource")).isEqualTo(expectedResource());
-    assertThat(metadata.getList("authorization_servers", String.class))
-        .containsExactly(AUTH_SERVER);
-    assertThat(metadata.getList("bearer_methods_supported", String.class)).contains("header");
+      var response = given().header("Origin", BROWSER_ORIGIN).get(path);
+      assertThat(response.statusCode()).as(path).isEqualTo(200);
+      assertThat(response.header("Access-Control-Allow-Origin")).as(path).isEqualTo(BROWSER_ORIGIN);
+      assertThat(response.getHeaders().getValues("Vary")).as(path).contains("Origin");
+      var metadata = response.jsonPath();
+
+      assertThat(metadata.getString("resource")).as(path).isEqualTo(expectedResource());
+      assertThat(metadata.getList("authorization_servers", String.class))
+          .as(path)
+          .containsExactly(AUTH_SERVER);
+      assertThat(metadata.getList("bearer_methods_supported", String.class))
+          .as(path)
+          .contains("header");
+      assertThat(metadata.getList("scopes_supported", String.class))
+          .as(path)
+          .containsExactly("astra:db:read", "astra:db:write", "astra:db:admin", "astra:db:drop");
+    }
+
+    assertThat(given().get(METADATA_PATH + "/v1/other").statusCode()).isEqualTo(404);
+    assertThat(
+            given()
+                .header("Origin", BROWSER_ORIGIN)
+                .header("Access-Control-Request-Method", "GET")
+                .options(METADATA_PATH + "/v1/other")
+                .statusCode())
+        .isEqualTo(404);
   }
 
   @Test
   void publicMetadataDoesNotGrantBrowserAccessToOtherOrigins() {
-    var response = given().header("Origin", "https://other.example.test").get(METADATA_PATH);
+    var response =
+        given().header("Origin", "https://other.example.test").get(primaryMetadataPath());
     assertThat(response.statusCode()).isEqualTo(200);
     assertThat(response.header("Access-Control-Allow-Origin")).isNull();
     assertThat(response.getHeaders().getValues("Vary")).contains("Origin");
+
+    var preflight =
+        given()
+            .header("Origin", "https://other.example.test")
+            .header("Access-Control-Request-Method", "GET")
+            .options(primaryMetadataPath());
+    assertThat(preflight.statusCode()).isEqualTo(403);
+    assertThat(preflight.header("Access-Control-Allow-Origin")).isNull();
+    assertThat(preflight.getHeaders().getValues("Vary")).contains("Origin");
+  }
+
+  @Test
+  void oauthPreflightOmitsLegacyTokenHeaderAndIncludesSessionSupport() {
+    var response =
+        given()
+            .header("Origin", BROWSER_ORIGIN)
+            .header("Access-Control-Request-Method", "POST")
+            .header("Access-Control-Request-Headers", "authorization, mcp-session-id")
+            .options(mcpPath());
+    assertThat(response.statusCode()).isEqualTo(204);
+    assertThat(response.header("Access-Control-Allow-Origin")).isEqualTo(BROWSER_ORIGIN);
+    assertThat(response.header("Access-Control-Allow-Methods")).isEqualTo("POST, DELETE");
+    assertThat(response.header("Access-Control-Max-Age")).isEqualTo("600");
+    assertThat(response.header("Access-Control-Allow-Headers").split(",\\s*"))
+        .contains("Authorization", "Mcp-Session-Id", "x-embedding-api-key", "reranking-api-key")
+        .doesNotContain("Token");
   }
 
   @ParameterizedTest
@@ -189,7 +250,11 @@ abstract class McpOAuthRoutingTestBase {
   }
 
   String expectedMetadataUrl() {
-    return PUBLIC_BASE + METADATA_PATH;
+    return PUBLIC_BASE + primaryMetadataPath();
+  }
+
+  String primaryMetadataPath() {
+    return METADATA_PATH + "/v1/mcp";
   }
 
   String firstToken() {

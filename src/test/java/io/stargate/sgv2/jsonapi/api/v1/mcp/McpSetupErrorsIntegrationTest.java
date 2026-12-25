@@ -143,8 +143,9 @@ class McpSetupErrorsIntegrationTest extends McpIntegrationTestBase {
     assertThat(result.getBoolean("isError")).isFalse();
     var status = result.getJsonObject("_meta").getJsonObject("status");
     assertThat(status.getJsonObject("embeddingProviders")).isNotNull();
-    assertThat(result.getValue("structuredContent")).isNull();
-    assertThat(result.getJsonArray("content")).isEmpty();
+    assertThat(result.getJsonObject("structuredContent").getJsonObject("status")).isEqualTo(status);
+    assertThat(McpHttpTestSupport.assertResultReadable(result))
+        .isEqualTo(result.getJsonObject("structuredContent"));
   }
 
   private static void assertApplicationError(Response response, int id, ErrorCode<?> code) {
@@ -155,7 +156,7 @@ class McpSetupErrorsIntegrationTest extends McpIntegrationTestBase {
     assertThat(errors).hasSize(1);
     assertThat(errors.getJsonObject(0).getString("errorCode")).isEqualTo(code.name());
     assertThat(errors.getJsonObject(0).getString("message")).isNotBlank();
-    assertThat(result.getJsonArray("content")).isEmpty();
+    assertThat(McpHttpTestSupport.assertResultReadable(result)).isEqualTo(structured);
   }
 
   private static void assertProtocolError(Response response, Integer id, int errorCode) {

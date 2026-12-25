@@ -8,6 +8,7 @@ import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.FIRST_ORG;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.FIRST_SUBJECT;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.METADATA_PATH;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.PUBLIC_BASE;
+import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.tokenWithClaim;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.tokenWithScope;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -36,6 +37,7 @@ import io.stargate.sgv2.jsonapi.service.schema.SchemaObjectCacheSupplier;
 import io.stargate.sgv2.jsonapi.service.schema.SchemaObjectIdentifier;
 import io.stargate.sgv2.jsonapi.service.schema.tables.TableSchemaObject;
 import io.stargate.sgv2.jsonapi.testresource.NoGlobalResourcesTestProfile;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
@@ -71,11 +73,14 @@ class McpMemoryOAuthTest {
 
   @Test
   void theDefaultEndpointKeepsItsOwnMetadata() {
-    var metadata = given().get(METADATA_PATH);
-    assertThat(metadata.statusCode()).isEqualTo(200);
-    assertThat(metadata.jsonPath().getString("resource")).isEqualTo(PUBLIC_BASE + "/v1/mcp");
+    for (String path : new String[] {METADATA_PATH + "/v1/mcp", METADATA_PATH}) {
+      var metadata = given().get(path);
+      assertThat(metadata.statusCode()).as(path).isEqualTo(200);
+      assertThat(metadata.jsonPath().getString("resource"))
+          .as(path)
+          .isEqualTo(PUBLIC_BASE + "/v1/mcp");
+    }
     assertThat(given().get(METADATA_PATH + "/v1/mcp/other").statusCode()).isEqualTo(404);
-    assertThat(given().get(METADATA_PATH + "/v1/mcp").statusCode()).isEqualTo(404);
   }
 
   @Test
@@ -107,8 +112,38 @@ class McpMemoryOAuthTest {
             .post(MEMORY_PATH);
 
     assertThat(response.statusCode()).as(response.asString()).isEqualTo(200);
-    assertThat(response.jsonPath().getList("result.tools.name", String.class))
-        .contains("store_memory", "search_memory");
+    List<String> names = response.jsonPath().getList("result.tools.name", String.class);
+    assertThat(names)
+        .containsExactlyInAnyOrder(
+            "store_memory", "search_memory", "list_memories", "update_memory", "delete_memory");
+    assertThat(names)
+        .allSatisfy(name -> assertThat(McpOAuthScope.requiredForTool(name)).as(name).isPresent());
+  }
+
+  @Test
+  void memoryToolsListFiltersByAuthorizationDetailsActionsAndEnforcesScopeBeforeArguments() {
+    String readOnlyDetails =
+        tokenWithClaim(
+            "astra:db:read",
+            "astra_auth_details",
+            List.of(Map.of("type", "astra_database", "actions", List.of("read"))),
+            MEMORY_RESOURCE);
+    var catalog =
+        request("tools/list")
+            .header("Authorization", "Bearer " + readOnlyDetails)
+            .body(rpcPayload(1, "tools/list", Map.of()))
+            .post(MEMORY_PATH);
+    assertThat(catalog.statusCode()).as(catalog.asString()).isEqualTo(200);
+    assertThat(catalog.jsonPath().getList("result.tools.name", String.class))
+        .containsExactlyInAnyOrder("search_memory", "list_memories");
+
+    var writeAttempt =
+        toolRequest("store_memory", Map.of("bogus", 1), readOnlyDetails).post(MEMORY_PATH);
+    assertThat(writeAttempt.statusCode()).as(writeAttempt.asString()).isEqualTo(403);
+    assertThat(writeAttempt.header("WWW-Authenticate"))
+        .contains("error=\"insufficient_scope\"", "scope=\"astra:db:write\"");
+    assertThat(writeAttempt.jsonPath().getString("error.message"))
+        .isEqualTo("Insufficient OAuth scope: requires astra:db:write");
   }
 
   @Test

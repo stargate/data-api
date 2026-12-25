@@ -117,15 +117,13 @@ class Client:
             headers["Authorization"] = "Bearer " + token
         return self.request(self.endpoint, json.dumps(payload).encode(), headers)
 
-    def result(self, method, params, token, denied_metadata=None):
+    def result(self, method, params, token, expect_no_challenge=False):
         response = self.rpc(method, params, token)
-        expected_status = 403 if denied_metadata is not None else 200
-        require(response.status == expected_status,
-                f"{method} returned HTTP {response.status}, expected {expected_status}")
-        if denied_metadata is not None:
-            challenge = response.bearer_challenge()
-            require(challenge.get("resource_metadata") == denied_metadata and "error" not in challenge,
-                    "Database denial requires the Bearer discovery challenge without an OAuth error")
+        require(response.status == 200,
+                f"{method} returned HTTP {response.status}, expected 200")
+        if expect_no_challenge:
+            require("WWW-Authenticate" not in response.headers,
+                    "Database denial must not attach a WWW-Authenticate challenge")
         body = response.json()
         require(body.get("jsonrpc") == "2.0" and body.get("id") == self.sequence,
                 "JSON-RPC response did not match its request")
@@ -191,14 +189,14 @@ def smoke_test(endpoint, token, keyspace, collection, filter_value, expected_doc
     print("PASS  Database read returned the exact expected document")
     if denied_keyspace is not None:
         result = client.result("tools/call", {"name": "findOne", "arguments": {
-            **arguments, "keyspace": denied_keyspace}}, token, denied_metadata=metadata_url)
+            **arguments, "keyspace": denied_keyspace}}, token, expect_no_challenge=True)
         content = result.get("structuredContent")
         require(result.get("isError") is True and isinstance(content, dict)
                 and isinstance(content.get("errors"), list) and len(content["errors"]) == 1
                 and isinstance(content["errors"][0], dict)
                 and content["errors"][0].get("errorCode") == "UNAUTHORIZED_ACCESS",
                 "Denied read did not return UNAUTHORIZED_ACCESS")
-        print("PASS  Other keyspace read returned HTTP 403 with UNAUTHORIZED_ACCESS")
+        print("PASS  Other keyspace read returned HTTP 200 tool error with UNAUTHORIZED_ACCESS")
     return names
 
 

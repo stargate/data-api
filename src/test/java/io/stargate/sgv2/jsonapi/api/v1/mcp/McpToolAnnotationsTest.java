@@ -24,30 +24,48 @@ import org.junit.jupiter.params.provider.CsvSource;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class McpToolAnnotationsTest {
   private final Map<String, Map<String, Object>> tools = new HashMap<>();
+  private final Map<String, Map<String, Object>> memoryTools = new HashMap<>();
 
   @TestHTTPResource("/v1/mcp")
   URI endpoint;
 
+  @TestHTTPResource("/v1/mcp/memory")
+  URI memoryEndpoint;
+
   @BeforeAll
   void listTools() {
+    listTools(endpoint, tools);
+    listTools(memoryEndpoint, memoryTools);
+  }
+
+  private static void listTools(URI target, Map<String, Map<String, Object>> out) {
     List<Map<String, Object>> registeredTools =
         request("tools/list")
             .header("Token", "annotations-test-credential")
             .body(rpcPayload(1, "tools/list", Map.of()))
-            .post(endpoint)
+            .post(target)
             .then()
             .statusCode(200)
             .extract()
             .jsonPath()
             .getList("result.tools");
     for (var tool : registeredTools) {
-      assertThat(tools.put((String) tool.get("name"), tool)).isNull();
+      assertThat(out.put((String) tool.get("name"), tool)).isNull();
     }
   }
 
   @Test
   void registersOnlyTheReviewedTools() {
     assertThat(tools).hasSize(35);
+    assertThat(memoryTools).hasSize(5);
+  }
+
+  @Test
+  void everyRegisteredToolHasAnOAuthScope() {
+    assertThat(tools.keySet())
+        .allSatisfy(name -> assertThat(McpOAuthScope.requiredForTool(name)).as(name).isPresent());
+    assertThat(memoryTools.keySet())
+        .allSatisfy(name -> assertThat(McpOAuthScope.requiredForTool(name)).as(name).isPresent());
   }
 
   @Test
@@ -121,6 +139,28 @@ class McpToolAnnotationsTest {
       String name, boolean readOnly, boolean destructive, boolean idempotent, boolean openWorld) {
     assertThat(tools).containsKey(name);
     assertThat(tools.get(name))
+        .as("Behavior hints for %s", name)
+        .containsEntry(
+            "annotations",
+            Map.of(
+                "readOnlyHint", readOnly,
+                "destructiveHint", destructive,
+                "idempotentHint", idempotent,
+                "openWorldHint", openWorld));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "store_memory, false, false, false, false",
+    "search_memory, true, false, true, false",
+    "list_memories, true, false, true, false",
+    "update_memory, false, true, true, false",
+    "delete_memory, false, true, true, false"
+  })
+  void publishesReviewedMemoryBehaviorHints(
+      String name, boolean readOnly, boolean destructive, boolean idempotent, boolean openWorld) {
+    assertThat(memoryTools).containsKey(name);
+    assertThat(memoryTools.get(name))
         .as("Behavior hints for %s", name)
         .containsEntry(
             "annotations",

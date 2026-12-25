@@ -8,9 +8,9 @@ import io.quarkiverse.mcp.server.MetaKey;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandStatus;
-import io.stargate.sgv2.jsonapi.api.model.command.ResponseData;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
-import java.util.Map;
+import io.vertx.core.json.Json;
+import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -30,10 +30,9 @@ public class CommandResultToToolResponseTest {
     // Act
     ToolResponse response = commandResult.toToolResponse();
 
-    // Assert: no error, no content and structuredContent, status should be mapped into _meta
+    // Assert: no error, status should be in the text, structuredContent and _meta
     assertFalse(response.isError());
-    assertThat(response.content()).isEmpty();
-    assertNull(response.structuredContent());
+    assertThat(visibleResult(response)).isEqualTo(new JsonObject("{\"status\":{\"ok\":1}}"));
     assertNotNull(response._meta());
     assertNotNull(response._meta().get(MetaKey.of("status")));
   }
@@ -50,11 +49,10 @@ public class CommandResultToToolResponseTest {
     // Act
     ToolResponse response = commandResult.toToolResponse();
 
-    // Assert: no error, no content, data in structuredContent, status should be mapped into _meta
+    // Assert: no error, data and status in the text and structuredContent, status also in _meta
     assertFalse(response.isError());
-    assertThat(response.content()).isEmpty();
-    assertThat(response.structuredContent()).isNotNull();
-    assertInstanceOf(ResponseData.class, response.structuredContent());
+    assertThat(visibleResult(response))
+        .isEqualTo(new JsonObject("{\"document\":null,\"status\":{\"deletedCount\":0}}"));
     assertNotNull(response._meta());
     assertNotNull(response._meta().get(MetaKey.of("status")));
   }
@@ -70,14 +68,10 @@ public class CommandResultToToolResponseTest {
     // Act
     ToolResponse response = commandResult.toToolResponse();
 
-    // Assert: should be an error in structuredContent, no _meta and content
-    assertThat(response.content()).isEmpty();
+    // Assert: should be an error in the text and structuredContent, no _meta
     assertThat(response._meta()).isEmpty();
     assertTrue(response.isError());
-    assertThat(response.structuredContent()).isNotNull();
-    @SuppressWarnings("unchecked")
-    var errorContent = (Map<String, Object>) response.structuredContent();
-    assertThat(errorContent).containsKey("errors");
+    assertThat(visibleResult(response).fieldNames()).containsExactly("errors");
   }
 
   @Test
@@ -92,14 +86,18 @@ public class CommandResultToToolResponseTest {
     // Act
     ToolResponse response = commandResult.toToolResponse();
 
-    // Assert: no content, should be an error in structuredContent, and status in _meta
-    assertThat(response.content()).isEmpty();
+    // Assert: the error and the status that explains what was done before it are both visible
     assertTrue(response.isError());
-    assertThat(response.structuredContent()).isNotNull();
-    @SuppressWarnings("unchecked")
-    var errorContent = (Map<String, Object>) response.structuredContent();
-    assertThat(errorContent).containsKey("errors");
+    assertThat(visibleResult(response).fieldNames()).containsExactly("status", "errors");
     assertNotNull(response._meta());
     assertNotNull(response._meta().get(MetaKey.of("status")));
+  }
+
+  /** Clients read either the text or the structured content, so the two must hold the same JSON. */
+  private static JsonObject visibleResult(ToolResponse response) {
+    assertThat(response.content()).hasSize(1);
+    var text = new JsonObject(response.firstContent().asText().text());
+    assertThat(new JsonObject(Json.encode(response.structuredContent()))).isEqualTo(text);
+    return text;
   }
 }

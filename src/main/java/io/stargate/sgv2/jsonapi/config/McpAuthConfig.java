@@ -20,5 +20,12 @@ public interface McpAuthConfig {
    */
   Optional<String> publicHostSuffix();
 
+  /**
+   * Optional path prefix added by a reverse proxy before Data API's own endpoint path, such as
+   * {@code /api/json}. Prepended when publishing resource metadata, building challenges, and
+   * checking token audiences.
+   */
+  Optional<String> publicPathPrefix();
+
   Optional<List<String>> scopesSupported();
 }

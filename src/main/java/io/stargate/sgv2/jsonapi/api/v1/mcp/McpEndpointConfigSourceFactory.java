@@ -23,6 +23,7 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
   // Kept outside the stargate.jsonapi.mcp.memory prefix, which McpMemoryConfig maps for settings.
   public static final String MEMORY_ENDPOINT_PATH = "stargate.jsonapi.mcp.memory-endpoint-path";
   public static final String MEMORY_ROOT_PATH = "quarkus.mcp.server.memory.http.root-path";
+  public static final String PUBLIC_PATH_PREFIX = "stargate.mcp.auth.public-path-prefix";
 
   @Override
   public Iterable<ConfigSource> getConfigSources(ConfigSourceContext context) {
@@ -49,10 +50,18 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
             .resolve(ProtectedResourceMetadataResource.PATH.substring(1))
             .normalize()
             .getPath();
-    String metadataPaths = metadataPath;
+    Optional<String> publicPathPrefix =
+        Optional.ofNullable(context.getValue(PUBLIC_PATH_PREFIX).getValue());
+    String publicEndpointPath = publicEndpointPath(endpointPath, publicPathPrefix);
+    List<String> metadataPaths = new ArrayList<>();
+    metadataPaths.add(metadataPath);
+    if (!publicEndpointPath.equals("/")) {
+      metadataPaths.add(metadataPath + publicEndpointPath);
+    }
     if (memoryEndpointPath.isPresent()) {
       // RFC 9728 path-specific metadata for the memory resource, below the same well-known path.
-      metadataPaths += "," + memoryMetadataPath(metadataPath, memoryEndpointPath.get());
+      metadataPaths.add(
+          memoryMetadataPath(metadataPath, memoryEndpointPath.get(), publicPathPrefix));
     }
     Map<String, String> properties = new HashMap<>();
     properties.put(ENDPOINT_PATH, endpointPath);
@@ -65,7 +74,9 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
             .map(TransportPaths::permissionPaths)
             .collect(Collectors.joining(",")));
     properties.put("quarkus.http.auth.permission.mcp.policy", "authenticated");
-    properties.put("quarkus.http.auth.permission.mcp-metadata.paths", metadataPaths);
+    properties.put(
+        "quarkus.http.auth.permission.mcp-metadata.paths",
+        metadataPaths.stream().distinct().collect(Collectors.joining(",")));
     properties.put("quarkus.http.auth.permission.mcp-metadata.policy", "permit");
     // A config source is needed because Quarkus creates its access logger before CDI startup.
     // The default source ordinal leaves explicit operator exclusions at their normal precedence.
@@ -91,13 +102,15 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
   }
 
   /**
-   * The path-specific protected resource metadata path for an endpoint: the well-known path
-   * followed by the endpoint path below the HTTP root.
-   *
-   * @throws IllegalArgumentException when the memory endpoint is outside the HTTP root, so it has
-   *     no path below the HTTP root to append
+   * The path-specific protected resource metadata path for the memory endpoint: the well-known path
+   * followed by the memory endpoint's public path.
    */
   public static String memoryMetadataPath(String metadataPath, String memoryEndpointPath) {
+    return memoryMetadataPath(metadataPath, memoryEndpointPath, Optional.empty());
+  }
+
+  public static String memoryMetadataPath(
+      String metadataPath, String memoryEndpointPath, Optional<String> publicPathPrefix) {
     String httpRoot =
         metadataPath.substring(
             0, metadataPath.length() - ProtectedResourceMetadataResource.PATH.length());
@@ -106,7 +119,49 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
       throw new IllegalArgumentException(
           MEMORY_ROOT_PATH + " must resolve to a path within quarkus.http.root-path");
     }
-    return metadataPath + memoryEndpointPath.substring(httpRoot.length());
+    return metadataPath + publicEndpointPath(memoryEndpointPath, publicPathPrefix);
+  }
+
+  /**
+   * Validates and normalizes {@value #PUBLIC_PATH_PREFIX}. Absent values return the empty string;
+   * present values must be a normalized path starting with {@code /} and without a trailing slash,
+   * query, fragment, whitespace, or dot segments.
+   */
+  public static String normalizePublicPathPrefix(Optional<String> configured) {
+    if (configured == null || configured.isEmpty()) {
+      return "";
+    }
+    String prefix = configured.get();
+    if (!prefix.startsWith("/")
+        || prefix.length() <= 1
+        || prefix.endsWith("/")
+        || prefix.contains("//")
+        || prefix.contains("?")
+        || prefix.contains("#")
+        || prefix.chars().anyMatch(Character::isWhitespace)) {
+      throw invalidPublicPathPrefix();
+    }
+    for (String segment : prefix.substring(1).split("/", -1)) {
+      if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)) {
+        throw invalidPublicPathPrefix();
+      }
+    }
+    return prefix;
+  }
+
+  public static String publicEndpointPath(String endpointPath, Optional<String> publicPathPrefix) {
+    String prefix = normalizePublicPathPrefix(publicPathPrefix);
+    if (prefix.isEmpty()) {
+      return endpointPath;
+    }
+    return endpointPath.equals("/") ? prefix : prefix + endpointPath;
+  }
+
+  private static IllegalArgumentException invalidPublicPathPrefix() {
+    return new IllegalArgumentException(
+        PUBLIC_PATH_PREFIX
+            + " must be a normalized path starting with '/' and without a trailing slash, query,"
+            + " or fragment");
   }
 
   /** The transport paths of every MCP server: the default one and, when set, the memory one. */
@@ -118,7 +173,7 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
     return List.copyOf(paths);
   }
 
-  /** Mirrors the streamable HTTP, SSE, and message routes registered by MCP SDK 2.0.3. */
+  /** Mirrors the streamable HTTP, SSE, and message routes registered by MCP SDK 2.1.0. */
   public static TransportPaths transportPaths(String endpointPath) {
     String childRoot = endpointPath.equals("/") ? "" : endpointPath;
     return new TransportPaths(endpointPath, childRoot + "/sse", childRoot + "/messages/");

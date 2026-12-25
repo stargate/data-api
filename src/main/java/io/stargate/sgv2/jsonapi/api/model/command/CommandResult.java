@@ -2,8 +2,10 @@ package io.stargate.sgv2.jsonapi.api.model.command;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.quarkiverse.mcp.server.MetaKey;
+import io.quarkiverse.mcp.server.TextContent;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
+import io.vertx.core.json.Json;
 import jakarta.ws.rs.core.Response;
 import java.util.*;
 import org.eclipse.microprofile.openapi.annotations.enums.SchemaType;
@@ -104,26 +106,40 @@ public record CommandResult(
    * <p>Mapping rules:
    *
    * <ul>
-   *   <li>{@link #errors()} → {@link ToolResponse#isError()} and error content in {@link
-   *       ToolResponse#structuredContent()}
-   *   <li>{@link #data()} → {@link ToolResponse#structuredContent()} (when no errors)
-   *   <li>{@link #status()} → {@link ToolResponse#_meta()} with key {@code "status"}
+   *   <li>{@link #data()}, {@link #status()} and {@link #errors()} → {@link
+   *       ToolResponse#structuredContent()}, and the same JSON as text in {@link
+   *       ToolResponse#content()}
+   *   <li>{@link #errors()} → {@link ToolResponse#isError()}
+   *   <li>{@link #status()} → also {@link ToolResponse#_meta()} with key {@code "status"}
    * </ul>
    *
    * @return A new {@link ToolResponse} representing this command result.
    */
   public ToolResponse toToolResponse() {
 
+    // Clients show their model the text or the structured content, never _meta. Both hold the whole
+    // result, as the MCP spec recommends, otherwise the model reads an empty reply.
+    Map<String, Object> result = new LinkedHashMap<>();
+    if (data instanceof ResponseData.MultiResponseData multi) {
+      result.put("documents", multi.documents());
+      result.put("nextPageState", multi.nextPageState());
+    } else if (data instanceof ResponseData.SingleResponseData single) {
+      result.put("document", single.document());
+    }
+
+    // status also stays in _meta for clients that already read it there
+    Map<MetaKey, Object> meta = Map.of();
+    if (status != null && !status.isEmpty()) {
+      result.put("status", status);
+      meta = Map.of(MetaKey.of("status"), status);
+    }
+
     boolean hasErrors = errors != null && !errors.isEmpty();
+    if (hasErrors) {
+      result.put("errors", errors);
+    }
 
-    // Map "status" in CommandResult to _meta in ToolResponse
-    Map<MetaKey, Object> meta =
-        (status != null && !status.isEmpty()) ? Map.of(MetaKey.of("status"), status) : Map.of();
-
-    // Map "errors" or "data" to structuredContent
-    // Also, structuredContent is expected to be a Record (a plain JSON object {})
-    return new ToolResponse(
-        hasErrors, List.of(), hasErrors ? Map.of("errors", errors) : data, meta);
+    return new ToolResponse(hasErrors, List.of(new TextContent(Json.encode(result))), result, meta);
   }
 
   /**
