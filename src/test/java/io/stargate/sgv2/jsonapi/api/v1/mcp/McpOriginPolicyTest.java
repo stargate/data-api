@@ -53,7 +53,8 @@ class McpOriginPolicyTest {
     var response = listTools(origin);
     assertResponseComplete(response, 1);
     assertThat(response.header("Access-Control-Allow-Origin")).isEqualTo(origin);
-    assertThat(response.header("Access-Control-Expose-Headers")).isEqualTo("WWW-Authenticate");
+    assertThat(response.header("Access-Control-Expose-Headers"))
+        .isEqualTo("WWW-Authenticate, Mcp-Session-Id");
     assertThat(response.header("Access-Control-Allow-Credentials")).isNull();
     assertThat(response.headers().getValues("Vary")).contains("Origin");
   }
@@ -69,7 +70,8 @@ class McpOriginPolicyTest {
     // The browser can read the 401. WWW-Authenticate is exposed now so the OAuth challenge from
     // #2642 is readable once it is added.
     assertThat(response.header("Access-Control-Allow-Origin")).isEqualTo(APPROVED);
-    assertThat(response.header("Access-Control-Expose-Headers")).isEqualTo("WWW-Authenticate");
+    assertThat(response.header("Access-Control-Expose-Headers"))
+        .isEqualTo("WWW-Authenticate, Mcp-Session-Id");
   }
 
   @ParameterizedTest
@@ -134,9 +136,14 @@ class McpOriginPolicyTest {
     var response = preflight(APPROVED, path);
     assertThat(response.statusCode()).isEqualTo(204);
     assertThat(response.header("Access-Control-Allow-Origin")).isEqualTo(APPROVED);
-    assertThat(response.header("Access-Control-Allow-Methods")).isEqualTo("POST");
+    assertThat(response.header("Access-Control-Allow-Methods")).isEqualTo("POST, DELETE");
     assertThat(response.header("Access-Control-Allow-Headers"))
-        .isEqualTo("Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name");
+        .isEqualTo(
+            "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, "
+                + "Mcp-Session-Id, Token, x-embedding-api-key, x-embedding-access-id, "
+                + "x-embedding-secret-id, reranking-api-key, Feature-Flag-mcp, "
+                + "Feature-Flag-request-tracing");
+    assertThat(response.header("Access-Control-Max-Age")).isEqualTo("600");
     assertThat(response.header("Access-Control-Allow-Credentials")).isNull();
     assertThat(response.headers().getValues("Vary")).contains("Origin");
     assertThat(response.asString()).isEmpty();

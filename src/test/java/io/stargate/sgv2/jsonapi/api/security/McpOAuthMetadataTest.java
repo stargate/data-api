@@ -39,7 +39,7 @@ class McpOAuthMetadataTest {
   private static final String DATABASE_RESOURCE = "https://" + DATABASE_HOST + ENDPOINT;
 
   @Test
-  void serializesConfiguredResourceAndOmitsUnconfiguredScopes() throws Exception {
+  void serializesConfiguredResourceWithDefaultScopesSupported() throws Exception {
     var metadata =
         metadata(config(PUBLIC_BASE), ENDPOINT, METADATA, true, true, PUBLIC_BASE + ENDPOINT);
     var mapper = new ObjectMapper();
@@ -51,7 +51,13 @@ class McpOAuthMetadataTest {
                 {
                   "resource": "https://data.example.test/v1/mcp",
                   "authorization_servers": ["https://auth.example.test/oauth"],
-                  "bearer_methods_supported": ["header"]
+                  "bearer_methods_supported": ["header"],
+                  "scopes_supported": [
+                    "astra:db:read",
+                    "astra:db:write",
+                    "astra:db:admin",
+                    "astra:db:drop"
+                  ]
                 }
                 """));
   }
@@ -81,7 +87,12 @@ class McpOAuthMetadataTest {
     assertThat(metadata.document(request(ENDPOINT)).orElseThrow().resource())
         .isEqualTo(URI.create(PUBLIC_BASE + "/service/tools"));
     assertThat(metadata.challenge(request("/service/tools")))
-        .contains("Bearer resource_metadata=\"" + PUBLIC_BASE + "/service" + METADATA + "\"");
+        .contains(
+            "Bearer resource_metadata=\""
+                + PUBLIC_BASE
+                + "/service"
+                + METADATA
+                + "/service/tools\"");
     assertThat(metadata.challenge(request("/service/tools/sse"))).isPresent();
     assertThat(metadata.challenge(request("/service/tools/messages/session-id"))).isPresent();
     assertThat(metadata.challenge(request("/service/tools/collections"))).isEmpty();
@@ -211,11 +222,18 @@ class McpOAuthMetadataTest {
                 {
                   "resource": "https://db-one-us-east-2.apps.example.test/v1/mcp",
                   "authorization_servers": ["https://auth.example.test/oauth"],
-                  "bearer_methods_supported": ["header"]
+                  "bearer_methods_supported": ["header"],
+                  "scopes_supported": [
+                    "astra:db:read",
+                    "astra:db:write",
+                    "astra:db:admin",
+                    "astra:db:drop"
+                  ]
                 }
                 """));
     assertThat(metadata.challenge(request(ENDPOINT, DATABASE_HOST, -1)))
-        .contains("Bearer resource_metadata=\"https://" + DATABASE_HOST + METADATA + "\"");
+        .contains(
+            "Bearer resource_metadata=\"https://" + DATABASE_HOST + METADATA + ENDPOINT + "\"");
     assertThat(
             metadata
                 .document(request(METADATA, "db-two-eu-west-1.apps.example.test", -1))
@@ -344,6 +362,54 @@ class McpOAuthMetadataTest {
   }
 
   @Test
+  void publicPathPrefixPrependsToResourceChallengeAudienceAndPathInsertedMetadata() {
+    var config = config(PUBLIC_BASE);
+    when(config.publicPathPrefix()).thenReturn(Optional.of("/api/json"));
+    var metadata =
+        metadata(config, ENDPOINT, METADATA, true, true, PUBLIC_BASE + "/api/json" + ENDPOINT);
+    assertThat(metadata.document(request(METADATA)).orElseThrow().resource())
+        .isEqualTo(URI.create(PUBLIC_BASE + "/api/json/v1/mcp"));
+    assertThat(metadata.documentFor(request(METADATA), "/api/json/v1/mcp"))
+        .isPresent()
+        .get()
+        .extracting(McpOAuthMetadata.ProtectedResourceMetadata::resource)
+        .isEqualTo(URI.create(PUBLIC_BASE + "/api/json/v1/mcp"));
+    assertThat(metadata.documentFor(request(METADATA), "/v1/mcp")).isEmpty();
+    assertThat(metadata.challenge(request(ENDPOINT)))
+        .contains(
+            "Bearer resource_metadata=\""
+                + PUBLIC_BASE
+                + "/.well-known/oauth-protected-resource/api/json/v1/mcp\"");
+    assertThat(
+            metadata.acceptsAudience(request(ENDPOINT), Set.of(PUBLIC_BASE + "/api/json/v1/mcp")))
+        .isTrue();
+    assertThat(metadata.acceptsAudience(request(ENDPOINT), Set.of(PUBLIC_BASE + "/v1/mcp")))
+        .isFalse();
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "",
+        "/",
+        "api/json",
+        "/api/json/",
+        "/api//json",
+        "/api/../json",
+        "/api/./json",
+        "/api/json?foo=bar",
+        "/api/json#frag",
+        "/api/ json"
+      })
+  void rejectsMalformedPublicPathPrefixesWithoutEchoingTheirValues(String prefix) {
+    var config = config(PUBLIC_BASE);
+    when(config.publicPathPrefix()).thenReturn(Optional.of(prefix));
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> metadata(config, ENDPOINT, METADATA, true, true, PUBLIC_BASE + ENDPOINT))
+        .withMessageContaining("stargate.mcp.auth.public-path-prefix");
+  }
+
+  @Test
   void hostSuffixStillRequiresAnAuthorizationServer() {
     var missingServer = hostConfig(HOST_SUFFIX);
     when(missingServer.serverUrl()).thenReturn(Optional.empty());
@@ -355,6 +421,7 @@ class McpOAuthMetadataTest {
   private McpAuthConfig config(String publicBase) {
     var config = mock(McpAuthConfig.class);
     when(config.publicBaseUrl()).thenReturn(Optional.of(URI.create(publicBase)));
+    when(config.publicPathPrefix()).thenReturn(Optional.empty());
     when(config.serverUrl()).thenReturn(Optional.of(URI.create(AUTH_SERVER)));
     when(config.scopesSupported()).thenReturn(Optional.empty());
     return config;
@@ -364,6 +431,7 @@ class McpOAuthMetadataTest {
     var config = mock(McpAuthConfig.class);
     when(config.publicBaseUrl()).thenReturn(Optional.empty());
     when(config.publicHostSuffix()).thenReturn(Optional.of(hostSuffix));
+    when(config.publicPathPrefix()).thenReturn(Optional.empty());
     when(config.serverUrl()).thenReturn(Optional.of(URI.create(AUTH_SERVER)));
     when(config.scopesSupported()).thenReturn(Optional.empty());
     return config;
@@ -573,12 +641,18 @@ class McpOAuthMetadataTest {
     assertThat(metadata.documentFor(request(METADATA + SUPERMEMORY), SUPERMEMORY)).isEmpty();
     assertThat(metadata.challenge(request(SUPERMEMORY))).isEmpty();
     assertThat(metadata.isMcpRequest(request(SUPERMEMORY))).isFalse();
-    // The other endpoints keep their own documents, and the default one is not path-specific.
+    // The other endpoints keep their own documents, including RFC 9728 §3.1 path-inserted
+    // metadata for the default endpoint, while unknown suffixes are empty.
     assertThat(metadata.documentFor(request(MEMORY_METADATA), MEMORY).orElseThrow().resource())
         .isEqualTo(URI.create(MEMORY_RESOURCE));
     assertThat(metadata.document(request(METADATA)).orElseThrow().resource())
         .isEqualTo(URI.create(PUBLIC_BASE + ENDPOINT));
-    assertThat(metadata.documentFor(request(METADATA + ENDPOINT), ENDPOINT)).isEmpty();
+    assertThat(
+            metadata.documentFor(request(METADATA + ENDPOINT), ENDPOINT).orElseThrow().resource())
+        .isEqualTo(URI.create(PUBLIC_BASE + ENDPOINT));
+    assertThat(
+            metadata.documentFor(request(METADATA + ENDPOINT + "/unknown"), ENDPOINT + "/unknown"))
+        .isEmpty();
     assertThat(metadata.documentFor(request(METADATA), null)).isEmpty();
 
     // Listed with the memory flag off: still routed, but not published and no audience needed.
@@ -615,7 +689,38 @@ class McpOAuthMetadataTest {
     assertThat(metadata.challenge(request(MEMORY)))
         .contains("Bearer resource_metadata=\"" + PUBLIC_BASE + MEMORY_METADATA + "\"");
     assertThat(metadata.challenge(request(ENDPOINT)))
-        .contains("Bearer resource_metadata=\"" + PUBLIC_BASE + METADATA + "\"");
+        .contains("Bearer resource_metadata=\"" + PUBLIC_BASE + METADATA + ENDPOINT + "\"");
+  }
+
+  @Test
+  void publicPathPrefixAppliesToMemoryAndFrameworkEndpoints() {
+    var config = config(PUBLIC_BASE);
+    when(config.publicPathPrefix()).thenReturn(Optional.of("/api/json"));
+    String prefixedDefault = PUBLIC_BASE + "/api/json" + ENDPOINT;
+    String prefixedMemory = PUBLIC_BASE + "/api/json" + MEMORY;
+    String prefixedMem0 = PUBLIC_BASE + "/api/json" + MEM0;
+    var metadata =
+        metadata(
+            config,
+            ENDPOINT,
+            mem0Listed(),
+            METADATA,
+            true,
+            true,
+            true,
+            prefixedDefault,
+            prefixedMemory,
+            prefixedMem0);
+
+    assertThat(metadata.documentFor(request(METADATA), "/api/json" + MEM0).orElseThrow().resource())
+        .isEqualTo(URI.create(prefixedMem0));
+    assertThat(metadata.documentFor(request(METADATA), MEM0)).isEmpty();
+    assertThat(metadata.challenge(request(MEM0)))
+        .contains(
+            "Bearer resource_metadata=\"" + PUBLIC_BASE + METADATA + "/api/json" + MEM0 + "\"");
+    assertThat(metadata.acceptsAudience(request(MEM0), Set.of(prefixedMem0))).isTrue();
+    assertThat(metadata.acceptsAudience(request(MEM0), Set.of(MEM0_RESOURCE))).isFalse();
+    assertThat(metadata.acceptsAudience(request(MEMORY), Set.of(prefixedMemory))).isTrue();
   }
 
   @ParameterizedTest

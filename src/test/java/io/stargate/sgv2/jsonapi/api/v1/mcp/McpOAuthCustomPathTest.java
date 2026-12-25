@@ -15,7 +15,15 @@ class McpOAuthCustomPathTest extends McpOAuthRoutingTestBase {
 
   @Override
   protected String expectedMetadataUrl() {
-    return McpOAuthTestSupport.PUBLIC_BASE + "/service" + McpOAuthTestSupport.METADATA_PATH;
+    return McpOAuthTestSupport.PUBLIC_BASE
+        + "/service"
+        + McpOAuthTestSupport.METADATA_PATH
+        + "/service/tools";
+  }
+
+  @Override
+  String primaryMetadataPath() {
+    return McpOAuthTestSupport.METADATA_PATH + "/service/tools";
   }
 
   @Override

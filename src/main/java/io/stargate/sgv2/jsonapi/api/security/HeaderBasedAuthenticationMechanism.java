@@ -136,16 +136,21 @@ public class HeaderBasedAuthenticationMechanism implements HttpAuthenticationMec
 
   private String legacyHeader(RoutingContext context) {
     // Data API Authentication header key: Token
-    String headerValue = context.request().getHeader(headerName);
+    String headerValue = nonBlankHeader(context, headerName);
     // Data API Authentication header key: token
     if (null == headerValue) {
-      headerValue = context.request().getHeader(AUTHENTICATION_TOKEN_HEADER_NAME.toLowerCase());
+      headerValue = nonBlankHeader(context, AUTHENTICATION_TOKEN_HEADER_NAME.toLowerCase());
     }
     // Data API supports X-Cassandra-Token for backward compatibility.
     if (null == headerValue) {
-      headerValue = context.request().getHeader(DEPRECATED_AUTHENTICATION_TOKEN_HEADER_NAME);
+      headerValue = nonBlankHeader(context, DEPRECATED_AUTHENTICATION_TOKEN_HEADER_NAME);
     }
     return headerValue;
+  }
+
+  private static String nonBlankHeader(RoutingContext context, String name) {
+    String value = context.request().getHeader(name);
+    return value != null && !value.isBlank() ? value : null;
   }
 
   @Override

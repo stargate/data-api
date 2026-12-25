@@ -250,6 +250,50 @@ class HeaderBasedAuthenticationMechanismTest {
     verifyNoInteractions(manager);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"", " ", "\t"})
+  void blankLegacyTokenHeaderDoesNotAuthenticate(String blank) {
+    var manager = mock(IdentityProviderManager.class);
+
+    assertThat(
+            mechanism(false, true)
+                .authenticate(context(Map.of("Token", blank)), manager)
+                .await()
+                .indefinitely())
+        .isNull();
+    verifyNoInteractions(manager);
+  }
+
+  @Test
+  void blankTokenHeaderFallsBackToXCassandraToken() {
+    var manager = mock(IdentityProviderManager.class);
+    var identity = legacyIdentity();
+    when(manager.authenticate(any())).thenReturn(Uni.createFrom().item(identity));
+
+    var authenticated =
+        mechanism(false, true)
+            .authenticate(
+                context(Map.of("Token", "", "X-Cassandra-Token", "legacy-token")), manager)
+            .await()
+            .indefinitely();
+    assertThat(authenticated.getPrincipal()).isSameAs(identity.getPrincipal());
+    var request = ArgumentCaptor.forClass(AuthenticationRequest.class);
+    verify(manager).authenticate(request.capture());
+    assertThat(((HeaderAuthenticationRequest) request.getValue()).getHeaderValue())
+        .isEqualTo("legacy-token");
+  }
+
+  @Test
+  void blankLegacyTokenHeaderCannotOverrideRejectedBearerInNonOAuthMode() {
+    var manager = mock(IdentityProviderManager.class);
+    var context = context(Map.of("Token", "", "Authorization", "Bearer encoded-jwt"));
+    var mechanism = mechanism(false, true);
+
+    assertThatThrownBy(() -> authenticate(mechanism, context, manager))
+        .isInstanceOf(AuthenticationFailedException.class);
+    verifyNoInteractions(manager);
+  }
+
   @Test
   void coordinatesTheChallengeAheadOfTheNativeJwtMechanism() {
     var mechanism = mechanism(true, true);

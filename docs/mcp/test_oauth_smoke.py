@@ -19,7 +19,7 @@ class OAuthSmokeTest(unittest.TestCase):
         self.requests = []
         self.mutation = lambda method, body: body
         self.redirect = False
-        self.denied_status = 403
+        self.denied_status = 200
         self.pages = {None: {"tools": [{"name": "findOne"}, {"name": "findKeyspaces"}]}}
         owner = self
 
@@ -62,13 +62,15 @@ class OAuthSmokeTest(unittest.TestCase):
                 else:
                     result = {"isError": False, "structuredContent": {"document": {"id": "hello"}}}
                 response = {"jsonrpc": "2.0", "id": body["id"], "result": result}
+                is_denied = (body["method"] == "tools/call"
+                             and body["params"]["arguments"]["keyspace"] == "denied")
                 self.send(status, owner.mutation(body["method"], response),
-                          **(owner.denied_headers if status == 403 else {}))
+                          **(owner.denied_headers if is_denied else {}))
 
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         self.base = "http://127.0.0.1:" + str(self.server.server_port)
         self.endpoint = self.base + "/v1/mcp"
-        self.denied_headers = {"WWW_Authenticate": f'Bearer resource_metadata="{self.base}/metadata"'}
+        self.denied_headers = {}
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.addCleanup(self.server.server_close)
@@ -115,18 +117,15 @@ class OAuthSmokeTest(unittest.TestCase):
         with self.assertRaisesRegex(smoke.SmokeFailure, "cursor"):
             self.run_smoke()
 
-    def test_database_denial_requires_http_403(self):
-        self.denied_status = 200
-        with self.assertRaisesRegex(smoke.SmokeFailure, "expected 403"):
+    def test_database_denial_requires_http_200(self):
+        self.denied_status = 403
+        with self.assertRaisesRegex(smoke.SmokeFailure, "expected 200"):
             self.run_smoke(denied_keyspace="denied")
 
-    def test_database_denial_requires_its_discovery_challenge(self):
-        challenge = self.denied_headers["WWW_Authenticate"]
-        for headers in ({}, {"WWW_Authenticate": challenge.replace("/metadata", "/other")},
-                        {"WWW_Authenticate": challenge + ', error="insufficient_scope"'}):
-            with self.subTest(headers=headers), self.assertRaisesRegex(smoke.SmokeFailure, "challenge"):
-                self.denied_headers = headers
-                self.run_smoke(denied_keyspace="denied")
+    def test_database_denial_rejects_www_authenticate_challenge(self):
+        self.denied_headers = {"WWW_Authenticate": f'Bearer resource_metadata="{self.base}/metadata"'}
+        with self.assertRaisesRegex(smoke.SmokeFailure, "WWW-Authenticate"):
+            self.run_smoke(denied_keyspace="denied")
 
     def test_wrong_document_fails(self):
         with self.assertRaisesRegex(smoke.SmokeFailure, "expected document"):

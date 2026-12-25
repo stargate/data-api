@@ -2,6 +2,7 @@ package io.stargate.sgv2.jsonapi.api.v1.mcp;
 
 import io.quarkus.vertx.http.runtime.filters.Filters;
 import io.quarkus.vertx.http.runtime.security.SecurityHandlerPriorities;
+import io.stargate.sgv2.jsonapi.config.AuthConfig;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpServerRequest;
@@ -15,6 +16,7 @@ import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -36,11 +38,19 @@ public class McpOriginFilter {
   // authorization (100), and after host validation (400).
   static final int PRIORITY = SecurityHandlerPriorities.CORS + 50;
 
-  static final String ALLOWED_METHODS = "POST";
+  static final String ALLOWED_METHODS = "POST, DELETE";
+  static final String OAUTH_ALLOWED_HEADERS =
+      "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Session-Id, "
+          + "x-embedding-api-key, x-embedding-access-id, x-embedding-secret-id, "
+          + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-request-tracing";
   static final String ALLOWED_HEADERS =
-      "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name";
-  // Lets an approved browser read the OAuth challenge on a 401 or 403 response.
-  static final String EXPOSED_HEADERS = "WWW-Authenticate";
+      "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Session-Id, "
+          + "Token, x-embedding-api-key, x-embedding-access-id, x-embedding-secret-id, "
+          + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-request-tracing";
+  // Cache preflight responses for 10 minutes so browser clients do not preflight every tool call.
+  public static final String PREFLIGHT_MAX_AGE = "600";
+  // Lets an approved browser read the OAuth challenge and session ID across responses.
+  static final String EXPOSED_HEADERS = "WWW-Authenticate, Mcp-Session-Id";
 
   // The request is rejected before its id is read, so JSON-RPC requires a null id.
   private static final String REJECTION_BODY =
@@ -48,12 +58,42 @@ public class McpOriginFilter {
 
   private final List<McpEndpointConfigSourceFactory.TransportPaths> transportPaths;
   private final Set<String> allowedOrigins;
+  private final String allowedHeaders;
 
   @Inject
   public McpOriginFilter(
       @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath,
       McpMemoryEndpoints memoryEndpoints,
-      @ConfigProperty(name = ALLOWED_ORIGINS) Optional<List<String>> allowedOrigins) {
+      @ConfigProperty(name = ALLOWED_ORIGINS) Optional<List<String>> allowedOrigins,
+      AuthConfig authConfig) {
+    this(endpointPath, memoryEndpoints, allowedOrigins, authConfig.bearer().enabled());
+  }
+
+  McpOriginFilter(String endpointPath, Optional<List<String>> allowedOrigins) {
+    this(endpointPath, allowedOrigins, false);
+  }
+
+  McpOriginFilter(
+      String endpointPath, Optional<List<String>> allowedOrigins, boolean bearerEnabled) {
+    this(
+        endpointPath,
+        new McpMemoryEndpoints(Optional.empty(), Map.of(), List.of()),
+        allowedOrigins,
+        bearerEnabled);
+  }
+
+  McpOriginFilter(
+      String endpointPath,
+      McpMemoryEndpoints memoryEndpoints,
+      Optional<List<String>> allowedOrigins) {
+    this(endpointPath, memoryEndpoints, allowedOrigins, false);
+  }
+
+  McpOriginFilter(
+      String endpointPath,
+      McpMemoryEndpoints memoryEndpoints,
+      Optional<List<String>> allowedOrigins,
+      boolean bearerEnabled) {
     // The default endpoint plus every enabled memory-family endpoint. McpFrameworkGate answers
     // the endpoints of frameworks that are not turned on before this filter runs.
     var paths = new ArrayList<McpEndpointConfigSourceFactory.TransportPaths>();
@@ -61,6 +101,7 @@ public class McpOriginFilter {
     paths.addAll(memoryEndpoints.enabledTransportPaths());
     this.transportPaths = List.copyOf(paths);
     this.allowedOrigins = approvedOrigins(allowedOrigins.orElse(List.of()));
+    this.allowedHeaders = bearerEnabled ? OAUTH_ALLOWED_HEADERS : ALLOWED_HEADERS;
   }
 
   void register(@Observes Filters filters) {
@@ -96,7 +137,8 @@ public class McpOriginFilter {
           .setStatusCode(204)
           .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin)
           .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_METHODS, ALLOWED_METHODS)
-          .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, ALLOWED_HEADERS)
+          .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, allowedHeaders)
+          .putHeader(HttpHeaders.ACCESS_CONTROL_MAX_AGE, PREFLIGHT_MAX_AGE)
           .end();
       return;
     }

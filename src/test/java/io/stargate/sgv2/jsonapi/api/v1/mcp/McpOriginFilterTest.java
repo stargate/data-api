@@ -224,8 +224,46 @@ class McpOriginFilterTest {
         .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_METHODS, McpOriginFilter.ALLOWED_METHODS);
     verify(response)
         .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, McpOriginFilter.ALLOWED_HEADERS);
+    verify(response).putHeader(HttpHeaders.ACCESS_CONTROL_MAX_AGE, "600");
     verify(response).end();
     verify(context, never()).next();
+  }
+
+  @Test
+  void preflightAllowsProviderFeatureSessionAndLegacyTokenHeaders() {
+    assertThat(McpOriginFilter.ALLOWED_METHODS.split(",\\s*")).containsExactly("POST", "DELETE");
+    assertThat(McpOriginFilter.ALLOWED_HEADERS.split(",\\s*"))
+        .contains(
+            "Authorization",
+            "Content-Type",
+            "MCP-Protocol-Version",
+            "Mcp-Method",
+            "Mcp-Name",
+            "Mcp-Session-Id",
+            "Token",
+            "x-embedding-api-key",
+            "x-embedding-access-id",
+            "x-embedding-secret-id",
+            "reranking-api-key",
+            "Feature-Flag-mcp",
+            "Feature-Flag-request-tracing");
+    assertThat(McpOriginFilter.EXPOSED_HEADERS.split(",\\s*"))
+        .containsExactly("WWW-Authenticate", "Mcp-Session-Id");
+  }
+
+  @Test
+  void oauthModeOmitsLegacyTokenHeaderFromPreflight() {
+    var oauthFilter = new McpOriginFilter(ENDPOINT, Optional.of(List.of(APPROVED)), true);
+    givenRequest(
+        HttpMethod.OPTIONS,
+        origins(APPROVED).add(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"));
+
+    oauthFilter.filter(context);
+
+    verify(response).setStatusCode(204);
+    verify(response)
+        .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, McpOriginFilter.OAUTH_ALLOWED_HEADERS);
+    assertThat(McpOriginFilter.OAUTH_ALLOWED_HEADERS.split(",\\s*")).doesNotContain("Token");
   }
 
   @ParameterizedTest

@@ -293,7 +293,7 @@ class McpResourceTest {
   }
 
   @Test
-  void databaseDenialUnderBearerAuthGetsForbiddenAndTheChallenge() {
+  void unauthenticatedDatabaseErrorUnderBearerAuthGetsUnauthorizedAndTheChallenge() {
     var oauth = mock(McpOAuthMetadata.class);
     var routingContext = mock(RoutingContext.class);
     var response = mock(HttpServerResponse.class, RETURNS_SELF);
@@ -301,14 +301,20 @@ class McpResourceTest {
     when(oauth.bearerEnabled()).thenReturn(true);
     when(oauth.challenge(routingContext)).thenReturn(Optional.of("Bearer resource_metadata=\"m\""));
 
-    mcpResource(oauth, routingContext).challengeIfUnauthorized(denied());
+    var unauthenticated =
+        CommandResult.statusOnlyBuilder(RequestTracing.NO_OP)
+            .addThrowable(APISecurityException.Code.UNAUTHENTICATED_REQUEST.get())
+            .build();
+    assertThatThrownBy(
+            () -> mcpResource(oauth, routingContext).challengeIfUnauthorized(unauthenticated))
+        .isInstanceOf(io.quarkiverse.mcp.server.McpException.class);
 
-    verify(response).setStatusCode(403);
+    verify(response).setStatusCode(401);
     verify(response).putHeader("WWW-Authenticate", "Bearer resource_metadata=\"m\"");
   }
 
   @Test
-  void otherResultsAndOtherAuthenticationLeaveTheResponseAlone() {
+  void databaseRbacDenialAndOtherResultsLeaveTheResponseAlone() {
     var oauth = mock(McpOAuthMetadata.class);
     var routingContext = mock(RoutingContext.class);
     var response = mock(HttpServerResponse.class, RETURNS_SELF);
@@ -318,6 +324,7 @@ class McpResourceTest {
     when(oauth.bearerEnabled()).thenReturn(false);
     resource.challengeIfUnauthorized(denied());
     when(oauth.bearerEnabled()).thenReturn(true);
+    resource.challengeIfUnauthorized(denied());
     resource.challengeIfUnauthorized(OK);
 
     verifyNoInteractions(response);

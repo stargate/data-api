@@ -88,6 +88,7 @@ class McpEndpointConfigSourceFactoryTest {
     assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.paths", String.class))
         .isEqualTo(
             "/.well-known/oauth-protected-resource,"
+                + "/.well-known/oauth-protected-resource/v1/mcp,"
                 + "/.well-known/oauth-protected-resource/v1/mcp/memory");
     var excluded =
         Pattern.compile(config.getValue("quarkus.http.access-log.exclude-pattern", String.class));
@@ -107,7 +108,7 @@ class McpEndpointConfigSourceFactoryTest {
     assertThat(config.getValue("quarkus.http.auth.permission.mcp.paths", String.class).split(","))
         .contains("/service/tools", "/service/memory", "/service/memory/messages/*");
     assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.paths", String.class))
-        .endsWith("/service/.well-known/oauth-protected-resource/memory");
+        .endsWith("/service/.well-known/oauth-protected-resource/service/memory");
     var excluded =
         Pattern.compile(config.getValue("quarkus.http.access-log.exclude-pattern", String.class));
     assertThat(excluded.matcher("/service/memory").matches()).isTrue();
@@ -205,9 +206,36 @@ class McpEndpointConfigSourceFactoryTest {
                 .split(","))
         .containsExactly(
             "/service/.well-known/oauth-protected-resource",
-            "/service/.well-known/oauth-protected-resource/common/mem0");
+            "/service/.well-known/oauth-protected-resource/service/tools",
+            "/service/.well-known/oauth-protected-resource/service/common/mem0");
     assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.policy", String.class))
         .isEqualTo("permit");
+  }
+
+  @Test
+  void publicPathPrefixAppliesToMemoryAndFrameworkMetadataPaths() {
+    var config =
+        config(
+            Map.of(
+                "quarkus.http.root-path",
+                "/",
+                "quarkus.mcp.server.http.root-path",
+                "/v1/mcp",
+                "quarkus.mcp.server.memory.http.root-path",
+                "/v1/mcp/memory",
+                MemoryFramework.MEM0.rootPathProperty(),
+                "/v1/mcp/common/mem0",
+                "stargate.mcp.auth.public-path-prefix",
+                "/api/json"));
+    assertThat(
+            config
+                .getValue("quarkus.http.auth.permission.mcp-metadata.paths", String.class)
+                .split(","))
+        .containsExactly(
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-protected-resource/api/json/v1/mcp",
+            "/.well-known/oauth-protected-resource/api/json/v1/mcp/memory",
+            "/.well-known/oauth-protected-resource/api/json/v1/mcp/common/mem0");
   }
 
   @ParameterizedTest
@@ -305,9 +333,26 @@ class McpEndpointConfigSourceFactoryTest {
     assertThat(config.getValue(McpEndpointConfigSourceFactory.METADATA_PATH, String.class))
         .isEqualTo(path);
     assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.paths", String.class))
-        .isEqualTo(path);
+        .isEqualTo(path + "," + path + "/service/tools");
     assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.policy", String.class))
         .isEqualTo("permit");
+  }
+
+  @Test
+  void publicPathPrefixAddsPrefixedMetadataPathToPublicPermissions() {
+    var config =
+        config(
+            Map.of(
+                "quarkus.http.root-path",
+                "/",
+                "quarkus.mcp.server.http.root-path",
+                "/v1/mcp",
+                "stargate.mcp.auth.public-path-prefix",
+                "/api/json"));
+    assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.paths", String.class))
+        .isEqualTo(
+            "/.well-known/oauth-protected-resource,"
+                + "/.well-known/oauth-protected-resource/api/json/v1/mcp");
   }
 
   @Test

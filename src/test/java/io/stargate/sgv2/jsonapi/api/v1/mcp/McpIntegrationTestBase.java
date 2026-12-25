@@ -18,6 +18,7 @@ import io.vertx.core.json.JsonObject;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.Map;
 import java.util.function.Consumer;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -162,15 +163,13 @@ public abstract class McpIntegrationTestBase {
   }
 
   /**
-   * Assert that the response is a successful status-only (ok:1) response with no error, no
-   * structured content, and no text content.
+   * Assert that the response is a successful status-only (ok:1) response with no error and no data.
    */
   protected Consumer<ToolResponse> assertStatusOnlyOk() {
     return response -> {
       assertFalse(response.isError());
       assertNotNull(response._meta());
-      assertNull(response.structuredContent());
-      assertThat(response.content()).isEmpty();
+      assertVisibleResult(response, "status");
 
       var status = (JsonObject) response._meta().get(MetaKey.of("status"));
       assertNotNull(status, "Status should not be null");
@@ -188,13 +187,27 @@ public abstract class McpIntegrationTestBase {
     return response -> {
       assertFalse(response.isError());
       assertNotNull(response._meta());
-      assertNull(response.structuredContent());
-      assertThat(response.content()).isEmpty();
+      assertVisibleResult(response, "status");
 
       var status = (JsonObject) response._meta().get(MetaKey.of("status"));
       assertNotNull(status, "Status should not be null");
       statusAssertions.accept(status);
     };
+  }
+
+  /**
+   * Clients show their model either the text or the structured content, so the two must hold the
+   * same JSON.
+   */
+  private static void assertVisibleResult(ToolResponse response, String... fields) {
+    assertThat(response.content()).hasSize(1);
+    var text = new JsonObject(response.firstContent().asText().text());
+    // The MCP server widens floats to doubles in the structured content, 0.1 is 0.10000000149011612
+    assertThat(text)
+        .usingRecursiveComparison()
+        .withComparatorForType(Comparator.comparing(Double::floatValue), Double.class)
+        .isEqualTo(response.structuredContent());
+    assertThat(fields).isSubsetOf(text.fieldNames());
   }
 
   private static void assertServerInfoOnly(ToolResponse response) {
@@ -207,17 +220,16 @@ public abstract class McpIntegrationTestBase {
   }
 
   /**
-   * Assert that an error response has server metadata and an empty content field. Then apply
-   * additional assertions to the error JsonArray extracted from structuredContent.
+   * Assert that an error response has server metadata and visible error text. Then apply additional
+   * assertions to the error JsonArray extracted from structuredContent.
    *
    * @param errorsAssertions additional assertions to run on the error JsonArray
    */
   protected Consumer<ToolResponse> assertErrorOnly(Consumer<JsonArray> errorsAssertions) {
     return response -> {
-      assertThat(response.content()).isEmpty();
+      assertVisibleResult(response, "errors");
       assertServerInfoOnly(response);
       assertTrue(response.isError());
-      assertThat(response.structuredContent()).isNotNull();
 
       var errors = (JsonObject) response.structuredContent();
       assertTrue(errors.containsKey("errors"));
@@ -228,17 +240,16 @@ public abstract class McpIntegrationTestBase {
   }
 
   /**
-   * Assert that a data response has server metadata, an empty content field, and no error. Then
-   * apply additional assertions to the data held in structuredContent.
+   * Assert that a data response has server metadata, visible text, and no error. Then apply
+   * additional assertions to the data held in structuredContent.
    *
    * @param dataAssertions additional assertions to run on the data JsonObject
    */
   protected Consumer<ToolResponse> assertDataOnly(Consumer<JsonObject> dataAssertions) {
     return response -> {
       assertFalse(response.isError());
-      assertThat(response.content()).isEmpty();
+      assertVisibleResult(response);
       assertServerInfoOnly(response);
-      assertNotNull(response.structuredContent());
 
       var data = (JsonObject) response.structuredContent();
       dataAssertions.accept(data);
@@ -246,8 +257,8 @@ public abstract class McpIntegrationTestBase {
   }
 
   /**
-   * Assert data and status response is valid (no content and error), then apply additional
-   * assertions on the structuredContent holds the data and meta_ contains the status.
+   * Assert data and status response is valid (no error), then apply additional assertions on the
+   * structuredContent holds the data and meta_ contains the status.
    *
    * @param dataAssertions additional assertions to run on the data JsonObject
    * @param statusAssertions additional assertions to run on the status JsonObject
@@ -256,9 +267,8 @@ public abstract class McpIntegrationTestBase {
       Consumer<JsonObject> dataAssertions, Consumer<JsonObject> statusAssertions) {
     return response -> {
       assertFalse(response.isError());
-      assertThat(response.content()).isEmpty();
+      assertVisibleResult(response, "status");
       assertNotNull(response._meta());
-      assertNotNull(response.structuredContent());
 
       var data = (JsonObject) response.structuredContent();
       dataAssertions.accept(data);

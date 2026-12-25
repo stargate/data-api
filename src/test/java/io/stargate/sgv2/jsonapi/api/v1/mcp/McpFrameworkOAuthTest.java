@@ -3,14 +3,20 @@ package io.stargate.sgv2.jsonapi.api.v1.mcp;
 import static io.restassured.RestAssured.given;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.request;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.rpcPayload;
+import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.toolPayload;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.AUTH_SERVER;
+import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.FIRST_ORG;
+import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.FIRST_SUBJECT;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.METADATA_PATH;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.PUBLIC_BASE;
+import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.tokenWithClaim;
+import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthTestSupport.tokenWithScope;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import io.stargate.sgv2.jsonapi.testresource.NoGlobalResourcesTestProfile;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -26,6 +32,7 @@ class McpFrameworkOAuthTest {
   private static final String MEM0_RESOURCE = PUBLIC_BASE + MEM0_PATH;
   private static final String MEM0_METADATA_PATH = METADATA_PATH + MEM0_PATH;
   private static final String SUPERMEMORY_PATH = "/v1/mcp/common/supermemory";
+  private static final String APPROVED_ORIGIN = "https://app.example.test";
 
   @Test
   void noTokenIs401WithTheFrameworkMetadata() {
@@ -54,6 +61,83 @@ class McpFrameworkOAuthTest {
 
     assertThat(response.statusCode()).as(response.asString()).isEqualTo(404);
     assertThat(given().get(METADATA_PATH + SUPERMEMORY_PATH).statusCode()).isEqualTo(404);
+    assertThat(
+            given()
+                .header("Origin", APPROVED_ORIGIN)
+                .header("Access-Control-Request-Method", "GET")
+                .options(METADATA_PATH + SUPERMEMORY_PATH)
+                .statusCode())
+        .isEqualTo(404);
+  }
+
+  @Test
+  void frameworkMetadataSupportsCorsPreflight() {
+    var preflight =
+        given()
+            .header("Origin", APPROVED_ORIGIN)
+            .header("Access-Control-Request-Method", "GET")
+            .header("Access-Control-Request-Headers", "MCP-Protocol-Version")
+            .options(MEM0_METADATA_PATH);
+
+    assertThat(preflight.statusCode()).isEqualTo(204);
+    assertThat(preflight.header("Access-Control-Allow-Origin")).isEqualTo(APPROVED_ORIGIN);
+    assertThat(preflight.header("Access-Control-Allow-Methods")).isEqualTo("GET");
+    assertThat(preflight.header("Access-Control-Allow-Headers")).isEqualTo("MCP-Protocol-Version");
+    assertThat(preflight.header("Access-Control-Max-Age")).isEqualTo("600");
+  }
+
+  @Test
+  void frameworkTokenListsToolsFiltersByAuthorizationDetailsAndEnforcesScopeBeforeArguments() {
+    String allAccess =
+        tokenWithScope(FIRST_SUBJECT, FIRST_ORG, "write-role", "astra:db:write", MEM0_RESOURCE);
+    var fullCatalog =
+        request("tools/list")
+            .header("Authorization", "Bearer " + allAccess)
+            .body(rpcPayload(1, "tools/list", Map.of()))
+            .post(MEM0_PATH);
+    assertThat(fullCatalog.statusCode()).as(fullCatalog.asString()).isEqualTo(200);
+    List<String> allTools = fullCatalog.jsonPath().getList("result.tools.name", String.class);
+    assertThat(allTools)
+        .containsExactlyInAnyOrder(
+            "add_memory",
+            "search_memories",
+            "get_memories",
+            "get_memory",
+            "update_memory",
+            "delete_memory",
+            "delete_all_memories");
+    assertThat(allTools)
+        .allSatisfy(name -> assertThat(McpOAuthScope.requiredForTool(name)).as(name).isPresent());
+
+    String readOnlyDetails =
+        tokenWithClaim(
+            "astra:db:read",
+            "astra_auth_details",
+            List.of(Map.of("type", "astra_database", "actions", List.of("read"))),
+            MEM0_RESOURCE);
+    var filteredCatalog =
+        request("tools/list")
+            .header("Authorization", "Bearer " + readOnlyDetails)
+            .body(rpcPayload(1, "tools/list", Map.of()))
+            .post(MEM0_PATH);
+    assertThat(filteredCatalog.statusCode()).as(filteredCatalog.asString()).isEqualTo(200);
+    assertThat(filteredCatalog.jsonPath().getList("result.tools.name", String.class))
+        .containsExactlyInAnyOrder("search_memories", "get_memories", "get_memory");
+
+    var writeAttempt =
+        request("tools/call")
+            .header("Mcp-Name", "add_memory")
+            .header("Authorization", "Bearer " + readOnlyDetails)
+            .body(toolPayload(1, "add_memory", Map.of("bogus", 1)))
+            .post(MEM0_PATH);
+    assertThat(writeAttempt.statusCode()).as(writeAttempt.asString()).isEqualTo(403);
+    assertThat(writeAttempt.header("WWW-Authenticate"))
+        .contains(
+            "resource_metadata=\"" + PUBLIC_BASE + MEM0_METADATA_PATH + "\"",
+            "error=\"insufficient_scope\"",
+            "scope=\"astra:db:write\"");
+    assertThat(writeAttempt.jsonPath().getString("error.message"))
+        .isEqualTo("Insufficient OAuth scope: requires astra:db:write");
   }
 
   public static class FrameworkOAuthProfile implements NoGlobalResourcesTestProfile {
@@ -65,6 +149,7 @@ class McpFrameworkOAuthTest {
           Map.entry("quarkus.mcp.server.mem0.http.root-path", MEM0_PATH),
           Map.entry("quarkus.mcp.server.supermemory.http.root-path", SUPERMEMORY_PATH),
           Map.entry("stargate.jsonapi.mcp.common.frameworks", "mem0"),
+          Map.entry("stargate.jsonapi.mcp.allowed-origins", APPROVED_ORIGIN),
           Map.entry("stargate.auth.bearer.enabled", "true"),
           Map.entry("stargate.mcp.auth.server-url", AUTH_SERVER),
           Map.entry("stargate.mcp.auth.public-base-url", PUBLIC_BASE),

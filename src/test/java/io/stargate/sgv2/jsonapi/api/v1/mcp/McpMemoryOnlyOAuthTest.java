@@ -49,6 +49,7 @@ class McpMemoryOnlyOAuthTest {
   @Test
   void defaultMetadataAndChallengeAreNotPublished() {
     assertThat(given().get(METADATA_PATH).statusCode()).isEqualTo(404);
+    assertThat(given().get(METADATA_PATH + "/v1/mcp").statusCode()).isEqualTo(404);
 
     var response =
         request("tools/list").body(rpcPayload(1, "tools/list", Map.of())).post("/v1/mcp");
