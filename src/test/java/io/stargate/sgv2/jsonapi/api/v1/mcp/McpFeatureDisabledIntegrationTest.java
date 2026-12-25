@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 @QuarkusTestResource(
     value = McpFeatureDisabledIntegrationTest.TestResource.class,
     restrictToAnnotatedClass = true)
-public class McpFeatureDisabledIntegrationTest extends McpIntegrationTestBase {
+class McpFeatureDisabledIntegrationTest extends McpIntegrationTestBase {
 
   /** Custom test resource that disables the MCP feature flag. */
   public static class TestResource extends DseTestResource {
@@ -39,13 +39,13 @@ public class McpFeatureDisabledIntegrationTest extends McpIntegrationTestBase {
   }
 
   @Test
-  public void restCommandsStillWorkWhenMcpDisabled() {
+  void restCommandsStillWorkWhenMcpDisabled() {
     // REST API commands should still function even when MCP feature flag is disabled
     assertDatabaseCommand().postFindEmbeddingProviders().wasSuccessful();
   }
 
   @Test
-  public void failToolCallWithMCPDisabled() {
+  void failToolCallWithMCPDisabled() {
     callToolAndAssert(
         CommandName.Names.FIND_KEYSPACES,
         Map.of(),
@@ -59,9 +59,22 @@ public class McpFeatureDisabledIntegrationTest extends McpIntegrationTestBase {
   }
 
   @Test
-  public void okToolCallWithHeaderEnableMCP() {
+  void toolErrorIsTaggedCompleteOverRawHttp() {
+    var response = rawToolCall(1, CommandName.Names.FIND_KEYSPACES, Map.of());
+
+    // One JSON body rather than an SSE stream, so there are no event IDs to resume.
+    assertThat(response.contentType()).startsWith("application/json");
+    assertNull(response.header("Mcp-Session-Id"));
+    var result = McpHttpTestSupport.assertResponseComplete(response, 1);
+    assertTrue(result.getBoolean("isError"));
+    assertNotNull(result.getJsonObject("_meta").getJsonObject(McpHttpTestSupport.SERVER_INFO));
+  }
+
+  @Test
+  void okToolCallWithHeaderEnableMCP() {
     var mcpClientWithHeaderEnable =
         McpAssured.newStreamableClient()
+            .setStateless()
             .setBaseUri(URI.create(MCP_HOSTNAME + getTestPort()))
             .setMcpPath(MCP_PATH)
             .setAdditionalHeaders(msg -> authHeaders().add(ApiFeature.MCP.httpHeaderName(), "true"))

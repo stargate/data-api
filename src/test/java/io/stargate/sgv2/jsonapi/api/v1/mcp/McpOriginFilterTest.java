@@ -166,7 +166,8 @@ class McpOriginFilterTest {
   }
 
   @Test
-  void preflightAllowsProviderFeatureAndLegacyTokenHeaders() {
+  void preflightAllowsProviderFeatureSessionAndLegacyTokenHeaders() {
+    assertThat(McpOriginFilter.ALLOWED_METHODS.split(",\\s*")).containsExactly("POST", "DELETE");
     assertThat(McpOriginFilter.ALLOWED_HEADERS.split(",\\s*"))
         .contains(
             "Authorization",
@@ -174,6 +175,7 @@ class McpOriginFilterTest {
             "MCP-Protocol-Version",
             "Mcp-Method",
             "Mcp-Name",
+            "Mcp-Session-Id",
             "Token",
             "x-embedding-api-key",
             "x-embedding-access-id",
@@ -181,6 +183,8 @@ class McpOriginFilterTest {
             "reranking-api-key",
             "Feature-Flag-mcp",
             "Feature-Flag-request-tracing");
+    assertThat(McpOriginFilter.EXPOSED_HEADERS.split(",\\s*"))
+        .containsExactly("WWW-Authenticate", "Mcp-Session-Id");
   }
 
   @ParameterizedTest
