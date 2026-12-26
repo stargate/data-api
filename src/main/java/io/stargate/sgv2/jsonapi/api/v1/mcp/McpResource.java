@@ -3,6 +3,7 @@ package io.stargate.sgv2.jsonapi.api.v1.mcp;
 import static io.stargate.sgv2.jsonapi.config.constants.DocumentConstants.Fields.VECTOR_EMBEDDING_TEXT_FIELD;
 import static io.stargate.sgv2.jsonapi.util.CqlIdentifierUtil.cqlIdentifierFromUserInput;
 
+import com.datastax.oss.driver.api.core.CqlIdentifier;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkiverse.mcp.server.Cancellation;
@@ -28,6 +29,8 @@ import io.stargate.sgv2.jsonapi.api.request.tenant.RequestTenantResolver;
 import io.stargate.sgv2.jsonapi.api.request.token.RequestAuthTokenResolver;
 import io.stargate.sgv2.jsonapi.api.security.McpOAuthMetadata;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
+import io.stargate.sgv2.jsonapi.config.feature.ApiFeatures;
+import io.stargate.sgv2.jsonapi.config.feature.FeaturesConfig;
 import io.stargate.sgv2.jsonapi.exception.APIException;
 import io.stargate.sgv2.jsonapi.exception.APISecurityException;
 import io.stargate.sgv2.jsonapi.exception.SchemaException;
@@ -41,6 +44,7 @@ import io.stargate.sgv2.jsonapi.service.embedding.operation.EmbeddingProviderFac
 import io.stargate.sgv2.jsonapi.service.processor.MeteredCommandProcessor;
 import io.stargate.sgv2.jsonapi.service.reranking.operation.RerankingProviderFactory;
 import io.stargate.sgv2.jsonapi.service.schema.*;
+import io.stargate.sgv2.jsonapi.service.schema.tables.TableSchemaObject;
 import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
@@ -53,10 +57,12 @@ import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.eclipse.microprofile.jwt.JsonWebToken;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -157,10 +163,19 @@ public class McpResource {
    * io.stargate.sgv2.jsonapi.api.v1.KeyspaceResource}
    */
   public Uni<CommandContext<?>> buildKeyspaceContext(String keyspace, KeyspaceCommand command) {
+    return buildKeyspaceContext(keyspace, command, null);
+  }
+
+  private Uni<CommandContext<?>> buildKeyspaceContext(
+      String keyspace, KeyspaceCommand command, ApiFeature requiredFeature) {
     return Uni.createFrom()
         .deferred(
             () -> {
               var requestContext = createRequestContext();
+              if (requiredFeature != null
+                  && !requestContext.apiFeatures().isFeatureEnabled(requiredFeature)) {
+                throw featureNotEnabled(requiredFeature);
+              }
               var keyspaceIdentifier =
                   SchemaObjectIdentifier.forKeyspace(
                       requestContext.tenant(), cqlIdentifierFromUserInput(keyspace));
@@ -180,19 +195,73 @@ public class McpResource {
   }
 
   /**
-   * Process a collection-level command. This is fully asynchronous as it needs to resolve the
-   * SchemaObject dynamically from the SchemaCache, configure Vector search context if applicable,
-   * before delegating execution to processCommand.
+   * Process a collection-level command and map its result to an MCP tool response. See {@link
+   * #runTableCommand} for how the schema object is resolved.
    */
   public Uni<ToolResponse> processCollectionCommand(
       String keyspace, String collection, CollectionCommand command) {
-    return processCommand(
+    return runSchemaObjectCommand(
+            keyspace,
+            collection,
+            command,
+            ApiFeature.MCP,
+            command.isForceSchemaRefresh(),
+            false,
+            Set.of())
+        .map(this::toToolResponse);
+  }
+
+  /**
+   * Run a command on a table and return its {@link CommandResult}, so that one MCP tool call can
+   * chain several commands. This is fully asynchronous as it needs to resolve the SchemaObject
+   * dynamically from the SchemaCache and configure Vector search context if applicable, before
+   * delegating execution to the command processor. It applies everything {@link #processCommand}
+   * applies: request logging, the OAuth scope check, command validation, setup failure handling and
+   * closing the command context.
+   *
+   * <p>Accepts tables only. When the name resolves to a collection, or to a table missing any of
+   * {@code requiredColumns}, the result carries {@code MCP_MEMORY_TABLE_INCOMPATIBLE} and the
+   * command is not executed.
+   *
+   * @param requiredFeature The feature that must be enabled, otherwise the result carries the
+   *     feature's "not enabled" error and the command is not executed
+   * @param forceSchemaRefresh Whether to bypass the schema cache when resolving the table
+   * @param requiredColumns Column names that must exist on the resolved table, or empty to skip the
+   *     column check
+   */
+  public Uni<CommandResult> runTableCommand(
+      String keyspace,
+      String table,
+      CollectionCommand command,
+      ApiFeature requiredFeature,
+      boolean forceSchemaRefresh,
+      Set<String> requiredColumns) {
+    return runSchemaObjectCommand(
+        keyspace, table, command, requiredFeature, forceSchemaRefresh, true, requiredColumns);
+  }
+
+  /**
+   * Runs a command on a table or collection; {@code tableOnly} rejects collections and verifies
+   * {@code requiredColumns} before creating an embedding provider or executing the command.
+   */
+  private Uni<CommandResult> runSchemaObjectCommand(
+      String keyspace,
+      String table,
+      CollectionCommand command,
+      ApiFeature requiredFeature,
+      boolean forceSchemaRefresh,
+      boolean tableOnly,
+      Set<String> requiredColumns) {
+    return runCommand(
         keyspace,
         () -> {
           var requestContext = createRequestContext();
+          if (!requestContext.apiFeatures().isFeatureEnabled(requiredFeature)) {
+            throw featureNotEnabled(requiredFeature);
+          }
           var unscopedSchemaIdentifier =
               new UnscopedSchemaObjectIdentifier.DefaultKeyspaceScopedName(
-                  cqlIdentifierFromUserInput(keyspace), cqlIdentifierFromUserInput(collection));
+                  cqlIdentifierFromUserInput(keyspace), cqlIdentifierFromUserInput(table));
 
           return schemaObjectCacheSupplier
               .get()
@@ -200,9 +269,42 @@ public class McpResource {
                   requestContext,
                   unscopedSchemaIdentifier,
                   requestContext.userAgent(),
-                  command.isForceSchemaRefresh())
+                  forceSchemaRefresh)
               .map(
                   schemaObject -> {
+                    if (tableOnly && schemaObject.type() != SchemaObjectType.TABLE) {
+                      // Thrown before any context exists, so there is nothing to close.
+                      throw SchemaException.Code.MCP_MEMORY_TABLE_INCOMPATIBLE.get(
+                          "keyspace",
+                          keyspace,
+                          "table",
+                          table,
+                          "detail",
+                          "It is a collection, not a table.");
+                    }
+                    if (tableOnly
+                        && !requiredColumns.isEmpty()
+                        && schemaObject instanceof TableSchemaObject tableSchema
+                        && tableSchema.tableMetadata() != null) {
+                      Set<String> existing =
+                          tableSchema.tableMetadata().getColumns().keySet().stream()
+                              .map(CqlIdentifier::asInternal)
+                              .collect(Collectors.toSet());
+                      List<String> missing =
+                          requiredColumns.stream()
+                              .filter(column -> !existing.contains(column))
+                              .sorted()
+                              .toList();
+                      if (!missing.isEmpty()) {
+                        throw SchemaException.Code.MCP_MEMORY_TABLE_INCOMPATIBLE.get(
+                            "keyspace",
+                            keyspace,
+                            "table",
+                            table,
+                            "detail",
+                            "Missing expected columns: " + String.join(", ", missing) + ".");
+                      }
+                    }
                     VectorColumnDefinition vectorColDef = null;
                     if (schemaObject.type() == SchemaObjectType.COLLECTION) {
                       vectorColDef =
@@ -240,7 +342,62 @@ public class McpResource {
                         .build();
                   });
         },
-        command);
+        command,
+        requiredFeature);
+  }
+
+  /**
+   * Run a keyspace-level command and return its {@link CommandResult}, with the same handling as
+   * {@link #runTableCommand}.
+   *
+   * @param requiredFeature The feature that must be enabled, otherwise the result carries the
+   *     feature's "not enabled" error and the command is not executed
+   */
+  public Uni<CommandResult> runKeyspaceCommand(
+      String keyspace, KeyspaceCommand command, ApiFeature requiredFeature) {
+    return runCommand(
+        keyspace,
+        () -> buildKeyspaceContext(keyspace, command, requiredFeature),
+        command,
+        requiredFeature);
+  }
+
+  /**
+   * Checks authorization details (when bearer auth is enabled) and the required feature flag before
+   * a multi-command MCP tool validates arguments or runs preliminary reads.
+   *
+   * @param keyspace The target keyspace, or null when no valid keyspace is known yet
+   * @param requiredFeature The feature flag required for the tool
+   * @param requiredScope The scope representing the tool's action in {@code astra_auth_details}
+   * @return Empty when allowed, or the {@link APIException} that ends the tool call
+   */
+  public Optional<APIException> checkToolAccess(
+      String keyspace, ApiFeature requiredFeature, McpOAuthScope requiredScope) {
+    RoutingContext routingContext = routingContextProvider.get();
+    McpRequestLogging.activate(routingContext);
+    if (oauthMetadata.bearerEnabled()) {
+      var databaseId = tenantResolver.get().resolve(routingContext, null).toString();
+      if (!(securityIdentityProvider.get().getPrincipal() instanceof JsonWebToken jwt)) {
+        return Optional.of(
+            APISecurityException.Code.TOKEN_AUTHORIZATION_DETAILS_DENIED.get(
+                "reason", "no JWT principal is present"));
+      }
+      var denial =
+          requiredScope.denialReason(jwt.getClaim("astra_auth_details"), databaseId, keyspace);
+      if (denial.isPresent()) {
+        return Optional.of(
+            APISecurityException.Code.TOKEN_AUTHORIZATION_DETAILS_DENIED.get(
+                "reason", denial.get()));
+      }
+    }
+    var features =
+        ApiFeatures.fromConfigAndRequest(
+            ConfigPreLoader.getPreLoadOrEmpty().get(FeaturesConfig.class),
+            new RequestContext.HttpHeaderAccess(routingContext.request().headers()));
+    if (!features.isFeatureEnabled(requiredFeature)) {
+      return Optional.of(featureNotEnabled(requiredFeature));
+    }
+    return Optional.empty();
   }
 
   /**
@@ -258,6 +415,14 @@ public class McpResource {
 
   public Uni<ToolResponse> processCommand(
       String keyspace, Supplier<Uni<CommandContext<?>>> contextSupplier, Command command) {
+    return runCommand(keyspace, contextSupplier, command, ApiFeature.MCP).map(this::toToolResponse);
+  }
+
+  private Uni<CommandResult> runCommand(
+      String keyspace,
+      Supplier<Uni<CommandContext<?>>> contextSupplier,
+      Command command,
+      ApiFeature requiredFeature) {
     return Uni.createFrom()
         .deferred(
             () -> {
@@ -285,12 +450,12 @@ public class McpResource {
                           failure == null
                               // Command metrics read the clauses again and can rethrow an API
                               // error after the processor has handled it. HTTP maps it here too.
-                              ? executeCommand(context, command)
+                              ? executeCommand(context, command, requiredFeature)
                                   .map(result -> filterKeyspacesResult(context, command, result))
                                   .onFailure(APIException.class)
                                   .recoverWithUni(this::handleSetupFailure)
                               : handleSetupFailure(failure))
-                  .map(result -> toToolResponse(capturedContext, result))
+                  .invoke(result -> challengeIfUnauthenticated(capturedContext, result))
                   .invoke(result -> McpRequestLogging.commandCompleted(command, result))
                   .onFailure()
                   .invoke(failure -> McpRequestLogging.commandFailed(command));
@@ -305,7 +470,11 @@ public class McpResource {
         .ifPresent(scope -> requireOAuthScope(routingContextProvider.get(), scope));
   }
 
-  private ToolResponse toToolResponse(RoutingContext routingContext, CommandResult result) {
+  private ToolResponse toToolResponse(CommandResult result) {
+    return result.toToolResponse();
+  }
+
+  private void challengeIfUnauthenticated(RoutingContext routingContext, CommandResult result) {
     if (oauthMetadata.bearerEnabled()
         && result.errors().stream()
             .anyMatch(
@@ -313,7 +482,6 @@ public class McpResource {
                     APISecurityException.Code.UNAUTHENTICATED_REQUEST
                         .name()
                         .equals(error.errorCode()))) {
-      // A token revoked or expired at the database must trigger OAuth refresh via HTTP 401.
       var context = routingContext != null ? routingContext : routingContextProvider.get();
       context
           .response()
@@ -324,7 +492,6 @@ public class McpResource {
           "Authentication token is no longer accepted by the database",
           JsonRpcErrorCodes.SECURITY_ERROR);
     }
-    return result.toToolResponse();
   }
 
   private void requireOAuthScope(RoutingContext context, McpOAuthScope requiredScope) {
@@ -419,16 +586,17 @@ public class McpResource {
     };
   }
 
-  private Uni<CommandResult> executeCommand(CommandContext<?> context, Command command) {
+  private Uni<CommandResult> executeCommand(
+      CommandContext<?> context, Command command, ApiFeature requiredFeature) {
     // Defer the feature check and processor call so synchronous failures still close the context.
     return Uni.createFrom()
         .deferred(
             () -> {
-              if (!context.apiFeatures().isFeatureEnabled(ApiFeature.MCP)) {
+              if (!context.apiFeatures().isFeatureEnabled(requiredFeature)) {
                 return Uni.createFrom()
                     .item(
                         CommandResult.statusOnlyBuilder(context.requestTracing())
-                            .addThrowable(SchemaException.Code.MCP_FEATURE_NOT_ENABLED.get())
+                            .addThrowable(featureNotEnabled(requiredFeature))
                             .build());
               }
               return meteredCommandProcessor.processCommand(context, command);
@@ -445,6 +613,15 @@ public class McpResource {
                     e);
               }
             });
+  }
+
+  private static APIException featureNotEnabled(ApiFeature feature) {
+    return switch (feature) {
+      case MCP -> SchemaException.Code.MCP_FEATURE_NOT_ENABLED.get();
+      case MCP_MEMORY -> SchemaException.Code.MCP_MEMORY_FEATURE_NOT_ENABLED.get();
+      default ->
+          throw new IllegalArgumentException("No MCP feature-not-enabled error for " + feature);
+    };
   }
 
   private Uni<CommandResult> handleSetupFailure(Throwable failure) {

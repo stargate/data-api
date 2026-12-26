@@ -41,6 +41,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 @TestProfile(McpProtocolTest.Profile.class)
 class McpProtocolTest {
   private static final String MCP_PATH = "/v1/mcp";
+  private static final String MEMORY_PATH = "/v1/mcp/memory";
   private static final List<String> SUPPORTED_VERSIONS =
       List.of(CURRENT_PROTOCOL_VERSION, "2025-11-25", "2025-06-18");
   private static final int TOOLS_PER_PAGE = 12;
@@ -111,7 +112,13 @@ class McpProtocolTest {
   @Test
   void listsEveryRegisteredToolInOrderAcrossPages() {
     var names = new ArrayList<String>();
-    toolManager.forEach(tool -> names.add(tool.name()));
+    // The memory server's tools are listed at /v1/mcp/memory, not here.
+    toolManager.forEach(
+        tool -> {
+          if (!tool.serverNames().contains("memory")) {
+            names.add(tool.name());
+          }
+        });
     assertThat(names).hasSizeGreaterThan(2 * TOOLS_PER_PAGE);
 
     assertToolPages(names);
@@ -282,7 +289,7 @@ class McpProtocolTest {
   @ParameterizedTest
   @ValueSource(strings = {"2025-06-18", "2025-11-25"})
   void olderClientInitializesAndListsTools(String version) {
-    var response = initializeOlderClient(version);
+    var response = initializeOlderClient(MCP_PATH, version);
 
     assertThat(response.statusCode()).as(response.asString()).isEqualTo(200);
     assertThat(response.jsonPath().getString("result.protocolVersion")).isEqualTo(version);
@@ -304,16 +311,36 @@ class McpProtocolTest {
     assertListsTools(authorized(bareRequest()).header("MCP-Protocol-Version", version));
   }
 
-  @Test
-  void rejectsInitializeWithAnUnsupportedRevision() {
-    var response = initializeOlderClient("2025-03-26");
+  /** The memory endpoint is a separate MCP server, which does not inherit these settings. */
+  @ParameterizedTest
+  @ValueSource(strings = {"2025-06-18", "2025-11-25"})
+  void olderClientCanUseTheMemoryEndpoint(String version) {
+    var response = initializeOlderClient(MEMORY_PATH, version);
+    assertThat(response.statusCode()).as(response.asString()).isEqualTo(200);
+    assertThat(response.jsonPath().getString("result.protocolVersion")).isEqualTo(version);
+
+    for (var sessionId :
+        List.of(response.header("Mcp-Session-Id"), "session-from-another-instance")) {
+      var tools =
+          olderRequest(version, sessionId)
+              .body(rpcPayload(2, "tools/list", Map.of(), null))
+              .post(MEMORY_PATH);
+      assertThat(tools.statusCode()).as(tools.asString()).isEqualTo(200);
+      assertThat(tools.jsonPath().getList("result.tools.name")).contains("search_memory");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {MCP_PATH, MEMORY_PATH})
+  void rejectsInitializeWithAnUnsupportedRevision(String path) {
+    var response = initializeOlderClient(path, "2025-03-26");
 
     assertRpcError(response, 400, UNSUPPORTED_PROTOCOL_VERSION);
     assertThat(response.header("Mcp-Session-Id")).isNull();
   }
 
   /** An older client sends initialize with no MCP-Protocol-Version header or _meta. */
-  private static Response initializeOlderClient(String version) {
+  private static Response initializeOlderClient(String path, String version) {
     var params =
         Map.<String, Object>of(
             "protocolVersion",
@@ -322,7 +349,7 @@ class McpProtocolTest {
             Map.of(),
             "clientInfo",
             Map.of("name", "protocol-test", "version", "1"));
-    return authorized(bareRequest()).body(rpcPayload(1, "initialize", params, null)).post(MCP_PATH);
+    return authorized(bareRequest()).body(rpcPayload(1, "initialize", params, null)).post(path);
   }
 
   private static RequestSpecification olderRequest(String version, String sessionId) {
@@ -413,14 +440,15 @@ class McpProtocolTest {
     assertThat(response.statusCode()).isEqualTo(404);
   }
 
-  @Test
-  void legacyHttpSseRoutesAreRemoved() {
-    assertThat(authorized(given()).get(MCP_PATH + "/sse").statusCode()).isEqualTo(404);
+  @ParameterizedTest
+  @ValueSource(strings = {MCP_PATH, MEMORY_PATH})
+  void legacyHttpSseRoutesAreRemoved(String path) {
+    assertThat(authorized(given()).get(path + "/sse").statusCode()).isEqualTo(404);
     assertThat(
             authorized(given())
                 .contentType("application/json")
                 .body("{}")
-                .post(MCP_PATH + "/messages/obsolete-session")
+                .post(path + "/messages/obsolete-session")
                 .statusCode())
         .isEqualTo(404);
   }

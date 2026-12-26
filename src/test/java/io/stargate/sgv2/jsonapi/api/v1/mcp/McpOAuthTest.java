@@ -1,5 +1,6 @@
 package io.stargate.sgv2.jsonapi.api.v1.mcp;
 
+import static io.restassured.RestAssured.given;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.assertResponseComplete;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.assertRpcError;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.bareRequest;
@@ -86,6 +87,21 @@ class McpOAuthTest extends McpOAuthRoutingTestBase {
     assertThat(context.get().embedding().apiKey()).contains("embedding-key");
     assertThat(context.get().reranking().apiKey()).isEqualTo("reranking-key");
     assertThat(context.get().providerAuthToken()).isNull();
+  }
+
+  @Test
+  void memoryEndpointIsNotPublishedWhileItsFeatureIsOff() {
+    // This profile enables mcp but leaves mcp-memory unset, and lists no memory audience.
+    var response =
+        request("tools/list")
+            .body(McpHttpTestSupport.rpcPayload(1, "tools/list", Map.of()))
+            .post("/v1/mcp/memory");
+
+    assertThat(response.statusCode()).as(response.asString()).isEqualTo(401);
+    assertThat(String.valueOf(response.header("WWW-Authenticate")))
+        .doesNotContain("resource_metadata");
+    assertThat(given().get(McpOAuthTestSupport.METADATA_PATH + "/v1/mcp/memory").statusCode())
+        .isEqualTo(404);
   }
 
   @Test

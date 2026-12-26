@@ -40,11 +40,13 @@ public class McpOriginFilter {
   static final String OAUTH_ALLOWED_HEADERS =
       "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Session-Id, "
           + "x-embedding-api-key, x-embedding-access-id, x-embedding-secret-id, "
-          + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-request-tracing";
+          + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-mcp-memory, "
+          + "Feature-Flag-request-tracing";
   static final String ALLOWED_HEADERS =
       "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Session-Id, "
           + "Token, x-embedding-api-key, x-embedding-access-id, x-embedding-secret-id, "
-          + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-request-tracing";
+          + "reranking-api-key, Feature-Flag-mcp, Feature-Flag-mcp-memory, "
+          + "Feature-Flag-request-tracing";
   // Cache preflight responses for 10 minutes so browser clients do not preflight every tool call.
   public static final String PREFLIGHT_MAX_AGE = "600";
   // Lets an approved browser read the OAuth challenge and session ID across responses.
@@ -54,25 +56,39 @@ public class McpOriginFilter {
   private static final String REJECTION_BODY =
       "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Origin not allowed\"}}";
 
-  private final McpEndpointConfigSourceFactory.TransportPaths transportPaths;
+  private final List<McpEndpointConfigSourceFactory.TransportPaths> transportPaths;
   private final Set<String> allowedOrigins;
   private final String allowedHeaders;
 
   @Inject
   public McpOriginFilter(
       @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath,
+      @ConfigProperty(name = McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
+          Optional<String> memoryEndpointPath,
       @ConfigProperty(name = ALLOWED_ORIGINS) Optional<List<String>> allowedOrigins,
       AuthConfig authConfig) {
-    this(endpointPath, allowedOrigins, authConfig.bearer().enabled());
-  }
-
-  McpOriginFilter(String endpointPath, Optional<List<String>> allowedOrigins) {
-    this(endpointPath, allowedOrigins, false);
+    this(endpointPath, memoryEndpointPath, allowedOrigins, authConfig.bearer().enabled());
   }
 
   McpOriginFilter(
       String endpointPath, Optional<List<String>> allowedOrigins, boolean bearerEnabled) {
-    this.transportPaths = McpEndpointConfigSourceFactory.transportPaths(endpointPath);
+    this(endpointPath, Optional.empty(), allowedOrigins, bearerEnabled);
+  }
+
+  McpOriginFilter(
+      String endpointPath,
+      Optional<String> memoryEndpointPath,
+      Optional<List<String>> allowedOrigins) {
+    this(endpointPath, memoryEndpointPath, allowedOrigins, false);
+  }
+
+  McpOriginFilter(
+      String endpointPath,
+      Optional<String> memoryEndpointPath,
+      Optional<List<String>> allowedOrigins,
+      boolean bearerEnabled) {
+    this.transportPaths =
+        McpEndpointConfigSourceFactory.allTransportPaths(endpointPath, memoryEndpointPath);
     this.allowedOrigins = approvedOrigins(allowedOrigins.orElse(List.of()));
     this.allowedHeaders = bearerEnabled ? OAUTH_ALLOWED_HEADERS : ALLOWED_HEADERS;
   }
@@ -82,7 +98,7 @@ public class McpOriginFilter {
   }
 
   void filter(RoutingContext context) {
-    if (!transportPaths.matches(context.normalizedPath())) {
+    if (transportPaths.stream().noneMatch(paths -> paths.matches(context.normalizedPath()))) {
       context.next();
       return;
     }

@@ -6,12 +6,12 @@ import jakarta.json.JsonObject;
 import jakarta.json.JsonString;
 import jakarta.json.JsonValue;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /** Scope required for an MCP tool in addition to the underlying database permissions. */
 public enum McpOAuthScope {
@@ -21,11 +21,22 @@ public enum McpOAuthScope {
   // Drops have their own scope, and the admin scope does not include it.
   DROP("astra:db:drop");
 
-  private static final Map<String, McpOAuthScope> BY_TOOL_NAME =
-      Arrays.stream(CommandName.values())
-          .filter(McpOAuthScope::isMcpCommand)
-          .collect(
-              Collectors.toUnmodifiableMap(CommandName::getApiName, McpOAuthScope::requiredFor));
+  private static final Map<String, McpOAuthScope> BY_TOOL_NAME = buildToolScopes();
+
+  private static Map<String, McpOAuthScope> buildToolScopes() {
+    var map = new HashMap<String, McpOAuthScope>();
+    for (var command : CommandName.values()) {
+      if (isMcpCommand(command)) {
+        map.put(command.getApiName(), requiredFor(command));
+      }
+    }
+    map.put("search_memory", READ);
+    map.put("list_memories", READ);
+    map.put("store_memory", WRITE);
+    map.put("update_memory", WRITE);
+    map.put("delete_memory", WRITE);
+    return Map.copyOf(map);
+  }
 
   private final String value;
 

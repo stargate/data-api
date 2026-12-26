@@ -287,6 +287,12 @@ request-errors:
 
       Resend the command with a valid reranking service override, or omit the override to use the collection's default reranking configuration.
 
+  - scope:
+    code: MCP_MEMORY_INVALID_ARGUMENT
+    title: Invalid MCP memory argument
+    body: |-
+      ${detail}
+
   # unscoped because this touches both the sort and the options
   - scope:
     code: MISSING_RERANK_ON
@@ -425,6 +431,12 @@ request-errors:
     title: Invalid $vectorize value type
     body: |-
       Invalid $vectorize value: ${errorMessage}.
+
+  - scope: DOCUMENT
+    code: MCP_MEMORY_NOT_FOUND
+    title: MCP memory not found
+    body: |-
+      No memory with id '${memoryId}' exists ${location}. Check the memory id and scope with the list or search tool and try again.
 
   - scope: DOCUMENT
     code: MISSING_PRIMARY_KEY_COLUMNS
@@ -1525,6 +1537,24 @@ request-errors:
       MCP feature is not enabled for this database.
 
   - scope: SCHEMA
+    code: MCP_MEMORY_FEATURE_NOT_ENABLED
+    title: MCP memory feature not enabled
+    body: |-
+      MCP memory is not enabled for this database.
+
+  - scope: SCHEMA
+    code: MCP_MEMORY_SETUP_NOT_ALLOWED
+    title: MCP memory setup not allowed for this token
+    body: |-
+      This token cannot create the ${keyspace}.${table} table or its indexes that MCP memory needs. Repeat the call with a token that can create tables and indexes, or create the table and its indexes yourself.
+
+  - scope: SCHEMA
+    code: MCP_MEMORY_TABLE_INCOMPATIBLE
+    title: MCP memory table is incompatible
+    body: |-
+      ${keyspace}.${table} exists but is not the MCP memory table. MCP memory did not change it. ${detail} Use a different keyspace, or remove or rename the existing table or collection.
+
+  - scope: SCHEMA
     code: RERANKING_FEATURE_NOT_ENABLED
     title: Reranking feature not enabled
     body: |-
@@ -2454,6 +2484,12 @@ server-errors:
       Error Message: ${errorMessage}
       
       ${SNIPPET.RETRY_UNKNOWN}
+
+  - scope:
+    code: MCP_MEMORY_NOT_CONFIGURED
+    title: MCP memory has no embedding provider configured
+    body: |-
+      MCP memory has no embedding provider configured, so the ${table} table cannot be created. Ask the database operator to configure an embedding provider, model, and vector dimension for MCP memory.
 
   - scope:
     code: UNEXPECTED_SERVER_ERROR

@@ -36,7 +36,11 @@ class McpOriginFilterTest {
   private static final String APPROVED = "https://app.example.com";
 
   private final McpOriginFilter filter =
-      new McpOriginFilter(ENDPOINT, Optional.of(List.of(APPROVED)));
+      new McpOriginFilter(ENDPOINT, Optional.empty(), Optional.of(List.of(APPROVED)));
+  private static final String MEMORY_ENDPOINT = "/v1/mcp/memory";
+
+  private final McpOriginFilter memoryFilter =
+      new McpOriginFilter(ENDPOINT, Optional.of(MEMORY_ENDPOINT), Optional.of(List.of(APPROVED)));
   private final HttpServerRequest request = mock(HttpServerRequest.class);
   private final HttpServerResponse response = mock(HttpServerResponse.class, RETURNS_SELF);
   private final MultiMap responseHeaders = MultiMap.caseInsensitiveMultiMap();
@@ -137,6 +141,37 @@ class McpOriginFilterTest {
   }
 
   @Test
+  void rejectsUnapprovedOriginOnMemoryPath() {
+    givenRequest(HttpMethod.POST, origins("https://evil.example"));
+    when(context.normalizedPath()).thenReturn(MEMORY_ENDPOINT);
+
+    memoryFilter.filter(context);
+
+    assertRejected();
+  }
+
+  @Test
+  void doesNotRejectApprovedOriginOnMemoryPath() {
+    givenRequest(HttpMethod.POST, origins(APPROVED));
+    when(context.normalizedPath()).thenReturn(MEMORY_ENDPOINT);
+
+    memoryFilter.filter(context);
+
+    verify(context).next();
+    verify(response, never()).setStatusCode(403);
+  }
+
+  @Test
+  void memoryPathIsLeftAloneWhenNoMemoryEndpointIsConfigured() {
+    when(context.normalizedPath()).thenReturn(MEMORY_ENDPOINT);
+
+    filter.filter(context);
+
+    verify(context).next();
+    verify(context, never()).request();
+  }
+
+  @Test
   void rejectsARequestThatSendsSeveralOrigins() {
     // Even two approved values are refused, because a browser sends exactly one Origin.
     givenRequest(HttpMethod.POST, origins(APPROVED, APPROVED));
@@ -182,6 +217,7 @@ class McpOriginFilterTest {
             "x-embedding-secret-id",
             "reranking-api-key",
             "Feature-Flag-mcp",
+            "Feature-Flag-mcp-memory",
             "Feature-Flag-request-tracing");
     assertThat(McpOriginFilter.EXPOSED_HEADERS.split(",\\s*"))
         .containsExactly("WWW-Authenticate", "Mcp-Session-Id");
@@ -199,7 +235,9 @@ class McpOriginFilterTest {
     verify(response).setStatusCode(204);
     verify(response)
         .putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS, McpOriginFilter.OAUTH_ALLOWED_HEADERS);
-    assertThat(McpOriginFilter.OAUTH_ALLOWED_HEADERS.split(",\\s*")).doesNotContain("Token");
+    assertThat(McpOriginFilter.OAUTH_ALLOWED_HEADERS.split(",\\s*"))
+        .contains("Feature-Flag-mcp-memory")
+        .doesNotContain("Token");
   }
 
   @ParameterizedTest

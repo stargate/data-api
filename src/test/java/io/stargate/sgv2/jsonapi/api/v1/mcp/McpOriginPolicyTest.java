@@ -142,7 +142,7 @@ class McpOriginPolicyTest {
             "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, "
                 + "Mcp-Session-Id, Token, x-embedding-api-key, x-embedding-access-id, "
                 + "x-embedding-secret-id, reranking-api-key, Feature-Flag-mcp, "
-                + "Feature-Flag-request-tracing");
+                + "Feature-Flag-mcp-memory, Feature-Flag-request-tracing");
     assertThat(response.header("Access-Control-Max-Age")).isEqualTo("600");
     assertThat(response.header("Access-Control-Allow-Credentials")).isNull();
     assertThat(response.headers().getValues("Vary")).contains("Origin");
