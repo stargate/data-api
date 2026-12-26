@@ -9,7 +9,6 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.slf4j.Logger;
@@ -24,15 +23,14 @@ public class McpRequestLogging {
   private static final Set<String> METHODS = Set.of("server/discover", "tools/list", "tools/call");
 
   private final String endpointPath;
-  private final Optional<String> memoryEndpointPath;
+  private final McpMemoryEndpoints memoryEndpoints;
 
   @Inject
   public McpRequestLogging(
       @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath,
-      @ConfigProperty(name = McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
-          Optional<String> memoryEndpointPath) {
+      McpMemoryEndpoints memoryEndpoints) {
     this.endpointPath = Objects.requireNonNull(endpointPath, "endpointPath");
-    this.memoryEndpointPath = Objects.requireNonNull(memoryEndpointPath, "memoryEndpointPath");
+    this.memoryEndpoints = Objects.requireNonNull(memoryEndpoints, "memoryEndpoints");
   }
 
   void register(@Observes Filters filters) {
@@ -43,7 +41,8 @@ public class McpRequestLogging {
   void handle(RoutingContext context) {
     String path = context.normalizedPath();
     if (!isUnder(path, endpointPath)
-        && !memoryEndpointPath.map(m -> isUnder(path, m)).orElse(false)) {
+        && memoryEndpoints.configuredEndpointPaths().stream()
+            .noneMatch(endpoint -> isUnder(path, endpoint))) {
       context.next();
       return;
     }

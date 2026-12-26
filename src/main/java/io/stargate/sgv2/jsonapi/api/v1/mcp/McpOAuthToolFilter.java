@@ -16,13 +16,14 @@ import org.eclipse.microprofile.jwt.JsonWebToken;
 
 /**
  * Hides MCP tools from {@code tools/list} when the caller's {@code astra_auth_details} claim
- * permanently forbids the tool's action or target database. Calls to {@code tools/call} still pass
- * through so direct invocations receive structured authorization errors instead of unknown-tool
- * errors.
+ * permanently forbids the tool's action, target database, or fixed framework keyspace. Calls to
+ * {@code tools/call} still pass through so direct invocations receive structured authorization
+ * errors instead of unknown-tool errors.
  */
 @Singleton
 public class McpOAuthToolFilter implements ToolFilter {
   private final McpOAuthMetadata oauthMetadata;
+  private final McpMemoryEndpoints memoryEndpoints;
   private final Provider<SecurityIdentity> securityIdentityProvider;
   private final Provider<RoutingContext> routingContextProvider;
   private final Instance<RequestTenantResolver> tenantResolver;
@@ -30,10 +31,12 @@ public class McpOAuthToolFilter implements ToolFilter {
   @Inject
   public McpOAuthToolFilter(
       McpOAuthMetadata oauthMetadata,
+      McpMemoryEndpoints memoryEndpoints,
       Provider<SecurityIdentity> securityIdentityProvider,
       Provider<RoutingContext> routingContextProvider,
       Instance<RequestTenantResolver> tenantResolver) {
     this.oauthMetadata = oauthMetadata;
+    this.memoryEndpoints = memoryEndpoints;
     this.securityIdentityProvider = securityIdentityProvider;
     this.routingContextProvider = routingContextProvider;
     this.tenantResolver = tenantResolver;
@@ -55,7 +58,10 @@ public class McpOAuthToolFilter implements ToolFilter {
     if (requiredScope.isEmpty()) {
       return true;
     }
-    var tenant = tenantResolver.get().resolve(routingContextProvider.get(), null);
-    return requiredScope.get().isAllowedBy(authDetails, tenant.toString(), null);
+    RoutingContext routingContext = routingContextProvider.get();
+    var tenant = tenantResolver.get().resolve(routingContext, null);
+    String fixedKeyspace =
+        memoryEndpoints.fixedKeyspaceFor(routingContext.normalizedPath()).orElse(null);
+    return requiredScope.get().isAllowedBy(authDetails, tenant.toString(), fixedKeyspace);
   }
 }

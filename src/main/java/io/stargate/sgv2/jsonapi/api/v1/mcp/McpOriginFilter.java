@@ -13,8 +13,10 @@ import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -63,32 +65,39 @@ public class McpOriginFilter {
   @Inject
   public McpOriginFilter(
       @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath,
-      @ConfigProperty(name = McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
-          Optional<String> memoryEndpointPath,
+      McpMemoryEndpoints memoryEndpoints,
       @ConfigProperty(name = ALLOWED_ORIGINS) Optional<List<String>> allowedOrigins,
       AuthConfig authConfig) {
-    this(endpointPath, memoryEndpointPath, allowedOrigins, authConfig.bearer().enabled());
+    this(endpointPath, memoryEndpoints, allowedOrigins, authConfig.bearer().enabled());
   }
 
   McpOriginFilter(
       String endpointPath, Optional<List<String>> allowedOrigins, boolean bearerEnabled) {
-    this(endpointPath, Optional.empty(), allowedOrigins, bearerEnabled);
+    this(
+        endpointPath,
+        new McpMemoryEndpoints(Optional.empty(), Map.of(), List.of()),
+        allowedOrigins,
+        bearerEnabled);
   }
 
   McpOriginFilter(
       String endpointPath,
-      Optional<String> memoryEndpointPath,
+      McpMemoryEndpoints memoryEndpoints,
       Optional<List<String>> allowedOrigins) {
-    this(endpointPath, memoryEndpointPath, allowedOrigins, false);
+    this(endpointPath, memoryEndpoints, allowedOrigins, false);
   }
 
   McpOriginFilter(
       String endpointPath,
-      Optional<String> memoryEndpointPath,
+      McpMemoryEndpoints memoryEndpoints,
       Optional<List<String>> allowedOrigins,
       boolean bearerEnabled) {
-    this.transportPaths =
-        McpEndpointConfigSourceFactory.allTransportPaths(endpointPath, memoryEndpointPath);
+    // The default endpoint plus every enabled memory-family endpoint. McpFrameworkGate answers
+    // the endpoints of frameworks that are not turned on before this filter runs.
+    var paths = new ArrayList<McpEndpointConfigSourceFactory.TransportPaths>();
+    paths.add(McpEndpointConfigSourceFactory.transportPaths(endpointPath));
+    paths.addAll(memoryEndpoints.enabledTransportPaths());
+    this.transportPaths = List.copyOf(paths);
     this.allowedOrigins = approvedOrigins(allowedOrigins.orElse(List.of()));
     this.allowedHeaders = bearerEnabled ? OAUTH_ALLOWED_HEADERS : ALLOWED_HEADERS;
   }

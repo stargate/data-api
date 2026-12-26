@@ -5,8 +5,10 @@ import io.smallrye.config.ConfigSourceContext;
 import io.smallrye.config.ConfigSourceFactory;
 import io.smallrye.config.PropertiesConfigSource;
 import io.stargate.sgv2.jsonapi.api.security.ProtectedResourceMetadataResource;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.MemoryFramework;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,10 +42,14 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
     String memoryRoot = context.getValue(MEMORY_ROOT_PATH).getValue();
     Optional<String> memoryEndpointPath =
         memoryRoot == null ? Optional.empty() : Optional.of(endpointPath(httpRoot, memoryRoot));
-    String excludePattern = excludePattern(endpointPath);
-    if (memoryEndpointPath.isPresent()) {
-      excludePattern =
-          "(?:" + excludePattern + ")|(?:" + excludePattern(memoryEndpointPath.get()) + ")";
+    // Each framework is a named server too. Every framework with a root path is routed and
+    // protected here; McpMemoryEndpoints decides which ones are turned on.
+    Map<MemoryFramework, String> frameworkEndpointPaths = new EnumMap<>(MemoryFramework.class);
+    for (MemoryFramework framework : MemoryFramework.values()) {
+      String frameworkRoot = context.getValue(framework.rootPathProperty()).getValue();
+      if (frameworkRoot != null) {
+        frameworkEndpointPaths.put(framework, endpointPath(httpRoot, frameworkRoot));
+      }
     }
     String metadataPath =
         URI.create(httpRoot)
@@ -53,24 +59,45 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
     Optional<String> publicPathPrefix =
         Optional.ofNullable(context.getValue(PUBLIC_PATH_PREFIX).getValue());
     String publicEndpointPath = publicEndpointPath(endpointPath, publicPathPrefix);
+    List<String> excludePatterns = new ArrayList<>(List.of(excludePattern(endpointPath)));
     List<String> metadataPaths = new ArrayList<>();
     metadataPaths.add(metadataPath);
     if (!publicEndpointPath.equals("/")) {
       metadataPaths.add(metadataPath + publicEndpointPath);
     }
-    if (memoryEndpointPath.isPresent()) {
-      // RFC 9728 path-specific metadata for the memory resource, below the same well-known path.
-      metadataPaths.add(
-          memoryMetadataPath(metadataPath, memoryEndpointPath.get(), publicPathPrefix));
-    }
+    List<TransportPaths> protectedPaths = new ArrayList<>(List.of(transportPaths(endpointPath)));
+    // Each memory-family endpoint is kept out of the access log and gets RFC 9728 path-specific
+    // metadata below the same well-known path.
+    memoryEndpointPath.ifPresent(
+        path -> {
+          excludePatterns.add(excludePattern(path));
+          metadataPaths.add(
+              metadataPathFor(metadataPath, path, MEMORY_ROOT_PATH, publicPathPrefix));
+          protectedPaths.add(transportPaths(path));
+        });
+    frameworkEndpointPaths.forEach(
+        (framework, path) -> {
+          excludePatterns.add(excludePattern(path));
+          metadataPaths.add(
+              metadataPathFor(metadataPath, path, framework.rootPathProperty(), publicPathPrefix));
+          protectedPaths.add(transportPaths(path));
+        });
     Map<String, String> properties = new HashMap<>();
     properties.put(ENDPOINT_PATH, endpointPath);
     properties.put(METADATA_PATH, metadataPath);
     memoryEndpointPath.ifPresent(path -> properties.put(MEMORY_ENDPOINT_PATH, path));
-    properties.put("quarkus.http.access-log.exclude-pattern", excludePattern);
+    frameworkEndpointPaths.forEach(
+        (framework, path) -> properties.put(framework.endpointPathProperty(), path));
+    properties.put(
+        "quarkus.http.access-log.exclude-pattern",
+        excludePatterns.size() == 1
+            ? excludePatterns.getFirst()
+            : excludePatterns.stream()
+                .map(pattern -> "(?:" + pattern + ")")
+                .collect(Collectors.joining("|")));
     properties.put(
         "quarkus.http.auth.permission.mcp.paths",
-        allTransportPaths(endpointPath, memoryEndpointPath).stream()
+        protectedPaths.stream()
             .map(TransportPaths::permissionPaths)
             .collect(Collectors.joining(",")));
     properties.put("quarkus.http.auth.permission.mcp.policy", "authenticated");
@@ -102,20 +129,26 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
   }
 
   /**
-   * The path-specific protected resource metadata path for the memory endpoint: the well-known path
-   * followed by the memory endpoint's public path.
+   * The path-specific protected resource metadata path for an endpoint: the well-known path
+   * followed by the endpoint's public path.
+   *
+   * @param rootPathProperty the property that sets the endpoint's root path, named in the error
+   * @throws IllegalArgumentException when the endpoint is outside the HTTP root
    */
-  public static String memoryMetadataPath(
-      String metadataPath, String memoryEndpointPath, Optional<String> publicPathPrefix) {
+  public static String metadataPathFor(
+      String metadataPath,
+      String endpointPath,
+      String rootPathProperty,
+      Optional<String> publicPathPrefix) {
     String httpRoot =
         metadataPath.substring(
             0, metadataPath.length() - ProtectedResourceMetadataResource.PATH.length());
-    if (!memoryEndpointPath.equals(httpRoot.isEmpty() ? "/" : httpRoot)
-        && !memoryEndpointPath.startsWith(httpRoot + "/")) {
+    if (!endpointPath.equals(httpRoot.isEmpty() ? "/" : httpRoot)
+        && !endpointPath.startsWith(httpRoot + "/")) {
       throw new IllegalArgumentException(
-          MEMORY_ROOT_PATH + " must resolve to a path within quarkus.http.root-path");
+          rootPathProperty + " must resolve to a path within quarkus.http.root-path");
     }
-    String publicPath = publicEndpointPath(memoryEndpointPath, publicPathPrefix);
+    String publicPath = publicEndpointPath(endpointPath, publicPathPrefix);
     return publicPath.equals("/") ? metadataPath : metadataPath + publicPath;
   }
 
@@ -159,15 +192,6 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
         PUBLIC_PATH_PREFIX
             + " must be a normalized path starting with '/' and without a trailing slash, query,"
             + " or fragment");
-  }
-
-  /** The transport paths of every MCP server: the default one and, when set, the memory one. */
-  public static List<TransportPaths> allTransportPaths(
-      String endpointPath, Optional<String> memoryEndpointPath) {
-    var paths = new ArrayList<TransportPaths>();
-    paths.add(transportPaths(endpointPath));
-    memoryEndpointPath.map(McpEndpointConfigSourceFactory::transportPaths).ifPresent(paths::add);
-    return List.copyOf(paths);
   }
 
   /** Mirrors the streamable HTTP, SSE, and message routes registered by MCP SDK 2.1.0. */

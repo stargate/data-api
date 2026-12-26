@@ -113,6 +113,24 @@ class MemoryResultsTest {
   }
 
   @Test
+  void errorWithKeepsTheErrorsAndAddsFields() throws Exception {
+    var failure =
+        SchemaException.Code.UNKNOWN_KEYSPACE.get("keyspace", "missing", "allKeyspaces", "shop");
+    ToolResponse response =
+        MemoryResults.errorWith(
+            MemoryResults.error(failure), Map.of("deleted", 3, "results", List.of("a")));
+
+    assertThat(response.isError()).isTrue();
+    assertThat(response.content()).hasSize(1);
+    JsonNode text = MAPPER.readTree(response.content().get(0).asText().text());
+    assertThat(text).isEqualTo(MAPPER.valueToTree(response.structuredContent()));
+    assertThat(text.at("/errors/0/errorCode").asText()).isEqualTo("UNKNOWN_KEYSPACE");
+    assertThat(text.at("/errors/0/message").asText()).isEqualTo(failure.body);
+    assertThat(text.get("deleted").asInt()).isEqualTo(3);
+    assertThat(text.get("results")).isEqualTo(MAPPER.readTree("[\"a\"]"));
+  }
+
+  @Test
   void firstErrorCodeEmptyWhenNoErrors() throws Exception {
     assertThat(MemoryResults.firstErrorCode(resultWithRows(row(newId(), "")))).isEmpty();
     assertThat(MemoryResults.records(resultWithRows())).isEqualTo(List.of());
@@ -139,5 +157,75 @@ class MemoryResultsTest {
     var empty = new CommandResult(null, null, List.of());
     org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
         .isThrownBy(() -> MemoryResults.error(empty));
+  }
+
+  @Test
+  void errorWithRejectsNonErrorMissingErrorsOrOverridingErrors() {
+    var failure =
+        MemoryResults.error(
+            SchemaException.Code.UNKNOWN_KEYSPACE.get(
+                "keyspace", "missing", "allKeyspaces", "shop"));
+    var success = MemoryResults.success(Map.of("ok", true));
+
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(() -> MemoryResults.errorWith(null, Map.of("k", 1)));
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(() -> MemoryResults.errorWith(success, Map.of("k", 1)));
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(() -> MemoryResults.errorWith(failure, Map.of("errors", List.of())));
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(
+            () ->
+                MemoryResults.errorWith(
+                    new ToolResponse(true, List.of(), Map.of("notErrors", 1), Map.of()),
+                    Map.of("k", 1)));
+  }
+
+  @Test
+  void outcomeAndTableSpecEnforceInvariants() {
+    var failure =
+        MemoryResults.error(
+            SchemaException.Code.UNKNOWN_KEYSPACE.get(
+                "keyspace", "missing", "allKeyspaces", "shop"));
+    var success = MemoryResults.success(Map.of("ok", true));
+
+    org.assertj.core.api.Assertions.assertThatNullPointerException()
+        .isThrownBy(() -> MemoryOutcome.failed(null));
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(() -> new MemoryOutcome<>("value", failure));
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(() -> MemoryOutcome.failed(success));
+    assertThat(MemoryOutcome.ok(null).isFailed()).isFalse();
+
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(
+            () ->
+                new MemoryTableSpec(
+                    " ",
+                    MemoryCommands::createTable,
+                    MemoryCommands.createIndexes(),
+                    java.util.Set.of(),
+                    MemoryCommands.COLUMNS,
+                    false));
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(
+            () ->
+                new MemoryTableSpec(
+                    "t",
+                    MemoryCommands::createTable,
+                    List.of(),
+                    java.util.Set.of(),
+                    MemoryCommands.COLUMNS,
+                    false));
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(
+            () ->
+                new MemoryTableSpec(
+                    "t",
+                    MemoryCommands::createTable,
+                    MemoryCommands.createIndexes(),
+                    java.util.Set.of(),
+                    java.util.Set.of(),
+                    false));
   }
 }

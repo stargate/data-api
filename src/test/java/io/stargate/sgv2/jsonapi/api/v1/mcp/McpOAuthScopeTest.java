@@ -235,7 +235,16 @@ class McpOAuthScopeTest {
     "list_memories, READ",
     "store_memory, WRITE",
     "update_memory, WRITE",
-    "delete_memory, WRITE"
+    "delete_memory, WRITE",
+    "search_memories, READ",
+    "get_memories, READ",
+    "get_memory, READ",
+    "memory_read, READ",
+    "memory_list_recent, READ",
+    "add_memory, WRITE",
+    "delete_all_memories, WRITE",
+    "memory_write, WRITE",
+    "forget_memory, WRITE"
   })
   void requiredForToolMapsEveryMemoryTool(String tool, McpOAuthScope expected) {
     assertThat(McpOAuthScope.requiredForTool(tool)).contains(expected);

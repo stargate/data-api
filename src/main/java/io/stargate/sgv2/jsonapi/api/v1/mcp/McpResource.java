@@ -139,10 +139,19 @@ public class McpResource {
    * io.stargate.sgv2.jsonapi.api.v1.GeneralResource}
    */
   public Uni<CommandContext<?>> buildDatabaseContext(GeneralCommand command) {
+    return buildDatabaseContext(command, null);
+  }
+
+  private Uni<CommandContext<?>> buildDatabaseContext(
+      GeneralCommand command, ApiFeature requiredFeature) {
     return Uni.createFrom()
         .deferred(
             () -> {
               var requestContext = createRequestContext();
+              if (requiredFeature != null
+                  && !requestContext.apiFeatures().isFeatureEnabled(requiredFeature)) {
+                throw featureNotEnabled(requiredFeature);
+              }
               var dbIdentifier = SchemaObjectIdentifier.forDatabase(requestContext.tenant());
 
               return schemaObjectCacheSupplier
@@ -398,6 +407,21 @@ public class McpResource {
       return Optional.of(featureNotEnabled(requiredFeature));
     }
     return Optional.empty();
+  }
+
+  /**
+   * Run a database-level command and return its {@link CommandResult}, with the same handling as
+   * {@link #runTableCommand}; the context comes from {@link #buildDatabaseContext}.
+   *
+   * @param requiredFeature The feature that must be enabled, otherwise the result carries the
+   *     feature's "not enabled" error and the command is not executed
+   */
+  public Uni<CommandResult> runDatabaseCommand(GeneralCommand command, ApiFeature requiredFeature) {
+    return runCommand(
+        targetKeyspace(command),
+        () -> buildDatabaseContext(command, requiredFeature),
+        command,
+        requiredFeature);
   }
 
   /**

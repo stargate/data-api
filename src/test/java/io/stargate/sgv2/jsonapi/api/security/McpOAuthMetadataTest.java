@@ -8,6 +8,8 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.smallrye.jwt.auth.principal.JWTAuthContextInfo;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.McpMemoryEndpoints;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.MemoryFramework;
 import io.stargate.sgv2.jsonapi.config.AuthConfig;
 import io.stargate.sgv2.jsonapi.config.McpAuthConfig;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
@@ -603,6 +605,212 @@ class McpOAuthMetadataTest {
     }
   }
 
+  private static final String MEM0 = ENDPOINT + "/common/mem0";
+  private static final String MEM0_RESOURCE = PUBLIC_BASE + MEM0;
+  private static final String MEM0_METADATA = METADATA + MEM0;
+  private static final String SUPERMEMORY = ENDPOINT + "/common/supermemory";
+
+  /** The memory endpoint plus mem0 and supermemory, with only mem0 listed. */
+  private static McpMemoryEndpoints mem0Listed() {
+    return new McpMemoryEndpoints(
+        Optional.of(MEMORY),
+        Map.of(MemoryFramework.MEM0, MEM0, MemoryFramework.SUPERMEMORY, SUPERMEMORY),
+        List.of("mem0"));
+  }
+
+  /** Every endpoint published, with every published resource as an accepted audience. */
+  private McpOAuthMetadata allPublished() {
+    return metadata(
+        config(PUBLIC_BASE),
+        ENDPOINT,
+        mem0Listed(),
+        METADATA,
+        true,
+        true,
+        true,
+        PUBLIC_BASE + ENDPOINT,
+        MEMORY_RESOURCE,
+        MEM0_RESOURCE);
+  }
+
+  @Test
+  void frameworkDocumentIsPublishedOnlyWhenListed() {
+    // supermemory is configured but not listed, so its resource is not an accepted audience.
+    var metadata = allPublished();
+    assertThat(metadata.documentFor(request(MEM0_METADATA), MEM0).orElseThrow().resource())
+        .isEqualTo(URI.create(MEM0_RESOURCE));
+    assertThat(metadata.documentFor(request(METADATA + SUPERMEMORY), SUPERMEMORY)).isEmpty();
+    assertThat(metadata.challenge(request(SUPERMEMORY))).isEmpty();
+    assertThat(metadata.isMcpRequest(request(SUPERMEMORY))).isFalse();
+    // The other endpoints keep their own documents, including RFC 9728 §3.1 path-inserted
+    // metadata for the default endpoint, while unknown suffixes are empty.
+    assertThat(metadata.documentFor(request(MEMORY_METADATA), MEMORY).orElseThrow().resource())
+        .isEqualTo(URI.create(MEMORY_RESOURCE));
+    assertThat(metadata.document(request(METADATA)).orElseThrow().resource())
+        .isEqualTo(URI.create(PUBLIC_BASE + ENDPOINT));
+    assertThat(
+            metadata.documentFor(request(METADATA + ENDPOINT), ENDPOINT).orElseThrow().resource())
+        .isEqualTo(URI.create(PUBLIC_BASE + ENDPOINT));
+    assertThat(
+            metadata.documentFor(request(METADATA + ENDPOINT + "/unknown"), ENDPOINT + "/unknown"))
+        .isEmpty();
+    assertThat(metadata.documentFor(request(METADATA), null)).isEmpty();
+
+    // Listed with the memory flag off: still routed, but not published and no audience needed.
+    var memoryOff =
+        metadata(
+            config(PUBLIC_BASE),
+            ENDPOINT,
+            mem0Listed(),
+            METADATA,
+            true,
+            true,
+            false,
+            PUBLIC_BASE + ENDPOINT);
+    assertThat(memoryOff.documentFor(request(MEM0_METADATA), MEM0)).isEmpty();
+    assertThat(memoryOff.challenge(request(MEM0))).isEmpty();
+    assertThat(memoryOff.isMcpRequest(request(MEM0))).isTrue();
+
+    // Listed without Bearer authentication: still an MCP request, never published.
+    var bearerOff =
+        metadata(mock(McpAuthConfig.class), ENDPOINT, mem0Listed(), METADATA, false, true, true);
+    assertThat(bearerOff.documentFor(request(MEM0_METADATA), MEM0)).isEmpty();
+    assertThat(bearerOff.isMcpRequest(request(MEM0))).isTrue();
+  }
+
+  @Test
+  void frameworkChallengePointsToItsOwnMetadata() {
+    var metadata = allPublished();
+    String challenge = "Bearer resource_metadata=\"" + PUBLIC_BASE + MEM0_METADATA + "\"";
+    assertThat(metadata.challenge(request(MEM0))).contains(challenge);
+    assertThat(metadata.challenge(request(MEM0 + "/sse"))).contains(challenge);
+    assertThat(metadata.challenge(request(MEM0 + "/messages/session-id"))).contains(challenge);
+    assertThat(metadata.insufficientScopeChallenge(request(MEM0), "astra:db:write"))
+        .isEqualTo(challenge + ", error=\"insufficient_scope\", scope=\"astra:db:write\"");
+    assertThat(metadata.challenge(request(MEMORY)))
+        .contains("Bearer resource_metadata=\"" + PUBLIC_BASE + MEMORY_METADATA + "\"");
+    assertThat(metadata.challenge(request(ENDPOINT)))
+        .contains("Bearer resource_metadata=\"" + PUBLIC_BASE + METADATA + ENDPOINT + "\"");
+  }
+
+  @Test
+  void publicPathPrefixAppliesToMemoryAndFrameworkEndpoints() {
+    var config = config(PUBLIC_BASE);
+    when(config.publicPathPrefix()).thenReturn(Optional.of("/api/json"));
+    String prefixedDefault = PUBLIC_BASE + "/api/json" + ENDPOINT;
+    String prefixedMemory = PUBLIC_BASE + "/api/json" + MEMORY;
+    String prefixedMem0 = PUBLIC_BASE + "/api/json" + MEM0;
+    var metadata =
+        metadata(
+            config,
+            ENDPOINT,
+            mem0Listed(),
+            METADATA,
+            true,
+            true,
+            true,
+            prefixedDefault,
+            prefixedMemory,
+            prefixedMem0);
+
+    assertThat(metadata.documentFor(request(METADATA), "/api/json" + MEM0).orElseThrow().resource())
+        .isEqualTo(URI.create(prefixedMem0));
+    assertThat(metadata.documentFor(request(METADATA), MEM0)).isEmpty();
+    assertThat(metadata.challenge(request(MEM0)))
+        .contains(
+            "Bearer resource_metadata=\"" + PUBLIC_BASE + METADATA + "/api/json" + MEM0 + "\"");
+    assertThat(metadata.acceptsAudience(request(MEM0), Set.of(prefixedMem0))).isTrue();
+    assertThat(metadata.acceptsAudience(request(MEM0), Set.of(MEM0_RESOURCE))).isFalse();
+    assertThat(metadata.acceptsAudience(request(MEMORY), Set.of(prefixedMemory))).isTrue();
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void missingFrameworkAudienceFailsStartupNamingTheUrl(boolean mcpEnabled) {
+    assertThatIllegalArgumentException()
+        .isThrownBy(
+            () ->
+                metadata(
+                    config(PUBLIC_BASE),
+                    ENDPOINT,
+                    mem0Listed(),
+                    METADATA,
+                    true,
+                    mcpEnabled,
+                    true,
+                    PUBLIC_BASE + ENDPOINT,
+                    MEMORY_RESOURCE))
+        .withMessageContaining("mp.jwt.verify.audiences")
+        .withMessageContaining("the mem0 MCP resource " + MEM0_RESOURCE)
+        .withMessageContaining("stargate.jsonapi.mcp.common.frameworks lists mem0");
+  }
+
+  @Test
+  void frameworkTokenIsNotAcceptedOnMemoryEndpoint() {
+    var metadata = allPublished();
+    assertThat(metadata.acceptsAudience(request(MEMORY), Set.of(MEM0_RESOURCE))).isFalse();
+    assertThat(metadata.acceptsAudience(request(ENDPOINT), Set.of(MEM0_RESOURCE))).isFalse();
+    assertThat(metadata.acceptsAudience(request(MEM0), Set.of(MEMORY_RESOURCE))).isFalse();
+    assertThat(metadata.acceptsAudience(request(MEM0), Set.of(PUBLIC_BASE + ENDPOINT))).isFalse();
+    assertThat(metadata.acceptsAudience(request(SUPERMEMORY), Set.of(PUBLIC_BASE + ENDPOINT)))
+        .as("unlisted framework path must not fall back to default endpoint audience")
+        .isFalse();
+    assertThat(metadata.acceptsAudience(request(MEM0), Set.of(MEM0_RESOURCE))).isTrue();
+    assertThat(metadata.acceptsAudience(request(MEM0 + "/sse"), Set.of(MEM0_RESOURCE))).isTrue();
+    assertThat(metadata.acceptsAudience(request(MEMORY), Set.of(MEMORY_RESOURCE))).isTrue();
+  }
+
+  @Test
+  void hostSuffixWorksForListedFrameworkEndpoints() {
+    var config = mock(McpAuthConfig.class);
+    when(config.publicBaseUrl()).thenReturn(Optional.empty());
+    when(config.publicHostSuffix()).thenReturn(Optional.of(".apps.example.com"));
+    when(config.publicPathPrefix()).thenReturn(Optional.empty());
+    when(config.serverUrl()).thenReturn(Optional.of(URI.create("https://auth.example.com")));
+    when(config.scopesSupported()).thenReturn(Optional.empty());
+
+    var metadata = metadata(config, ENDPOINT, mem0Listed(), METADATA, true, true, true);
+    var context = request(MEM0);
+    var httpRequest = mock(io.vertx.core.http.HttpServerRequest.class);
+    when(context.request()).thenReturn(httpRequest);
+    when(httpRequest.authority())
+        .thenReturn(io.vertx.core.net.HostAndPort.authority("db1.apps.example.com", 443));
+
+    String expectedResource = "https://db1.apps.example.com" + MEM0;
+    assertThat(metadata.documentFor(context, MEM0).orElseThrow().resource())
+        .isEqualTo(URI.create(expectedResource));
+    assertThat(metadata.challenge(context))
+        .contains("Bearer resource_metadata=\"https://db1.apps.example.com" + MEM0_METADATA + "\"");
+    assertThat(metadata.acceptsAudience(context, Set.of(expectedResource))).isTrue();
+    assertThat(metadata.acceptsAudience(context, Set.of("https://db2.apps.example.com" + MEM0)))
+        .isFalse();
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    // mem0 endpoint, supermemory endpoint, property of the rejected root, expected in message
+    "/, " + SUPERMEMORY + ", quarkus.mcp.server.mem0.http.root-path, below the HTTP root",
+    "/v1/mcp, "
+        + SUPERMEMORY
+        + ", quarkus.mcp.server.mem0.http.root-path, quarkus.mcp.server.http.root-path"
+  })
+  void oauthRejectsAFrameworkEndpointAtTheHttpRootOrDefaultEndpoint(
+      String mem0, String supermemory, String rejected, String expected) {
+    var endpoints =
+        new McpMemoryEndpoints(
+            Optional.of(MEMORY),
+            Map.of(MemoryFramework.MEM0, mem0, MemoryFramework.SUPERMEMORY, supermemory),
+            List.of("mem0", "supermemory"));
+    var missing = mock(McpAuthConfig.class);
+    for (boolean enabled : List.of(false, true)) {
+      assertThatIllegalArgumentException()
+          .isThrownBy(
+              () -> metadata(missing, ENDPOINT, endpoints, METADATA, true, enabled, enabled))
+          .withMessageContaining("OAuth requires " + rejected)
+          .withMessageContaining(expected);
+    }
+  }
+
   private McpOAuthMetadata metadata(
       McpAuthConfig config,
       String endpoint,
@@ -630,6 +838,26 @@ class McpOAuthMetadataTest {
       boolean mcpEnabled,
       boolean memoryEnabled,
       String... audiences) {
+    return metadata(
+        config,
+        endpoint,
+        new McpMemoryEndpoints(memoryEndpoint, Map.of(), List.of()),
+        metadataPath,
+        bearerEnabled,
+        mcpEnabled,
+        memoryEnabled,
+        audiences);
+  }
+
+  private McpOAuthMetadata metadata(
+      McpAuthConfig config,
+      String endpoint,
+      McpMemoryEndpoints memoryEndpoints,
+      String metadataPath,
+      boolean bearerEnabled,
+      boolean mcpEnabled,
+      boolean memoryEnabled,
+      String... audiences) {
     var auth = mock(AuthConfig.class);
     var bearer = mock(AuthConfig.BearerAuthConfig.class);
     when(auth.bearer()).thenReturn(bearer);
@@ -645,7 +873,7 @@ class McpOAuthMetadataTest {
     var jwtConfig = new JWTAuthContextInfo();
     jwtConfig.setExpectedAudience(Set.of(audiences));
     return new McpOAuthMetadata(
-        auth, features, config, endpoint, memoryEndpoint, metadataPath, jwtConfig);
+        auth, features, config, endpoint, memoryEndpoints, metadataPath, jwtConfig);
   }
 
   private RoutingContext request(String path) {

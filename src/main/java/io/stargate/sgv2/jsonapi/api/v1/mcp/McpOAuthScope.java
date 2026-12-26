@@ -35,6 +35,16 @@ public enum McpOAuthScope {
     map.put("store_memory", WRITE);
     map.put("update_memory", WRITE);
     map.put("delete_memory", WRITE);
+    // Framework-compatible memory endpoints (Mem0, Mnemoverse, Supermemory).
+    map.put("search_memories", READ);
+    map.put("get_memories", READ);
+    map.put("get_memory", READ);
+    map.put("memory_read", READ);
+    map.put("memory_list_recent", READ);
+    map.put("add_memory", WRITE);
+    map.put("delete_all_memories", WRITE);
+    map.put("memory_write", WRITE);
+    map.put("forget_memory", WRITE);
     return Map.copyOf(map);
   }
 

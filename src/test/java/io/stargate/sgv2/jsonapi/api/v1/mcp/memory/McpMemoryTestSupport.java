@@ -2,6 +2,7 @@ package io.stargate.sgv2.jsonapi.api.v1.mcp.memory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.quarkiverse.mcp.server.MetaKey;
 import io.quarkiverse.mcp.server.TextContent;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.quarkiverse.mcp.server.test.McpAssured;
@@ -13,6 +14,8 @@ import io.vertx.core.MultiMap;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import java.net.URI;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.commons.lang3.RandomStringUtils;
@@ -63,6 +66,49 @@ abstract class McpMemoryTestSupport extends McpIntegrationTestBase {
             })
         .build()
         .connect();
+  }
+
+  /** A client of the default MCP server at {@code /v1/mcp} that also sends the embedding key. */
+  protected McpStreamableTestClient newEmbeddingClient() {
+    return newEmbeddingClient(MCP_PATH);
+  }
+
+  /**
+   * A client of the MCP server at {@code mcpPath}, such as a framework endpoint under {@code
+   * /v1/mcp/common}, that also sends the embedding key.
+   */
+  protected McpStreamableTestClient newEmbeddingClient(String mcpPath) {
+    return McpAssured.newStreamableClient()
+        .setStateless()
+        .setBaseUri(URI.create(MCP_HOSTNAME + getTestPort()))
+        .setMcpPath(mcpPath)
+        .setAdditionalHeaders(
+            msg ->
+                MultiMap.caseInsensitiveMultiMap()
+                    .addAll(authHeaders())
+                    .add("x-embedding-api-key", CustomITEmbeddingProvider.TEST_API_KEY))
+        .build()
+        .connect();
+  }
+
+  /** Builds a tool-argument map, in order, from alternating keys and values. */
+  protected static Map<String, Object> toolArgs(Object... keyValues) {
+    Map<String, Object> map = new LinkedHashMap<>();
+    for (int i = 0; i < keyValues.length; i += 2) {
+      map.put((String) keyValues[i], keyValues[i + 1]);
+    }
+    return map;
+  }
+
+  /** The error codes of the warnings in the response's {@code _meta.status}; empty if none. */
+  protected static List<String> warningCodes(ToolResponse response) {
+    var status = (JsonObject) response._meta().get(MetaKey.of("status"));
+    if (status == null || !status.containsKey("warnings")) {
+      return List.of();
+    }
+    return status.getJsonArray("warnings").stream()
+        .map(o -> ((JsonObject) o).getString("errorCode"))
+        .toList();
   }
 
   protected static String randomName(String prefix) {

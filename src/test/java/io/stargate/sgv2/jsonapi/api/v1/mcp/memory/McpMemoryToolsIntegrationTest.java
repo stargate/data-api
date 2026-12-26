@@ -540,4 +540,14 @@ class McpMemoryToolsIntegrationTest extends McpMemoryTestSupport {
     assertErrorCode(missingDelete, "MCP_MEMORY_NOT_FOUND");
     assertTextMatchesStructured(missingDelete);
   }
+
+  @Test
+  void undeclaredArgumentIsRejectedListingDeclaredArguments() {
+    var response =
+        call("list_memories", args("keyspace", sharedKeyspace, "namespace", "a", "bogus", 1));
+
+    assertThat(response.isError()).isTrue();
+    assertThat(((io.quarkiverse.mcp.server.TextContent) response.content().getFirst()).text())
+        .contains("COMMAND_FIELD_UNKNOWN", "'bogus'", "('keyspace', 'limit', 'namespace')");
+  }
 }

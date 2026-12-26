@@ -45,6 +45,11 @@ public class ProtectedResourceMetadataResource {
     return respond(context, metadata.document(context));
   }
 
+  /**
+   * The path-specific metadata of the default endpoint, memory endpoint, or a listed framework
+   * endpoint, whose resource is that endpoint's URL. Any other path, including an unlisted
+   * framework's, is not found.
+   */
   @GET
   @Path("{endpoint: .+}")
   @Produces(MediaType.APPLICATION_JSON)

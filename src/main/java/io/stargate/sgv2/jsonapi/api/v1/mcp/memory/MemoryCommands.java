@@ -37,6 +37,20 @@ public final class MemoryCommands {
 
   private static final JsonNodeFactory F = JsonNodeFactory.instance;
 
+  /**
+   * The table behind {@code /v1/mcp/memory}. The memory tools do not use the text index yet; it is
+   * there for a later keyword search, so a failure creating it, such as a database without the
+   * lexical feature, is not fatal. This table never creates its keyspace.
+   */
+  public static final MemoryTableSpec AGENT_MEMORY =
+      new MemoryTableSpec(
+          TABLE,
+          MemoryCommands::createTable,
+          createIndexes(),
+          Set.of("createTextIndex"),
+          COLUMNS,
+          false);
+
   private MemoryCommands() {}
 
   /**

@@ -136,6 +136,10 @@ public class DseTestResource extends StargateTestResource {
     return "5";
   }
 
+  public String getMcpCommonFrameworks() {
+    return "supermemory,mnemoverse,mem0";
+  }
+
   @Override
   public Map<String, String> start() {
     Map<String, String> env = super.start();
@@ -187,6 +191,12 @@ public class DseTestResource extends StargateTestResource {
     String memoryVectorizeDimension = getMcpMemoryVectorizeDimension();
     if (memoryVectorizeDimension != null) {
       propsBuilder.put("stargate.jsonapi.mcp.memory.vectorize.dimension", memoryVectorizeDimension);
+    }
+
+    // Framework-compatible memory endpoints under /v1/mcp/common; production lists none.
+    String mcpCommonFrameworks = getMcpCommonFrameworks();
+    if (mcpCommonFrameworks != null) {
+      propsBuilder.put("stargate.jsonapi.mcp.common.frameworks", mcpCommonFrameworks);
     }
 
     propsBuilder.put(

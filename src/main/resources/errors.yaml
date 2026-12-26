@@ -288,6 +288,18 @@ request-errors:
       Resend the command with a valid reranking service override, or omit the override to use the collection's default reranking configuration.
 
   - scope:
+    code: MCP_MEMORY_ARGUMENT_NOT_SUPPORTED
+    title: MCP memory argument not supported
+    body: |-
+      The '${tool}' tool does not support the '${argument}' argument: ${detail} Omit '${argument}' or change its value and retry the request.
+
+  - scope:
+    code: MCP_MEMORY_DELETE_LIMIT_REACHED
+    title: MCP memory delete limit reached
+    body: |-
+      Deleted ${deleted} memories, the most one call deletes, and more memories match. Call the tool again with the same arguments to delete the rest.
+
+  - scope:
     code: MCP_MEMORY_INVALID_ARGUMENT
     title: Invalid MCP memory argument
     body: |-
@@ -1541,6 +1553,12 @@ request-errors:
     title: MCP memory feature not enabled
     body: |-
       MCP memory is not enabled for this database.
+
+  - scope: SCHEMA
+    code: MCP_MEMORY_KEYSPACE_MISSING
+    title: MCP memory keyspace missing
+    body: |-
+      The keyspace '${keyspace}' that MCP memory needs does not exist. ${action}
 
   - scope: SCHEMA
     code: MCP_MEMORY_SETUP_NOT_ALLOWED

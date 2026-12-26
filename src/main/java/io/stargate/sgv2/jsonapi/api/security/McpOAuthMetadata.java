@@ -5,7 +5,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import io.quarkus.runtime.Startup;
 import io.smallrye.jwt.auth.principal.JWTAuthContextInfo;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.McpEndpointConfigSourceFactory;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.McpMemoryEndpoints;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthScope;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.MemoryFramework;
 import io.stargate.sgv2.jsonapi.config.AuthConfig;
 import io.stargate.sgv2.jsonapi.config.McpAuthConfig;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
@@ -16,57 +18,57 @@ import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
  * Keeps discovery, authentication challenges and audience checks on the same public resource for
- * each MCP endpoint ({@code /v1/mcp} and, when configured, {@code /v1/mcp/memory}).
+ * each MCP endpoint ({@code /v1/mcp}, {@code /v1/mcp/memory} and each listed framework endpoint
+ * under {@code /v1/mcp/common}).
  *
- * <p>Each endpoint's resource is its public URL. A deployment with one public host configures it
- * with {@code stargate.mcp.auth.public-base-url}. A deployment that serves one public host per
- * database configures {@code stargate.mcp.auth.public-host-suffix} instead, and each request host
- * under that suffix is its own resource.
+ * <p>Each MCP endpoint is its own resource, whose identifier is the endpoint's public URL. Every
+ * endpoint publishes RFC 9728 §3.1 path-inserted metadata below the well-known path, and the
+ * default endpoint also publishes fallback metadata at the well-known path itself.
+ *
+ * <p>A deployment with one public host configures the public origin with {@code
+ * stargate.mcp.auth.public-base-url}. A deployment that serves one public host per database
+ * configures {@code stargate.mcp.auth.public-host-suffix} instead, and each request host under that
+ * suffix is its own origin.
  */
 @Startup
 @ApplicationScoped
 public class McpOAuthMetadata {
   private static final String PUBLIC_BASE_URL = "stargate.mcp.auth.public-base-url";
   private static final String PUBLIC_HOST_SUFFIX = "stargate.mcp.auth.public-host-suffix";
+  private static final String ROOT_PATH = "quarkus.mcp.server.http.root-path";
   private static final int HTTPS_PORT = 443;
 
   private static final Pattern HOST_LABEL = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?");
 
-  private final McpEndpointConfigSourceFactory.TransportPaths transportPaths;
-  private final String publicEndpointPath;
   private final String metadataPath;
-  private final String primaryMetadataPath;
 
-  /** Null when the deployment has no separate memory endpoint. */
-  private final McpEndpointConfigSourceFactory.TransportPaths memoryTransportPaths;
+  /**
+   * The default endpoint. It is published when Bearer authentication and the {@code mcp} feature
+   * are both enabled in server configuration.
+   */
+  private final Endpoint defaultEndpoint;
 
-  private final String publicMemoryEndpointPath;
-  private final String memoryMetadataPath;
+  /**
+   * The memory endpoint, when configured, then each listed framework endpoint in enum order. They
+   * are published when Bearer authentication and the {@code mcp-memory} feature are both enabled in
+   * server configuration. A configured framework that is not listed has no entry: it publishes
+   * nothing and needs no audience.
+   */
+  private final List<Endpoint> memoryFamily;
 
   private final boolean bearerEnabled;
-
-  /**
-   * True when Bearer authentication and the {@code mcp} feature are both enabled in server
-   * configuration: the default endpoint then publishes its challenge and metadata.
-   */
-  private final boolean publishedDefault;
-
-  /**
-   * True when Bearer authentication is enabled, the memory endpoint exists and the {@code
-   * mcp-memory} feature is enabled in server configuration: the memory endpoint then publishes its
-   * challenge and metadata.
-   */
-  private final boolean publishedMemory;
 
   /** Null unless each request host is its own resource. */
   private final String hostSuffix;
@@ -83,67 +85,74 @@ public class McpOAuthMetadata {
       FeaturesConfig featuresConfig,
       McpAuthConfig config,
       @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath,
-      @ConfigProperty(name = McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH)
-          Optional<String> memoryEndpointPath,
+      McpMemoryEndpoints memoryEndpoints,
       @ConfigProperty(name = McpEndpointConfigSourceFactory.METADATA_PATH) String metadataPath,
       JWTAuthContextInfo jwtConfig) {
-    this.transportPaths = McpEndpointConfigSourceFactory.transportPaths(endpointPath);
     this.metadataPath = metadataPath;
-    String resolvedMemoryEndpoint = memoryEndpointPath.orElse(null);
-    this.memoryTransportPaths =
-        memoryEndpointPath.map(McpEndpointConfigSourceFactory::transportPaths).orElse(null);
     this.bearerEnabled = authConfig.bearer().enabled();
     String httpRoot =
         metadataPath.substring(
             0, metadataPath.length() - ProtectedResourceMetadataResource.PATH.length());
-    if (bearerEnabled && !isDedicatedPathBelow(endpointPath, httpRoot)) {
-      // SDK 2.1.0 registers root endpoints on a different router from their auth permissions.
-      throw new IllegalArgumentException(
-          "OAuth requires quarkus.mcp.server.http.root-path to use a dedicated path below the HTTP root");
-    }
-    if (bearerEnabled && resolvedMemoryEndpoint != null) {
-      if (!isDedicatedPathBelow(resolvedMemoryEndpoint, httpRoot)) {
-        throw new IllegalArgumentException(
-            "OAuth requires quarkus.mcp.server.memory.http.root-path to use a dedicated path below"
-                + " the HTTP root");
-      }
-      if (resolvedMemoryEndpoint.equals(endpointPath)) {
-        throw new IllegalArgumentException(
-            "OAuth requires quarkus.mcp.server.memory.http.root-path to differ from"
-                + " quarkus.mcp.server.http.root-path");
-      }
+    // Publication follows server configuration only, endpoint by endpoint.
+    ApiFeatures configured = ApiFeatures.fromConfigAndRequest(featuresConfig, null);
+    if (bearerEnabled) {
+      requireDedicatedPath(endpointPath, ROOT_PATH, httpRoot);
     }
     Optional<String> prefix = bearerEnabled ? config.publicPathPrefix() : Optional.empty();
-    this.publicEndpointPath =
+    String publicEndpointPath =
         McpEndpointConfigSourceFactory.publicEndpointPath(endpointPath, prefix);
-    this.primaryMetadataPath =
+    String primaryMetadataPath =
         publicEndpointPath.equals("/") ? metadataPath : metadataPath + publicEndpointPath;
-    this.publicMemoryEndpointPath =
-        memoryEndpointPath
-            .map(path -> McpEndpointConfigSourceFactory.publicEndpointPath(path, prefix))
-            .orElse(null);
-    this.memoryMetadataPath =
-        memoryEndpointPath
-            .map(
-                path ->
-                    McpEndpointConfigSourceFactory.memoryMetadataPath(metadataPath, path, prefix))
-            .orElse(null);
+    this.defaultEndpoint =
+        new Endpoint(
+            endpointPath,
+            publicEndpointPath,
+            McpEndpointConfigSourceFactory.transportPaths(endpointPath),
+            primaryMetadataPath,
+            ROOT_PATH,
+            null,
+            bearerEnabled && configured.isFeatureEnabled(ApiFeature.MCP));
+    boolean familyPublished = bearerEnabled && configured.isFeatureEnabled(ApiFeature.MCP_MEMORY);
+    var family = new ArrayList<Endpoint>();
+    memoryEndpoints
+        .memoryEndpoint()
+        .ifPresent(
+            path ->
+                family.add(
+                    memoryFamilyEndpoint(
+                        path,
+                        McpEndpointConfigSourceFactory.MEMORY_ROOT_PATH,
+                        null,
+                        httpRoot,
+                        prefix,
+                        familyPublished,
+                        family)));
+    memoryEndpoints
+        .frameworkEndpoints()
+        .forEach(
+            (framework, path) -> {
+              if (memoryEndpoints.enabledFrameworks().contains(framework)) {
+                family.add(
+                    memoryFamilyEndpoint(
+                        path,
+                        framework.rootPathProperty(),
+                        framework,
+                        httpRoot,
+                        prefix,
+                        familyPublished,
+                        family));
+              }
+            });
+    this.memoryFamily = List.copyOf(family);
     // The audience check must hold whenever a Bearer token can reach MCP, and a request header can
     // enable MCP when server configuration leaves the feature undefined.
     this.hostSuffix = bearerEnabled ? hostSuffix(config) : null;
-    // Publication follows server configuration only, endpoint by endpoint.
-    ApiFeatures configured = ApiFeatures.fromConfigAndRequest(featuresConfig, null);
-    this.publishedDefault = bearerEnabled && configured.isFeatureEnabled(ApiFeature.MCP);
-    this.publishedMemory =
-        bearerEnabled
-            && resolvedMemoryEndpoint != null
-            && configured.isFeatureEnabled(ApiFeature.MCP_MEMORY);
     this.fixedBase =
         bearerEnabled && hostSuffix == null ? config.publicBaseUrl().orElse(null) : null;
     if (fixedBase != null) {
       validateUrl(fixedBase, PUBLIC_BASE_URL, true);
     }
-    if (!publishedDefault && !publishedMemory) {
+    if (!defaultEndpoint.published() && memoryFamily.stream().noneMatch(Endpoint::published)) {
       authorizationServers = List.of();
       scopesSupported = List.of();
       return;
@@ -161,18 +170,17 @@ public class McpOAuthMetadata {
     validateUrl(authorizationServer, "stargate.mcp.auth.server-url", false);
     Set<String> audiences = jwtConfig.getExpectedAudience();
     if (fixedBase != null
-        && publishedDefault
-        && !isAudience(audiences, fixedBase.resolve(publicEndpointPath))) {
+        && defaultEndpoint.published()
+        && !isAudience(audiences, fixedBase.resolve(defaultEndpoint.publicPath()))) {
       throw new IllegalArgumentException(
           "mp.jwt.verify.audiences must include the configured public MCP resource");
     }
-    if (fixedBase != null && publishedMemory) {
-      URI memoryResource = fixedBase.resolve(this.publicMemoryEndpointPath);
-      if (!isAudience(audiences, memoryResource)) {
-        throw new IllegalArgumentException(
-            "mp.jwt.verify.audiences must include the memory MCP resource "
-                + memoryResource
-                + ", because stargate.feature.flags.mcp-memory is enabled");
+    for (Endpoint endpoint : memoryFamily) {
+      if (fixedBase != null && endpoint.published()) {
+        URI resource = fixedBase.resolve(endpoint.publicPath());
+        if (!isAudience(audiences, resource)) {
+          throw new IllegalArgumentException(missingAudience(endpoint, resource));
+        }
       }
     }
     this.authorizationServers = List.of(authorizationServer);
@@ -182,6 +190,69 @@ public class McpOAuthMetadata {
                 .scopesSupported()
                 .filter(scopes -> !scopes.isEmpty())
                 .orElseGet(McpOAuthScope::allValues));
+  }
+
+  /**
+   * The memory endpoint or a framework endpoint. Under OAuth it must be its own resource: a
+   * dedicated path below the HTTP root that neither the default endpoint nor an earlier one uses.
+   *
+   * @param framework the framework the endpoint serves, null for the memory endpoint
+   * @param earlier the memory-family endpoints built before this one
+   */
+  private Endpoint memoryFamilyEndpoint(
+      String path,
+      String rootPathProperty,
+      MemoryFramework framework,
+      String httpRoot,
+      Optional<String> publicPathPrefix,
+      boolean published,
+      List<Endpoint> earlier) {
+    if (bearerEnabled) {
+      requireDedicatedPath(path, rootPathProperty, httpRoot);
+      Stream.concat(Stream.of(defaultEndpoint), earlier.stream())
+          .filter(other -> other.path().equals(path))
+          .findFirst()
+          .ifPresent(
+              other -> {
+                throw new IllegalArgumentException(
+                    "OAuth requires "
+                        + rootPathProperty
+                        + " to differ from "
+                        + other.rootPathProperty());
+              });
+    }
+    return new Endpoint(
+        path,
+        McpEndpointConfigSourceFactory.publicEndpointPath(path, publicPathPrefix),
+        McpEndpointConfigSourceFactory.transportPaths(path),
+        McpEndpointConfigSourceFactory.metadataPathFor(
+            metadataPath, path, rootPathProperty, publicPathPrefix),
+        rootPathProperty,
+        framework,
+        published);
+  }
+
+  private static void requireDedicatedPath(String path, String rootPathProperty, String httpRoot) {
+    if (!isDedicatedPathBelow(path, httpRoot)) {
+      // SDK 2.1.0 registers root endpoints on a different router from their auth permissions.
+      throw new IllegalArgumentException(
+          "OAuth requires " + rootPathProperty + " to use a dedicated path below the HTTP root");
+    }
+  }
+
+  /** The startup error for a published memory-family endpoint whose URL is not an audience. */
+  private static String missingAudience(Endpoint endpoint, URI resource) {
+    String because =
+        endpoint.framework() == null
+            ? ""
+            : McpMemoryEndpoints.FRAMEWORKS + " lists " + endpoint.framework().id() + " and ";
+    return "mp.jwt.verify.audiences must include the "
+        + (endpoint.framework() == null ? "memory" : endpoint.framework().id())
+        + " MCP resource "
+        + resource
+        + ", because "
+        + because
+        + "stargate.feature.flags.mcp-memory is enabled";
   }
 
   /** True for a path below the HTTP root that is not the HTTP root itself. */
@@ -196,30 +267,32 @@ public class McpOAuthMetadata {
 
   /** Empty when discovery is disabled or the request host is not one this deployment serves. */
   public Optional<ProtectedResourceMetadata> document(RoutingContext context) {
-    return publishedDefault ? document(context, publicEndpointPath) : Optional.empty();
-  }
-
-  private Optional<ProtectedResourceMetadata> memoryDocument(RoutingContext context) {
-    return publishedMemory ? document(context, publicMemoryEndpointPath) : Optional.empty();
+    return defaultEndpoint.published()
+        ? document(context, defaultEndpoint.publicPath())
+        : Optional.empty();
   }
 
   /**
-   * RFC 9728 §3.1 path-inserted metadata document for either the default MCP endpoint or the memory
-   * endpoint, empty when {@code metadataSuffix} does not match a published endpoint or discovery is
-   * disabled.
+   * The RFC 9728 §3.1 path-inserted metadata of the default endpoint, memory endpoint, or a listed
+   * framework endpoint, empty when no published endpoint has this suffix or the request host is not
+   * one this deployment serves.
+   *
+   * @param metadataSuffix the part of the metadata URL that follows the well-known path, such as
+   *     {@code /v1/mcp} or {@code /v1/mcp/memory}
    */
   public Optional<ProtectedResourceMetadata> documentFor(
       RoutingContext context, String metadataSuffix) {
     if (metadataSuffix == null) {
       return Optional.empty();
     }
-    if (publicEndpointPath.equals(metadataSuffix)) {
-      return document(context);
+    String requested = metadataPath + metadataSuffix;
+    if (defaultEndpoint.published() && defaultEndpoint.metadataPath().equals(requested)) {
+      return document(context, defaultEndpoint.publicPath());
     }
-    if (metadataSuffix.equals(memoryMetadataSuffix())) {
-      return memoryDocument(context);
-    }
-    return Optional.empty();
+    return memoryFamily.stream()
+        .filter(endpoint -> endpoint.published() && endpoint.metadataPath().equals(requested))
+        .findFirst()
+        .flatMap(endpoint -> document(context, endpoint.publicPath()));
   }
 
   private Optional<ProtectedResourceMetadata> document(RoutingContext context, String endpoint) {
@@ -233,40 +306,34 @@ public class McpOAuthMetadata {
                     scopesSupported));
   }
 
-  private String memoryMetadataSuffix() {
-    return memoryMetadataPath == null ? null : memoryMetadataPath.substring(metadataPath.length());
-  }
-
   public boolean isMcpRequest(RoutingContext context) {
     return endpointFor(context) != null;
   }
 
-  /** The public endpoint path of the MCP server the request addresses, or null otherwise. */
-  private String endpointFor(RoutingContext context) {
+  /** The MCP endpoint the request addresses, or null for any other request. */
+  private Endpoint endpointFor(RoutingContext context) {
     String path = context.normalizedPath();
-    if (transportPaths.matches(path)) {
-      return publicEndpointPath;
+    if (defaultEndpoint.transportPaths().matches(path)) {
+      return defaultEndpoint;
     }
-    return memoryTransportPaths != null && memoryTransportPaths.matches(path)
-        ? publicMemoryEndpointPath
-        : null;
+    for (Endpoint endpoint : memoryFamily) {
+      if (endpoint.transportPaths().matches(path)) {
+        return endpoint;
+      }
+    }
+    return null;
   }
 
   /**
    * The challenge of the endpoint the request addresses, empty when that endpoint is unpublished.
    */
   public Optional<String> challenge(RoutingContext context) {
-    String endpoint = endpointFor(context);
-    if (endpoint == null) {
+    Endpoint endpoint = endpointFor(context);
+    if (endpoint == null || !endpoint.published()) {
       return Optional.empty();
     }
-    boolean isDefault = endpoint.equals(publicEndpointPath);
-    if (!(isDefault ? publishedDefault : publishedMemory)) {
-      return Optional.empty();
-    }
-    String metadata = isDefault ? primaryMetadataPath : memoryMetadataPath;
     return resourceBase(context)
-        .map(base -> "Bearer resource_metadata=\"" + base.resolve(metadata) + "\"");
+        .map(base -> "Bearer resource_metadata=\"" + base.resolve(endpoint.metadataPath()) + "\"");
   }
 
   public String insufficientScopeChallenge(RoutingContext context, String scope) {
@@ -285,10 +352,11 @@ public class McpOAuthMetadata {
    * resources too, because one session can cover several MCP servers.
    */
   public boolean acceptsAudience(RoutingContext context, Set<String> audience) {
-    String endpoint = endpointFor(context);
-    if (endpoint == null) {
+    Endpoint addressed = endpointFor(context);
+    if (addressed == null) {
       return false;
     }
+    String endpoint = addressed.publicPath();
     return audience != null
         && resourceBase(context)
             .map(base -> base.resolve(endpoint).toString())
@@ -378,6 +446,25 @@ public class McpOAuthMetadata {
               + (originOnly ? " without a path" : ""));
     }
   }
+
+  /**
+   * An MCP endpoint that is its own protected resource.
+   *
+   * @param path the normalized local HTTP path Quarkus routes to this endpoint
+   * @param publicPath the public path clients address (with any {@code public-path-prefix})
+   * @param metadataPath where its primary RFC 9728 §3.1 path-inserted metadata is published
+   * @param rootPathProperty the property that sets its root path, named in startup errors
+   * @param framework the framework it serves, null for the default and memory endpoints
+   * @param published true when it publishes its challenge and metadata
+   */
+  private record Endpoint(
+      String path,
+      String publicPath,
+      McpEndpointConfigSourceFactory.TransportPaths transportPaths,
+      String metadataPath,
+      String rootPathProperty,
+      MemoryFramework framework,
+      boolean published) {}
 
   public record ProtectedResourceMetadata(
       URI resource,

@@ -20,11 +20,14 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 /** Checks the behavior hints clients receive from the registered tools over HTTP. */
 @QuarkusTest
-@TestProfile(NoGlobalResourcesTestProfile.Impl.class)
+@TestProfile(McpToolAnnotationsTest.AllEndpointsProfile.class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class McpToolAnnotationsTest {
   private final Map<String, Map<String, Object>> tools = new HashMap<>();
   private final Map<String, Map<String, Object>> memoryTools = new HashMap<>();
+  private final Map<String, Map<String, Object>> mem0Tools = new HashMap<>();
+  private final Map<String, Map<String, Object>> mnemoverseTools = new HashMap<>();
+  private final Map<String, Map<String, Object>> supermemoryTools = new HashMap<>();
 
   @TestHTTPResource("/v1/mcp")
   URI endpoint;
@@ -32,10 +35,22 @@ class McpToolAnnotationsTest {
   @TestHTTPResource("/v1/mcp/memory")
   URI memoryEndpoint;
 
+  @TestHTTPResource("/v1/mcp/common/mem0")
+  URI mem0Endpoint;
+
+  @TestHTTPResource("/v1/mcp/common/mnemoverse")
+  URI mnemoverseEndpoint;
+
+  @TestHTTPResource("/v1/mcp/common/supermemory")
+  URI supermemoryEndpoint;
+
   @BeforeAll
   void listTools() {
     listTools(endpoint, tools);
     listTools(memoryEndpoint, memoryTools);
+    listTools(mem0Endpoint, mem0Tools);
+    listTools(mnemoverseEndpoint, mnemoverseTools);
+    listTools(supermemoryEndpoint, supermemoryTools);
   }
 
   private static void listTools(URI target, Map<String, Map<String, Object>> out) {
@@ -58,14 +73,17 @@ class McpToolAnnotationsTest {
   void registersOnlyTheReviewedTools() {
     assertThat(tools).hasSize(35);
     assertThat(memoryTools).hasSize(5);
+    assertThat(mem0Tools).hasSize(7);
+    assertThat(mnemoverseTools).hasSize(3);
+    assertThat(supermemoryTools).hasSize(4);
   }
 
   @Test
   void everyRegisteredToolHasAnOAuthScope() {
-    assertThat(tools.keySet())
-        .allSatisfy(name -> assertThat(McpOAuthScope.requiredForTool(name)).as(name).isPresent());
-    assertThat(memoryTools.keySet())
-        .allSatisfy(name -> assertThat(McpOAuthScope.requiredForTool(name)).as(name).isPresent());
+    for (var catalog : List.of(tools, memoryTools, mem0Tools, mnemoverseTools, supermemoryTools)) {
+      assertThat(catalog.keySet())
+          .allSatisfy(name -> assertThat(McpOAuthScope.requiredForTool(name)).as(name).isPresent());
+    }
   }
 
   @Test
@@ -159,8 +177,56 @@ class McpToolAnnotationsTest {
   })
   void publishesReviewedMemoryBehaviorHints(
       String name, boolean readOnly, boolean destructive, boolean idempotent, boolean openWorld) {
-    assertThat(memoryTools).containsKey(name);
-    assertThat(memoryTools.get(name))
+    assertHints(memoryTools, name, readOnly, destructive, idempotent, openWorld);
+  }
+
+  @ParameterizedTest(name = "mem0/{0}")
+  @CsvSource({
+    "add_memory, false, false, false, false",
+    "search_memories, true, false, true, false",
+    "get_memories, true, false, true, false",
+    "get_memory, true, false, true, false",
+    "update_memory, false, true, true, false",
+    "delete_memory, false, true, true, false",
+    "delete_all_memories, false, true, true, false"
+  })
+  void publishesReviewedMem0BehaviorHints(
+      String name, boolean readOnly, boolean destructive, boolean idempotent, boolean openWorld) {
+    assertHints(mem0Tools, name, readOnly, destructive, idempotent, openWorld);
+  }
+
+  @ParameterizedTest(name = "mnemoverse/{0}")
+  @CsvSource({
+    "memory_write, false, false, false, false",
+    "memory_read, true, false, true, false",
+    "memory_list_recent, true, false, true, false"
+  })
+  void publishesReviewedMnemoverseBehaviorHints(
+      String name, boolean readOnly, boolean destructive, boolean idempotent, boolean openWorld) {
+    assertHints(mnemoverseTools, name, readOnly, destructive, idempotent, openWorld);
+  }
+
+  @ParameterizedTest(name = "supermemory/{0}")
+  @CsvSource({
+    "add_memory, false, false, false, false",
+    "search_memory, true, false, true, false",
+    "list_memories, true, false, true, false",
+    "forget_memory, false, true, false, false"
+  })
+  void publishesReviewedSupermemoryBehaviorHints(
+      String name, boolean readOnly, boolean destructive, boolean idempotent, boolean openWorld) {
+    assertHints(supermemoryTools, name, readOnly, destructive, idempotent, openWorld);
+  }
+
+  private static void assertHints(
+      Map<String, Map<String, Object>> catalog,
+      String name,
+      boolean readOnly,
+      boolean destructive,
+      boolean idempotent,
+      boolean openWorld) {
+    assertThat(catalog).containsKey(name);
+    assertThat(catalog.get(name))
         .as("Behavior hints for %s", name)
         .containsEntry(
             "annotations",
@@ -169,5 +235,12 @@ class McpToolAnnotationsTest {
                 "destructiveHint", destructive,
                 "idempotentHint", idempotent,
                 "openWorldHint", openWorld));
+  }
+
+  public static class AllEndpointsProfile implements NoGlobalResourcesTestProfile {
+    @Override
+    public Map<String, String> getConfigOverrides() {
+      return Map.of(McpMemoryEndpoints.FRAMEWORKS, "mem0,supermemory,mnemoverse");
+    }
   }
 }

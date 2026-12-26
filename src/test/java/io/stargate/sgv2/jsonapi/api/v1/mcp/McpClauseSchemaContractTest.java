@@ -272,7 +272,7 @@ class McpClauseSchemaContractTest {
             "lexicalLimit",
             "rerankServiceOverride");
     for (var tool : toolManager) {
-      var document = inputSchema(tool.name());
+      var document = inputSchema(tool);
       for (var name : javaFieldNames) {
         assertNull(document.findParent(name), () -> tool.name() + " schema shows " + name);
       }
@@ -283,7 +283,7 @@ class McpClauseSchemaContractTest {
   @Test
   void everyToolDescribesEveryArgument() throws Exception {
     for (var tool : toolManager) {
-      var document = inputSchema(tool.name());
+      var document = inputSchema(tool);
       for (var argument : document.path("properties").properties()) {
         var label = tool.name() + "." + argument.getKey();
         var description = schemaMetadata(document, argument.getValue(), "description").asText();
@@ -461,6 +461,14 @@ class McpClauseSchemaContractTest {
   private JsonNode inputSchema(String name) throws Exception {
     var tool = toolManager.getTool(name);
     assertNotNull(tool);
+    return inputSchema(tool);
+  }
+
+  /**
+   * The same, for a tool already in hand. Tools of different servers may share a name, so a loop
+   * over every tool cannot look each one up by name.
+   */
+  private JsonNode inputSchema(ToolManager.ToolInfo tool) throws Exception {
     return objectMapper.readTree(schemaGenerator.generate(tool).asJson());
   }
 

@@ -36,7 +36,9 @@ import io.stargate.sgv2.jsonapi.api.model.command.impl.UpdateOneCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.tracing.RequestTracing;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthScope;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.McpResource;
+import io.stargate.sgv2.jsonapi.config.DatabaseType;
 import io.stargate.sgv2.jsonapi.config.McpMemoryConfig;
+import io.stargate.sgv2.jsonapi.config.OperationsConfig;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
 import io.stargate.sgv2.jsonapi.exception.APIException;
 import io.stargate.sgv2.jsonapi.exception.APISecurityException;
@@ -71,7 +73,11 @@ class MemoryServiceTest {
     when(vectorize.provider()).thenReturn(Optional.of("openai"));
     when(vectorize.modelName()).thenReturn(Optional.of("text-embedding-3-small"));
     when(vectorize.dimension()).thenReturn(Optional.of(1536));
-    service = new MemoryService(runner, config, MAPPER);
+    OperationsConfig operations = mock(OperationsConfig.class);
+    OperationsConfig.DatabaseConfig databaseConfig = mock(OperationsConfig.DatabaseConfig.class);
+    when(operations.databaseConfig()).thenReturn(databaseConfig);
+    when(databaseConfig.type()).thenReturn(DatabaseType.CASSANDRA);
+    service = new MemoryService(new MemoryTableRunner(runner, config, operations, MAPPER));
   }
 
   private static CommandResult ok() {
@@ -514,6 +520,24 @@ class MemoryServiceTest {
   }
 
   @Test
+  void updateAndDeleteReturnNotFoundWhenTableDropsAfterLookup() throws Exception {
+    String id = newId();
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(FindOneCommand.class), any(), anyBoolean(), any()))
+        .thenReturn(Uni.createFrom().item(row()));
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(UpdateOneCommand.class), any(), anyBoolean(), any()))
+        .thenReturn(Uni.createFrom().item(tableMissing()));
+    when(runner.runTableCommand(
+            anyString(), anyString(), isA(DeleteOneCommand.class), any(), anyBoolean(), any()))
+        .thenReturn(Uni.createFrom().item(tableMissing()));
+
+    assertThat(errorCode(await(service.update("ks", "ns", id, "c", null))))
+        .isEqualTo("MCP_MEMORY_NOT_FOUND");
+    assertThat(errorCode(await(service.delete("ks", "ns", id)))).isEqualTo("MCP_MEMORY_NOT_FOUND");
+  }
+
+  @Test
   void malformedIdIsInvalidArgument() {
     String v4 = UUID.randomUUID().toString();
     for (String bad : new String[] {"not-a-uuid", v4, "0-0-7000-8000-1"}) {
@@ -916,7 +940,7 @@ class MemoryServiceTest {
 
     ToolResponse response = await(service.list(null, null, 5));
 
-    assertThat(errorCode(response)).isEqualTo("UNKNOWN_COLLECTION_OR_TABLE");
+    assertThat(errorCode(response)).isEqualTo("UNEXPECTED_SERVER_ERROR");
   }
 
   @Test

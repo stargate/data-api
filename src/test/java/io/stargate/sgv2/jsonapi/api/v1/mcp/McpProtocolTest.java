@@ -13,6 +13,7 @@ import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.rpcPayload;
 import static io.stargate.sgv2.jsonapi.api.v1.mcp.McpHttpTestSupport.toolPayload;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.quarkiverse.mcp.server.McpServer;
 import io.quarkiverse.mcp.server.ToolManager;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -42,6 +44,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 class McpProtocolTest {
   private static final String MCP_PATH = "/v1/mcp";
   private static final String MEMORY_PATH = "/v1/mcp/memory";
+  private static final String MEM0_PATH = "/v1/mcp/common/mem0";
+  private static final String SUPERMEMORY_PATH = "/v1/mcp/common/supermemory";
+  private static final String MNEMOVERSE_PATH = "/v1/mcp/common/mnemoverse";
   private static final List<String> SUPPORTED_VERSIONS =
       List.of(CURRENT_PROTOCOL_VERSION, "2025-11-25", "2025-06-18");
   private static final int TOOLS_PER_PAGE = 12;
@@ -112,10 +117,11 @@ class McpProtocolTest {
   @Test
   void listsEveryRegisteredToolInOrderAcrossPages() {
     var names = new ArrayList<String>();
-    // The memory server's tools are listed at /v1/mcp/memory, not here.
+    // Only the default server's tools are listed here. The memory server and the framework
+    // servers list theirs at their own endpoints.
     toolManager.forEach(
         tool -> {
-          if (!tool.serverNames().contains("memory")) {
+          if (tool.serverNames().contains(McpServer.DEFAULT)) {
             names.add(tool.name());
           }
         });
@@ -311,11 +317,20 @@ class McpProtocolTest {
     assertListsTools(authorized(bareRequest()).header("MCP-Protocol-Version", version));
   }
 
-  /** The memory endpoint is a separate MCP server, which does not inherit these settings. */
+  /** Each memory endpoint is a separate MCP server, which does not inherit these settings. */
   @ParameterizedTest
-  @ValueSource(strings = {"2025-06-18", "2025-11-25"})
-  void olderClientCanUseTheMemoryEndpoint(String version) {
-    var response = initializeOlderClient(MEMORY_PATH, version);
+  @CsvSource({
+    MEMORY_PATH + ",2025-06-18,search_memory",
+    MEMORY_PATH + ",2025-11-25,search_memory",
+    MEM0_PATH + ",2025-06-18,search_memories",
+    MEM0_PATH + ",2025-11-25,search_memories",
+    SUPERMEMORY_PATH + ",2025-06-18,search_memory",
+    SUPERMEMORY_PATH + ",2025-11-25,search_memory",
+    MNEMOVERSE_PATH + ",2025-06-18,memory_read",
+    MNEMOVERSE_PATH + ",2025-11-25,memory_read"
+  })
+  void olderClientCanUseTheMemoryEndpoints(String path, String version, String tool) {
+    var response = initializeOlderClient(path, version);
     assertThat(response.statusCode()).as(response.asString()).isEqualTo(200);
     assertThat(response.jsonPath().getString("result.protocolVersion")).isEqualTo(version);
 
@@ -324,14 +339,14 @@ class McpProtocolTest {
       var tools =
           olderRequest(version, sessionId)
               .body(rpcPayload(2, "tools/list", Map.of(), null))
-              .post(MEMORY_PATH);
+              .post(path);
       assertThat(tools.statusCode()).as(tools.asString()).isEqualTo(200);
-      assertThat(tools.jsonPath().getList("result.tools.name")).contains("search_memory");
+      assertThat(tools.jsonPath().getList("result.tools.name")).contains(tool);
     }
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {MCP_PATH, MEMORY_PATH})
+  @ValueSource(strings = {MCP_PATH, MEMORY_PATH, MEM0_PATH, SUPERMEMORY_PATH, MNEMOVERSE_PATH})
   void rejectsInitializeWithAnUnsupportedRevision(String path) {
     var response = initializeOlderClient(path, "2025-03-26");
 
@@ -441,7 +456,7 @@ class McpProtocolTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {MCP_PATH, MEMORY_PATH})
+  @ValueSource(strings = {MCP_PATH, MEMORY_PATH, MEM0_PATH, SUPERMEMORY_PATH, MNEMOVERSE_PATH})
   void legacyHttpSseRoutesAreRemoved(String path) {
     assertThat(authorized(given()).get(path + "/sse").statusCode()).isEqualTo(404);
     assertThat(
@@ -462,7 +477,11 @@ class McpProtocolTest {
   public static class Profile implements NoGlobalResourcesTestProfile {
     @Override
     public Map<String, String> getConfigOverrides() {
-      return Map.of("quarkus.mcp.server.tools.page-size", Integer.toString(TOOLS_PER_PAGE));
+      return Map.of(
+          "quarkus.mcp.server.tools.page-size",
+          Integer.toString(TOOLS_PER_PAGE),
+          McpMemoryEndpoints.FRAMEWORKS,
+          "mem0,supermemory,mnemoverse");
     }
   }
 }
