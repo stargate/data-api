@@ -10,7 +10,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -22,12 +21,14 @@ import io.quarkiverse.mcp.server.ToolResponse;
 import io.smallrye.mutiny.Uni;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
 import io.stargate.sgv2.jsonapi.api.model.command.ResponseData;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthScope;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryOutcome;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryResults;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryTableRunner;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryTableSpec;
 import io.stargate.sgv2.jsonapi.config.OperationsConfig;
 import io.stargate.sgv2.jsonapi.exception.SchemaException;
+import io.stargate.sgv2.jsonapi.exception.ServerException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -57,9 +58,18 @@ class MnemoverseAdapterTest {
   @BeforeEach
   void setUp() {
     tables = mock(MemoryTableRunner.class);
+    when(tables.checkAccess(eq(KS), any())).thenReturn(Optional.empty());
     operations = mock(OperationsConfig.class);
     when(operations.defaultPageSize()).thenReturn(PAGE_SIZE);
-    adapter = new MnemoverseAdapter(tables, operations);
+    when(operations.maxDocumentSortCount()).thenReturn(10_000);
+    adapter = new MnemoverseAdapter(tables, operations, MAPPER);
+  }
+
+  private void verifyNoDatabaseCalls() {
+    verify(tables, never()).write(any(), any(), any());
+    verify(tables, never()).read(any(), any(), any());
+    verify(tables, never()).runIfExists(any(), any(), any());
+    verify(tables, never()).search(any(), any(), any());
   }
 
   private static ToolResponse await(Uni<ToolResponse> uni) {
@@ -166,6 +176,12 @@ class MnemoverseAdapterTest {
     return commands.getAllValues();
   }
 
+  private List<ObjectNode> capturedMutations(int times) {
+    ArgumentCaptor<ObjectNode> commands = ArgumentCaptor.forClass(ObjectNode.class);
+    verify(tables, times(times)).runIfExists(eq(KS), same(SPEC), commands.capture());
+    return commands.getAllValues();
+  }
+
   private ObjectNode capturedSearch() {
     ArgumentCaptor<ObjectNode> command = ArgumentCaptor.forClass(ObjectNode.class);
     verify(tables).search(eq(KS), same(SPEC), command.capture());
@@ -193,17 +209,17 @@ class MnemoverseAdapterTest {
   }
 
   private ToolResponse read(String query, Integer topK, String domain) {
-    return await(adapter.read(query, topK, domain, null, null, null, null, null, null));
+    return await(adapter.read(query, topK, domain, null, null, null, null, null, null, null));
   }
 
   private ToolResponse list(String domain, Integer limit, String cursor) {
-    return await(adapter.listRecent(domain, null, null, limit, cursor, null));
+    return await(adapter.listRecent(domain, null, null, null, null, limit, cursor, null));
   }
 
   /** Every tool, called with otherwise valid arguments and this domain. */
   private List<ToolResponse> everyTool(String domain) {
     return List.of(
-        await(adapter.write("x", null, domain, null)),
+        await(adapter.write("x", null, domain, null, null)),
         read("x", null, domain),
         list(domain, null, null));
   }
@@ -294,7 +310,7 @@ class MnemoverseAdapterTest {
   void writeDefaultsToGeneral() {
     writesSucceed();
 
-    JsonNode result = payload(await(adapter.write("I drink green tea", null, null, null)));
+    JsonNode result = payload(await(adapter.write("I drink green tea", null, null, null, null)));
 
     assertThat(fieldNames(result)).containsExactly("stored", "memory_id", "superseded");
     assertThat(result.get("stored").asBoolean()).isTrue();
@@ -324,10 +340,10 @@ class MnemoverseAdapterTest {
     for (ToolResponse response : everyTool("d".repeat(101))) {
       assertInvalid(response, "domain", "100");
     }
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
 
     writesSucceed();
-    payload(await(adapter.write("x", null, "d".repeat(100), null)));
+    payload(await(adapter.write("x", null, "d".repeat(100), null, null)));
   }
 
   @Test
@@ -336,7 +352,8 @@ class MnemoverseAdapterTest {
 
     payload(
         await(
-            adapter.write("deploys happen on Fridays", List.of("deploy", "friday"), "work", null)));
+            adapter.write(
+                "deploys happen on Fridays", List.of("deploy", "friday"), "work", null, null)));
 
     JsonNode document = capturedWrite();
     assertThat(document.get("domain").asText()).isEqualTo("work");
@@ -344,11 +361,42 @@ class MnemoverseAdapterTest {
   }
 
   @Test
-  void conceptsAreAtMost256AndNotNull() {
+  void conceptsAreAtMost256NonBlankAndBounded() {
     List<String> tooMany = IntStream.range(0, 257).mapToObj(i -> "c" + i).toList();
-    assertInvalid(await(adapter.write("x", tooMany, null, null)), "concepts", "256");
-    assertInvalid(await(adapter.write("x", Arrays.asList("a", null), null, null)), "concepts");
-    verifyNoInteractions(tables);
+    assertInvalid(await(adapter.write("x", tooMany, null, null, null)), "concepts", "256");
+    assertInvalid(
+        await(adapter.write("x", Arrays.asList("a", null), null, null, null)), "concepts");
+    assertInvalid(await(adapter.write("x", List.of("a", "   "), null, null, null)), "concepts");
+    assertInvalid(
+        await(adapter.write("x", List.of("c".repeat(201)), null, null, null)), "concepts", "200");
+    verifyNoDatabaseCalls();
+  }
+
+  @Test
+  void occurredAtConceptAndTimeBasisParityArgumentsAreHandled() {
+    assertNotSupported(
+        await(adapter.write("x", null, null, null, "2026-01-01T00:00:00Z")),
+        "memory_write",
+        "occurred_at");
+    assertNotSupported(
+        await(adapter.read("q", null, null, "deploy", null, null, null, null, null, null)),
+        "memory_read",
+        "concept");
+    assertNotSupported(
+        await(adapter.listRecent(null, "deploy", null, null, null, null, null, null)),
+        "memory_list_recent",
+        "concept");
+    assertNotSupported(
+        await(adapter.listRecent(null, null, null, null, "event", null, null, null)),
+        "memory_list_recent",
+        "time_basis");
+    assertInvalid(
+        await(adapter.listRecent(null, null, null, null, "unknown", null, null, null)),
+        "time_basis");
+    verifyNoDatabaseCalls();
+
+    fakeTable(PAGE_SIZE);
+    payload(await(adapter.listRecent(null, null, null, null, "added", 5, null, null)));
   }
 
   @Test
@@ -358,14 +406,12 @@ class MnemoverseAdapterTest {
     when(tables.read(eq(KS), same(SPEC), any()))
         .thenAnswer(
             invocation -> {
-              ObjectNode command = invocation.getArgument(2);
-              if (command.has("findOne")) {
-                String id = command.at("/findOne/filter/memory_id").asText();
-                return found(
-                    single(row(id.equals(work) ? "work" : "home", id.equals(work) ? 1 : 2, T0)));
-              }
-              return found(ok());
+              String id =
+                  ((ObjectNode) invocation.getArgument(2)).at("/findOne/filter/memory_id").asText();
+              return found(
+                  single(row(id.equals(work) ? "work" : "home", id.equals(work) ? 1 : 2, T0)));
             });
+    when(tables.runIfExists(eq(KS), same(SPEC), any())).thenReturn(found(ok()));
     writesSucceed();
 
     // A repeated id, in any case, is marked once.
@@ -373,7 +419,11 @@ class MnemoverseAdapterTest {
         payload(
             await(
                 adapter.write(
-                    "the new fact", null, "work", List.of(work, home.toUpperCase(), " " + work))));
+                    "the new fact",
+                    null,
+                    "work",
+                    List.of(work, home.toUpperCase(), " " + work),
+                    null)));
 
     assertThat(fieldNames(result)).containsExactly("stored", "memory_id", "superseded");
     assertThat(result.get("stored").asBoolean()).isTrue();
@@ -388,11 +438,14 @@ class MnemoverseAdapterTest {
     order.verify(tables).write(eq(KS), same(SPEC), any());
     order
         .verify(tables)
-        .read(KS, SPEC, MnemoverseCommands.supersede("work", UUID.fromString(work), newId, now));
+        .runIfExists(
+            KS, SPEC, MnemoverseCommands.supersede("work", UUID.fromString(work), newId, now));
     order
         .verify(tables)
-        .read(KS, SPEC, MnemoverseCommands.supersede("home", UUID.fromString(home), newId, now));
-    capturedReads(4);
+        .runIfExists(
+            KS, SPEC, MnemoverseCommands.supersede("home", UUID.fromString(home), newId, now));
+    capturedReads(2);
+    capturedMutations(2);
   }
 
   @Test
@@ -412,7 +465,11 @@ class MnemoverseAdapterTest {
         payload(
             await(
                 adapter.write(
-                    "the new fact", null, null, List.of(unknown, "not-a-uuid", onMissingTable))));
+                    "the new fact",
+                    null,
+                    null,
+                    List.of(unknown, "not-a-uuid", onMissingTable),
+                    null)));
 
     assertThat(fieldNames(result)).containsExactly("stored", "memory_id", "reason", "superseded");
     assertThat(result.get("stored").asBoolean()).isTrue();
@@ -425,6 +482,7 @@ class MnemoverseAdapterTest {
             MnemoverseCommands.findById(UUID.fromString(unknown)),
             MnemoverseCommands.findById(UUID.fromString(onMissingTable)));
     verify(tables).write(eq(KS), same(SPEC), any());
+    verify(tables, never()).runIfExists(any(), any(), any());
   }
 
   /** Both ids are found; the update of the first one returns {@code update}. */
@@ -432,17 +490,21 @@ class MnemoverseAdapterTest {
     when(tables.read(eq(KS), same(SPEC), any()))
         .thenAnswer(
             invocation -> {
-              ObjectNode command = invocation.getArgument(2);
-              if (command.has("findOne")) {
-                String id = command.at("/findOne/filter/memory_id").asText();
-                return found(
-                    single(
-                        row(id.equals(uuid(1)) ? "work" : "home", id.equals(uuid(1)) ? 1 : 2, T0)));
-              }
-              return command.at("/updateOne/filter/memory_id").asText().equals(uuid(1))
-                  ? update
-                  : found(ok());
+              String id =
+                  ((ObjectNode) invocation.getArgument(2)).at("/findOne/filter/memory_id").asText();
+              return found(
+                  single(
+                      row(id.equals(uuid(1)) ? "work" : "home", id.equals(uuid(1)) ? 1 : 2, T0)));
             });
+    when(tables.runIfExists(eq(KS), same(SPEC), any()))
+        .thenAnswer(
+            invocation ->
+                ((ObjectNode) invocation.getArgument(2))
+                        .at("/updateOne/filter/memory_id")
+                        .asText()
+                        .equals(uuid(1))
+                    ? update
+                    : found(ok()));
     writesSucceed();
   }
 
@@ -450,11 +512,12 @@ class MnemoverseAdapterTest {
   void supersedesUpdateFailureIsReportedInReason() {
     ToolResponse failure =
         MemoryResults.error(
-            SchemaException.Code.MCP_MEMORY_NOT_CONFIGURED.get("table", "memories"));
+            ServerException.Code.MCP_MEMORY_NOT_CONFIGURED.get("table", "memories"));
     supersedeWorkAndHome(Uni.createFrom().item(MemoryOutcome.failed(failure)));
 
     JsonNode result =
-        payload(await(adapter.write("the new fact", null, "work", List.of(uuid(1), uuid(2)))));
+        payload(
+            await(adapter.write("the new fact", null, "work", List.of(uuid(1), uuid(2)), null)));
 
     // The memory is stored, so the agent gets its id; only the second id was marked.
     assertThat(fieldNames(result)).containsExactly("stored", "memory_id", "reason", "superseded");
@@ -466,7 +529,8 @@ class MnemoverseAdapterTest {
         .contains(uuid(1), "MCP_MEMORY_NOT_CONFIGURED")
         .doesNotContain(uuid(2));
     // Both lookups, then both updates: a failed update does not stop the next one.
-    capturedReads(4);
+    capturedReads(2);
+    capturedMutations(2);
   }
 
   @Test
@@ -475,33 +539,38 @@ class MnemoverseAdapterTest {
     supersedeWorkAndHome(Uni.createFrom().failure(challenge));
 
     assertThatThrownBy(
-            () -> await(adapter.write("the new fact", null, "work", List.of(uuid(1), uuid(2)))))
+            () ->
+                await(adapter.write("the new fact", null, "work", List.of(uuid(1), uuid(2)), null)))
         .isSameAs(challenge);
     // The memory was written; the failed Uni ended the call before the second update.
     verify(tables).write(eq(KS), same(SPEC), any());
-    capturedReads(3);
+    capturedReads(2);
+    capturedMutations(1);
   }
 
   @Test
-  void supersedesHoldsOneTo32NonBlankIds() {
-    assertInvalid(await(adapter.write("x", null, null, List.of())), "supersedes", "32");
+  void supersedesHoldsOneTo32NonBlankBoundedIds() {
+    assertInvalid(await(adapter.write("x", null, null, List.of(), null)), "supersedes", "32");
     List<String> tooMany = IntStream.range(0, 33).mapToObj(MnemoverseAdapterTest::uuid).toList();
-    assertInvalid(await(adapter.write("x", null, null, tooMany)), "supersedes", "32");
-    assertInvalid(await(adapter.write("x", null, null, List.of(uuid(1), " "))), "supersedes");
+    assertInvalid(await(adapter.write("x", null, null, tooMany, null)), "supersedes", "32");
+    assertInvalid(await(adapter.write("x", null, null, List.of(uuid(1), " "), null)), "supersedes");
     assertInvalid(
-        await(adapter.write("x", null, null, Arrays.asList(uuid(1), null))), "supersedes");
-    verifyNoInteractions(tables);
+        await(adapter.write("x", null, null, Arrays.asList(uuid(1), null), null)), "supersedes");
+    assertInvalid(
+        await(adapter.write("x", null, null, List.of("x".repeat(129)), null)), "supersedes", "128");
+    verifyNoDatabaseCalls();
   }
 
   @Test
   void contentOver10000IsInvalid() {
-    assertInvalid(await(adapter.write("a".repeat(10_001), null, null, null)), "content", "10000");
-    assertInvalid(await(adapter.write(null, null, null, null)), "content");
-    assertInvalid(await(adapter.write(" \n", null, null, null)), "content");
-    verifyNoInteractions(tables);
+    assertInvalid(
+        await(adapter.write("a".repeat(10_001), null, null, null, null)), "content", "10000");
+    assertInvalid(await(adapter.write(null, null, null, null, null)), "content");
+    assertInvalid(await(adapter.write(" \n", null, null, null, null)), "content");
+    verifyNoDatabaseCalls();
 
     writesSucceed();
-    payload(await(adapter.write("a".repeat(10_000), null, null, null)));
+    payload(await(adapter.write("a".repeat(10_000), null, null, null, null)));
   }
 
   @Test
@@ -509,7 +578,25 @@ class MnemoverseAdapterTest {
     assertInvalid(read(null, null, null), "query");
     assertInvalid(read("  ", null, null), "query");
     assertInvalid(read("q".repeat(5_001), null, null), "query", "5000");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
+  }
+
+  @Test
+  void readAndListEmitConceptsWhenPresent() {
+    ObjectNode withConcepts = row("work", 1, T0);
+    withConcepts.putArray("concepts").add("deploy").add("friday");
+    ObjectNode withoutConcepts = row("home", 2, T0.plusSeconds(1));
+    searchReturns(List.of(withConcepts, withoutConcepts));
+
+    JsonNode readResult = payload(read("tea", null, null));
+    assertThat(readResult.at("/items/0/concepts")).isEqualTo(json("[\"deploy\",\"friday\"]"));
+    assertThat(readResult.get("items").get(1).has("concepts")).isFalse();
+
+    FakeTable table = fakeTable(PAGE_SIZE);
+    table.rows.add(withConcepts);
+    table.rows.add(withoutConcepts);
+    JsonNode listResult = payload(list("work", 10, null));
+    assertThat(listResult.at("/items/0/concepts")).isEqualTo(json("[\"deploy\",\"friday\"]"));
   }
 
   @Test
@@ -556,15 +643,20 @@ class MnemoverseAdapterTest {
             row("work", 4, T0)));
 
     JsonNode current =
-        payload(await(adapter.read("tea", 2, "work", null, null, null, null, null, null)));
+        payload(await(adapter.read("tea", 2, "work", null, null, null, null, null, null, null)));
     assertThat(ids(current.get("items"))).containsExactlyElementsOf(uuids(2, 4));
     current.get("items").forEach(item -> assertThat(item.has("superseded_by")).isFalse());
 
     JsonNode history =
-        payload(await(adapter.read("tea", 2, "work", null, null, null, true, null, null)));
+        payload(await(adapter.read("tea", 2, "work", null, null, null, null, true, null, null)));
     assertThat(ids(history.get("items"))).containsExactlyElementsOf(uuids(1, 2));
     assertThat(history.at("/items/0/superseded_by").asText()).isEqualTo(uuid(9));
     assertThat(history.get("items").get(1).has("superseded_by")).isFalse();
+    // With include_history=true, nothing is filtered out so limit equals top_k (not 2 * top_k).
+    ArgumentCaptor<ObjectNode> searches = ArgumentCaptor.forClass(ObjectNode.class);
+    verify(tables, times(2)).search(eq(KS), same(SPEC), searches.capture());
+    assertThat(searches.getAllValues().get(0).at("/find/options/limit").asInt()).isEqualTo(4);
+    assertThat(searches.getAllValues().get(1).at("/find/options/limit").asInt()).isEqualTo(2);
   }
 
   @Test
@@ -606,19 +698,22 @@ class MnemoverseAdapterTest {
             row("work", 2, T0.plusSeconds(10))));
 
     JsonNode two =
-        payload(await(adapter.read("tea", 2, "work", "recency", null, null, null, null, null)));
+        payload(
+            await(adapter.read("tea", 2, "work", null, "recency", null, null, null, null, null)));
     assertThat(ids(two.get("items"))).containsExactlyElementsOf(uuids(3, 1));
 
     JsonNode three =
-        payload(await(adapter.read("tea", 3, "work", "recency", null, null, null, null, null)));
+        payload(
+            await(adapter.read("tea", 3, "work", null, "recency", null, null, null, null, null)));
     assertThat(ids(three.get("items"))).containsExactlyElementsOf(uuids(3, 2, 1));
 
     JsonNode relevance =
-        payload(await(adapter.read("tea", 3, "work", "relevance", null, null, null, null, null)));
+        payload(
+            await(adapter.read("tea", 3, "work", null, "relevance", null, null, null, null, null)));
     assertThat(ids(relevance.get("items"))).containsExactlyElementsOf(uuids(1, 3, 2));
 
     assertInvalid(
-        await(adapter.read("tea", 3, "work", "newest", null, null, null, null, null)),
+        await(adapter.read("tea", 3, "work", null, "newest", null, null, null, null, null)),
         "order_by",
         "relevance",
         "recency");
@@ -635,22 +730,26 @@ class MnemoverseAdapterTest {
                 null,
                 null,
                 null,
-                "2026-12-01T02:00:00+02:00",
+                null,
+                "2026-12-01T02:00:00.123500+02:00",
                 "2026-12-09T08:00:00.123456",
                 null,
                 null,
                 null)));
 
-    // An offset is applied, a time without one is UTC, and both are cut to milliseconds.
+    // Sub-millisecond since rounds UP so memories strictly before since are excluded; until
+    // truncates down to milliseconds.
     assertThat(capturedSearch().at("/find/filter"))
         .isEqualTo(
             json(
-                "{\"created_at\":{\"$gte\":\"2026-12-01T00:00:00Z\","
+                "{\"created_at\":{\"$gte\":\"2026-12-01T00:00:00.124Z\","
                     + "\"$lte\":\"2026-12-09T08:00:00.123Z\"}}"));
 
     fakeTable(PAGE_SIZE);
-    payload(await(adapter.listRecent("work", "2026-12-01T00:00:00Z", null, 5, null, null)));
-    payload(await(adapter.listRecent(null, null, "2026-12-09T00:00:00Z", 5, null, null)));
+    payload(
+        await(adapter.listRecent("work", null, "2026-12-01T00:00:00Z", null, null, 5, null, null)));
+    payload(
+        await(adapter.listRecent(null, null, null, "2026-12-09T00:00:00Z", null, 5, null, null)));
     assertThat(capturedReads(2))
         .containsExactly(
             MnemoverseCommands.listInDomain(
@@ -658,47 +757,55 @@ class MnemoverseAdapterTest {
             MnemoverseCommands.listAcrossDomains(
                 null, Instant.parse("2026-12-09T00:00:00Z"), 0, 6));
 
-    for (String bad : List.of("yesterday", "2026-12-01", " ", "2026-12-01T00:00:00Z".repeat(3))) {
+    for (String bad :
+        List.of(
+            "yesterday",
+            "2026-12-01",
+            " ",
+            "2026-12-01T00:00:00Z".repeat(3),
+            "+999999999-01-01T00:00:00Z")) {
       assertInvalid(
-          await(adapter.read("tea", null, null, null, bad, null, null, null, null)), "since");
-      assertInvalid(await(adapter.listRecent(null, null, bad, null, null, null)), "until");
+          await(adapter.read("tea", null, null, null, null, bad, null, null, null, null)), "since");
+      assertInvalid(
+          await(adapter.listRecent(null, null, null, bad, null, null, null, null)), "until");
     }
   }
 
   @Test
   void diversitySetIsNotSupported() {
     assertNotSupported(
-        await(adapter.read("tea", null, null, null, null, null, null, 0.5, null)),
+        await(adapter.read("tea", null, null, null, null, null, null, null, 0.5, null)),
         "memory_read",
         "diversity");
     assertNotSupported(
-        await(adapter.read("tea", null, null, null, null, null, null, -1.0, null)), "diversity");
-    verifyNoInteractions(tables);
+        await(adapter.read("tea", null, null, null, null, null, null, null, -1.0, null)),
+        "diversity");
+    verifyNoDatabaseCalls();
 
     searchReturns(List.of());
-    payload(await(adapter.read("tea", null, null, null, null, null, null, 0.0, null)));
+    payload(await(adapter.read("tea", null, null, null, null, null, null, null, 0.0, null)));
   }
 
   @Test
   void excludeAuthorIsNotSupported() {
     assertNotSupported(
-        await(adapter.read("tea", null, null, null, null, null, null, null, "agent-7")),
+        await(adapter.read("tea", null, null, null, null, null, null, null, null, "agent-7")),
         "memory_read",
         "exclude_author");
     assertNotSupported(
-        await(adapter.listRecent(null, null, null, null, null, "agent-7")),
+        await(adapter.listRecent(null, null, null, null, null, null, null, "agent-7")),
         "memory_list_recent",
         "exclude_author");
     assertNotSupported(
-        await(adapter.listRecent(null, null, null, null, null, "")), "exclude_author");
-    verifyNoInteractions(tables);
+        await(adapter.listRecent(null, null, null, null, null, null, null, "")), "exclude_author");
+    verifyNoDatabaseCalls();
   }
 
   @Test
   void topKAbove100IsInvalid() {
     assertInvalid(read("tea", 101, null), "top_k", "100");
     assertInvalid(read("tea", 0, null), "top_k");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
 
     searchReturns(List.of());
     payload(read("tea", 100, null));
@@ -710,7 +817,7 @@ class MnemoverseAdapterTest {
   void limitIsOneTo100() {
     assertInvalid(list(null, 101, null), "limit", "100");
     assertInvalid(list("work", 0, null), "limit");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
   }
 
   @Test
@@ -821,19 +928,47 @@ class MnemoverseAdapterTest {
     assertThat(ids(first.get("items"))).containsExactlyElementsOf(uuids(5, 4));
 
     // A row at the tied time with a higher id than the cursor's appears after the first page, so
-    // skipping the one tied row returned lands on the cursor row itself. It is dropped.
+    // skipping the one tied row returned lands on the cursor row itself. It is dropped and
+    // next_cursor.tied accounts for it so page 3 skips straight to row 1 without re-reading rows.
     table.rows.add(row("b", 40, tied));
     JsonNode second = payload(list(null, 2, first.get("next_cursor").asText()));
     assertThat(ids(second.get("items"))).containsExactlyElementsOf(uuids(3, 2));
-    JsonNode third = payload(list(null, 2, second.get("next_cursor").asText()));
+    String secondCursor = second.get("next_cursor").asText();
+    JsonNode decoded =
+        json(new String(Base64.getUrlDecoder().decode(secondCursor), StandardCharsets.UTF_8));
+    assertThat(decoded.get("tied").asInt()).isEqualTo(4);
+    JsonNode third = payload(list(null, 2, secondCursor));
     assertThat(ids(third.get("items"))).containsExactlyElementsOf(uuids(1));
     assertThat(third.get("next_cursor").isNull()).isTrue();
   }
 
   @Test
+  void crossDomainCursorWithEarlierUntilResetsOffset() {
+    FakeTable table = fakeTable(PAGE_SIZE);
+    table.rows.add(row("a", 1, T0));
+    table.rows.add(row("b", 2, T0.plusSeconds(1)));
+    table.rows.add(row("a", 3, T0.plusSeconds(5)));
+
+    String cur =
+        cursor(
+            "{\"created_at\":\""
+                + T0.plusSeconds(5)
+                + "\",\"memory_id\":\""
+                + uuid(3)
+                + "\",\"tied\":2}");
+    JsonNode page =
+        payload(
+            await(
+                adapter.listRecent(
+                    null, null, null, T0.plusSeconds(1).toString(), null, 5, cur, null)));
+    // Must not skip row 2 using the cursor's tied=2 offset when until < cursor.createdAt.
+    assertThat(ids(page.get("items"))).containsExactlyElementsOf(uuids(2, 1));
+  }
+
+  @Test
   void crossDomainListReadsInChunksOfThePageSize() {
     when(operations.defaultPageSize()).thenReturn(2);
-    adapter = new MnemoverseAdapter(tables, operations);
+    adapter = new MnemoverseAdapter(tables, operations, MAPPER);
     FakeTable table = new FakeTable(2, 2);
     when(tables.read(eq(KS), same(SPEC), any()))
         .thenAnswer(invocation -> table.answer(invocation.getArgument(2)));
@@ -868,6 +1003,19 @@ class MnemoverseAdapterTest {
             cursor("{\"domain\":\"work\",\"memory_id\":\"" + id + "\",\"extra\":1}"),
             cursor("{\"created_at\":\"soon\",\"memory_id\":\"" + id + "\",\"tied\":1}"),
             cursor("{\"created_at\":\"" + T0 + "\",\"memory_id\":\"" + id + "\",\"tied\":0}"),
+            cursor("{\"created_at\":\"" + T0 + "\",\"memory_id\":\"" + id + "\",\"tied\":10001}"),
+            cursor(
+                "{\"created_at\":\""
+                    + T0
+                    + "\",\"memory_id\":\""
+                    + id
+                    + "\",\"tied\":"
+                    + Integer.MAX_VALUE
+                    + "}"),
+            cursor(
+                "{\"created_at\":\"+999999999-01-01T00:00:00Z\",\"memory_id\":\""
+                    + id
+                    + "\",\"tied\":1}"),
             cursor("{\"created_at\":\"" + T0 + "\",\"memory_id\":\"" + id + "\",\"tied\":\"1\"}"),
             "a".repeat(513));
     for (String c : bad) {
@@ -879,14 +1027,14 @@ class MnemoverseAdapterTest {
     String across =
         cursor("{\"created_at\":\"" + T0 + "\",\"memory_id\":\"" + id + "\",\"tied\":1}");
     assertInvalid(list("work", null, across), "cursor", "domain");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
   }
 
   @Test
   void runnerFailureIsReturned() {
     ToolResponse failure =
         MemoryResults.error(
-            SchemaException.Code.MCP_MEMORY_NOT_CONFIGURED.get("table", "memories"));
+            ServerException.Code.MCP_MEMORY_NOT_CONFIGURED.get("table", "memories"));
     Uni<MemoryOutcome<Optional<CommandResult>>> failed =
         Uni.createFrom().item(MemoryOutcome.failed(failure));
     when(tables.write(eq(KS), same(SPEC), any()))
@@ -894,17 +1042,35 @@ class MnemoverseAdapterTest {
     when(tables.read(eq(KS), same(SPEC), any())).thenReturn(failed);
     when(tables.search(eq(KS), same(SPEC), any())).thenReturn(failed);
 
-    assertThat(await(adapter.write("x", null, null, null))).isSameAs(failure);
+    assertThat(await(adapter.write("x", null, null, null, null))).isSameAs(failure);
     assertThat(read("tea", null, null)).isSameAs(failure);
     assertThat(list(null, null, null)).isSameAs(failure);
     assertThat(list("work", null, null)).isSameAs(failure);
     // A failed lookup ends the write before anything is stored.
-    assertThat(await(adapter.write("x", null, null, List.of(uuid(1))))).isSameAs(failure);
+    assertThat(await(adapter.write("x", null, null, List.of(uuid(1)), null))).isSameAs(failure);
     verify(tables, times(1)).write(any(), any(), any());
     assertThat(capturedReads(3))
         .containsExactly(
             MnemoverseCommands.listAcrossDomains(null, null, 0, 21),
             MnemoverseCommands.listInDomain("work", null, null, null, 21, null),
             MnemoverseCommands.findById(UUID.fromString(uuid(1))));
+  }
+
+  @Test
+  void accessDenialStopsEveryToolBeforeArgumentsAndDatabase() {
+    ToolResponse denied =
+        MemoryResults.error(SchemaException.Code.MCP_MEMORY_FEATURE_NOT_ENABLED.get());
+    when(tables.checkAccess(eq(KS), any())).thenReturn(Optional.of(denied));
+
+    for (ToolResponse response :
+        List.of(
+            await(adapter.write("", null, null, null, "2026-01-01T00:00:00Z")),
+            await(adapter.read("", 0, null, "c", "bad", "bad", "bad", null, 1.0, "a")),
+            await(adapter.listRecent(" ", "c", "bad", "bad", "event", 0, "bad", "a")))) {
+      assertThat(response).isSameAs(denied);
+    }
+    verifyNoDatabaseCalls();
+    verify(tables, times(2)).checkAccess(KS, McpOAuthScope.READ);
+    verify(tables, times(1)).checkAccess(KS, McpOAuthScope.WRITE);
   }
 }

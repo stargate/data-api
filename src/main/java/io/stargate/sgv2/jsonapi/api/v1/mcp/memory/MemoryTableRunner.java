@@ -4,17 +4,20 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.quarkiverse.mcp.server.ToolResponse;
+import io.quarkus.runtime.Startup;
 import io.smallrye.mutiny.Uni;
 import io.stargate.sgv2.jsonapi.api.model.command.CollectionCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
 import io.stargate.sgv2.jsonapi.api.model.command.KeyspaceCommand;
 import io.stargate.sgv2.jsonapi.api.model.command.impl.CreateKeyspaceCommand;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthScope;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.McpResource;
 import io.stargate.sgv2.jsonapi.config.DatabaseType;
 import io.stargate.sgv2.jsonapi.config.McpMemoryConfig;
 import io.stargate.sgv2.jsonapi.config.OperationsConfig;
 import io.stargate.sgv2.jsonapi.config.feature.ApiFeature;
 import io.stargate.sgv2.jsonapi.exception.SchemaException;
+import io.stargate.sgv2.jsonapi.exception.ServerException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.util.List;
@@ -24,10 +27,10 @@ import java.util.Optional;
  * Runs commands on a server-managed memory table described by a {@link MemoryTableSpec}. Only
  * {@link #write} runs setup: when the command fails because the table (or, for a spec that {@link
  * MemoryTableSpec#createsKeyspace() creates its keyspace}, the keyspace) does not exist, it creates
- * what is missing and retries the command once. {@link #read} and {@link #search} never run setup;
- * a missing table or keyspace means there are no memories, except that a framework table reports a
- * disabled memory feature (see {@link #missing}). {@link #search} also repairs a missing vector
- * index. A write on a framework table reports a disabled memory feature before any setup.
+ * what is missing and retries the command once. {@link #read}, {@link #runIfExists}, and {@link
+ * #search} never run setup; a missing table or creatable keyspace returns an empty value. {@link
+ * #search} also repairs a missing vector index after verifying the table has the spec's required
+ * columns.
  *
  * <p>For a spec that does not create its keyspace, a missing-keyspace error is an ordinary error
  * and passes through unchanged.
@@ -63,6 +66,19 @@ public class MemoryTableRunner {
     this.objectMapper = objectMapper;
   }
 
+  @Startup
+  void validateConfig() {
+    McpMemoryConfig.validate(config.vectorize());
+  }
+
+  /**
+   * Checks authorization details and the {@code mcp-memory} feature flag before a tool validates
+   * arguments or runs preliminary reads.
+   */
+  public Optional<ToolResponse> checkAccess(String keyspace, McpOAuthScope requiredScope) {
+    return runner.checkToolAccess(keyspace, FEATURE, requiredScope).map(MemoryResults::error);
+  }
+
   /** Runs a command, creating what is missing on first use and retrying once. */
   public Uni<MemoryOutcome<CommandResult>> write(
       String keyspace, MemoryTableSpec spec, ObjectNode command) {
@@ -72,10 +88,6 @@ public class MemoryTableRunner {
               boolean keyspaceMissing = spec.createsKeyspace() && isKeyspaceMissing(first);
               if (!keyspaceMissing && !isTableMissing(first)) {
                 return Uni.createFrom().item(classify(keyspace, spec, first));
-              }
-              Optional<ToolResponse> featureOff = frameworkFeatureOff(spec);
-              if (featureOff.isPresent()) {
-                return Uni.createFrom().item(MemoryOutcome.<CommandResult>failed(featureOff.get()));
               }
               return setup(keyspace, spec, keyspaceMissing)
                   .flatMap(
@@ -89,23 +101,36 @@ public class MemoryTableRunner {
   }
 
   /**
-   * Runs a read; the item is empty when the table (or a creatable keyspace) does not exist, unless
-   * {@link #missing} reports the disabled feature instead.
+   * Runs a read command; the item is empty when the table (or a creatable keyspace) does not exist.
    */
   public Uni<MemoryOutcome<Optional<CommandResult>>> read(
+      String keyspace, MemoryTableSpec spec, ObjectNode command) {
+    return executeIfExists(keyspace, spec, command);
+  }
+
+  /**
+   * Runs a mutation command ({@code updateOne}, {@code deleteOne}) without creating a missing table
+   * or keyspace; the item is empty when the table (or a creatable keyspace) does not exist.
+   */
+  public Uni<MemoryOutcome<Optional<CommandResult>>> runIfExists(
+      String keyspace, MemoryTableSpec spec, ObjectNode command) {
+    return executeIfExists(keyspace, spec, command);
+  }
+
+  private Uni<MemoryOutcome<Optional<CommandResult>>> executeIfExists(
       String keyspace, MemoryTableSpec spec, ObjectNode command) {
     return tableCommand(keyspace, spec, command, false)
         .map(
             result ->
                 isMissing(spec, result)
-                    ? missing(spec)
+                    ? MemoryOutcome.ok(Optional.empty())
                     : classify(keyspace, spec, result).map(Optional::of));
   }
 
   /**
-   * Runs a search. When the table exists but its vector index does not, for example because an
-   * earlier setup stopped part way, it creates the missing indexes and retries the search once. The
-   * table itself is never created here.
+   * Runs a search. When the table exists (with all required columns) but its vector index does not,
+   * for example because an earlier setup stopped part way, it creates the missing indexes and
+   * retries the search once. The table itself is never created here.
    */
   public Uni<MemoryOutcome<Optional<CommandResult>>> search(
       String keyspace, MemoryTableSpec spec, ObjectNode command) {
@@ -113,7 +138,7 @@ public class MemoryTableRunner {
         .flatMap(
             first -> {
               if (isMissing(spec, first)) {
-                return Uni.createFrom().item(missing(spec));
+                return Uni.createFrom().item(MemoryOutcome.ok(Optional.empty()));
               }
               if (!VECTOR_NOT_INDEXED.equals(MemoryResults.firstErrorCode(first).orElse(null))) {
                 return Uni.createFrom().item(classify(keyspace, spec, first).map(Optional::of));
@@ -130,38 +155,16 @@ public class MemoryTableRunner {
             });
   }
 
-  /**
-   * The outcome of a read on a missing table: no memories. The feature check runs only after the
-   * keyspace and table are resolved, so a read on a missing one never meets it. For a framework
-   * table (one whose spec creates its keyspace), a disabled feature is reported here instead, with
-   * the same error a command would return. {@code agent_memory} reads keep their empty result.
-   */
-  private MemoryOutcome<Optional<CommandResult>> missing(MemoryTableSpec spec) {
-    return frameworkFeatureOff(spec)
-        .map(MemoryOutcome::<Optional<CommandResult>>failed)
-        .orElseGet(() -> MemoryOutcome.ok(Optional.empty()));
-  }
-
-  /**
-   * The disabled-feature error for a framework table (one whose spec creates its keyspace), or
-   * empty. A command on a missing keyspace or table never reaches the feature check, so without
-   * this a write would report the Astra keyspace advice or the missing configuration instead.
-   * {@code agent_memory} is not checked here: its setup commands report the feature themselves.
-   */
-  private Optional<ToolResponse> frameworkFeatureOff(MemoryTableSpec spec) {
-    if (spec.createsKeyspace() && !runner.isFeatureEnabled(FEATURE)) {
-      return Optional.of(MemoryResults.error(McpResource.featureNotEnabled(FEATURE)));
-    }
-    return Optional.empty();
-  }
-
-  /** Runs a command on the memory table; a database denial also challenges the HTTP request. */
+  /** Runs a command on the memory table. */
   private Uni<CommandResult> tableCommand(
       String keyspace, MemoryTableSpec spec, ObjectNode command, boolean forceSchemaRefresh) {
-    return runner
-        .runTableCommand(
-            keyspace, spec.table(), collectionCommand(command), FEATURE, forceSchemaRefresh)
-        .invoke(runner::challengeIfUnauthorized);
+    return runner.runTableCommand(
+        keyspace,
+        spec.table(),
+        collectionCommand(command),
+        FEATURE,
+        forceSchemaRefresh,
+        spec.columns());
   }
 
   private MemoryOutcome<CommandResult> classify(
@@ -174,7 +177,12 @@ public class MemoryTableRunner {
       return MemoryOutcome.failed(
           MemoryResults.error(
               SchemaException.Code.MCP_MEMORY_TABLE_INCOMPATIBLE.get(
-                  "keyspace", keyspace, "table", spec.table(), "detail", first.message())));
+                  "keyspace",
+                  keyspace,
+                  "table",
+                  spec.table(),
+                  "detail",
+                  "The table does not have the expected MCP memory columns.")));
     }
     return MemoryOutcome.failed(MemoryResults.error(result));
   }
@@ -185,15 +193,13 @@ public class MemoryTableRunner {
    */
   private Uni<Optional<ToolResponse>> setup(
       String keyspace, MemoryTableSpec spec, boolean keyspaceMissing) {
-    Optional<String> provider = config.vectorize().provider();
-    Optional<String> model = config.vectorize().modelName();
-    Optional<Integer> dimension = config.vectorize().dimension();
-    if (provider.isEmpty() || model.isEmpty() || dimension.isEmpty()) {
+    McpMemoryConfig.Vectorize vectorize = config.vectorize();
+    if (!McpMemoryConfig.isConfigured(vectorize)) {
       return Uni.createFrom()
           .item(
               Optional.of(
                   MemoryResults.error(
-                      SchemaException.Code.MCP_MEMORY_NOT_CONFIGURED.get("table", spec.table()))));
+                      ServerException.Code.MCP_MEMORY_NOT_CONFIGURED.get("table", spec.table()))));
     }
     Uni<Optional<ToolResponse>> keyspaceStep =
         keyspaceMissing
@@ -209,9 +215,11 @@ public class MemoryTableRunner {
                             keyspace,
                             keyspaceCommand(
                                 spec.createTable()
-                                    .create(provider.get(), model.get(), dimension.get())),
+                                    .create(
+                                        vectorize.provider().get(),
+                                        vectorize.modelName().get(),
+                                        vectorize.dimension().get())),
                             FEATURE)
-                        .invoke(runner::challengeIfUnauthorized)
                         .map(result -> setupFailure(keyspace, spec, result)))
         .flatMap(
             failure ->
@@ -222,35 +230,45 @@ public class MemoryTableRunner {
 
   /**
    * Creates a missing keyspace. On Astra the Data API does not create keyspaces, so it asks for the
-   * keyspace to be created there instead of sending the command. A refused creation gets the same
-   * advice; any other error, such as a timeout or the disabled feature, is returned unchanged.
+   * keyspace to be created there instead of sending the command. A refused creation gets non-Astra
+   * guidance; any other error, such as a timeout or the disabled feature, is returned unchanged.
    */
   private Uni<Optional<ToolResponse>> createKeyspace(String keyspace) {
     if (operations.databaseConfig().type() == DatabaseType.ASTRA) {
       return Uni.createFrom()
           .item(
               Optional.of(
-                  keyspaceMissing(keyspace, "The Data API does not create keyspaces on Astra.")));
+                  keyspaceMissing(
+                      keyspace,
+                      "The Data API does not create keyspaces on Astra. Create '"
+                          + keyspace
+                          + "' once in the Astra Portal, the DevOps API, or the Astra CLI, then"
+                          + " repeat the call.")));
     }
     return runner
         .runDatabaseCommand(new CreateKeyspaceCommand(keyspace, null), FEATURE)
-        .invoke(runner::challengeIfUnauthorized)
         .map(
             result -> {
               if (result.errors().isEmpty()) {
                 return Optional.<ToolResponse>empty();
               }
               if (UNAUTHORIZED.equals(MemoryResults.firstErrorCode(result).orElse(null))) {
-                return Optional.of(keyspaceMissing(keyspace, result.errors().get(0).message()));
+                return Optional.of(
+                    keyspaceMissing(
+                        keyspace,
+                        "This token cannot create keyspaces. Repeat the call with a token that can"
+                            + " create keyspaces, or create '"
+                            + keyspace
+                            + "' yourself and retry."));
               }
               return Optional.of(MemoryResults.error(result));
             });
   }
 
-  private static ToolResponse keyspaceMissing(String keyspace, String detail) {
+  private static ToolResponse keyspaceMissing(String keyspace, String action) {
     return MemoryResults.error(
         SchemaException.Code.MCP_MEMORY_KEYSPACE_MISSING.get(
-            "keyspace", keyspace, "detail", detail));
+            "keyspace", keyspace, "action", action));
   }
 
   /**

@@ -42,9 +42,10 @@ class McpFrameworkGateTest {
     gate.register(filters);
 
     verify(filters).register(any(), eq(McpFrameworkGate.PRIORITY));
-    // Filters run in descending priority.
+    // Filters run in descending priority: after logging and host validation, before Origin.
     assertThat(McpFrameworkGate.PRIORITY)
-        .isLessThan(Integer.MAX_VALUE)
+        .isLessThan(
+            io.quarkus.vertx.http.runtime.security.SecurityHandlerPriorities.HOST_VALIDATION)
         .isGreaterThan(McpOriginFilter.PRIORITY);
   }
 

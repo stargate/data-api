@@ -24,20 +24,14 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.MethodOrderer;
-import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestMethodOrder;
 
 /**
- * Integration tests for the Supermemory-compatible tools at {@code /v1/mcp/common/supermemory}. The
- * class starts with no {@code mcp_supermemory} keyspace, so the first two tests run in order: reads
- * first, which must create nothing, then the first write, which creates everything. The other tests
- * each use a container of their own.
+ * Integration tests for the Supermemory-compatible tools at {@code /v1/mcp/common/supermemory}.
+ * Every test is self-contained and independent of execution order.
  */
 @QuarkusIntegrationTest
 @WithTestResource(value = DseTestResource.class)
-@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class McpSupermemoryIntegrationTest extends McpMemoryTestSupport {
   private static final String SUPERMEMORY_PATH = "/v1/mcp/common/supermemory";
   private static final String KEYSPACE = MemoryFramework.SUPERMEMORY.keyspace();
@@ -106,8 +100,9 @@ class McpSupermemoryIntegrationTest extends McpMemoryTestSupport {
   }
 
   @Test
-  @Order(1)
-  void readsBeforeAnyWriteCreateNothing() {
+  void coldStartReadsCreateNothingAndFirstWriteCreatesSchema() {
+    dropKeyspace(KEYSPACE);
+
     var searched = ok(callSupermemory("search_memory", toolArgs("query", content(0))));
     assertThat(searched.getJsonArray("results")).isEmpty();
     assertThat(searched.getJsonArray("passages")).isEmpty();
@@ -131,11 +126,7 @@ class McpSupermemoryIntegrationTest extends McpMemoryTestSupport {
     assertThat(byContent.getJsonArray("candidates")).isEmpty();
 
     assertKeyspaceExists(false);
-  }
 
-  @Test
-  @Order(2)
-  void firstWriteCreatesKeyspaceTableAndIndexes() {
     var response = callSupermemory("add_memory", toolArgs("content", content(0)));
     var added = ok(response);
     assertTextMatchesStructured(response);
@@ -171,29 +162,40 @@ class McpSupermemoryIntegrationTest extends McpMemoryTestSupport {
     String a = add(container, content(0));
     String b = add(container, content(1));
     String c = add(container, content(2));
+    String d = add(container, content(3));
+    String e = add(container, content(4));
 
     var searchResponse =
-        callSupermemory("search_memory", toolArgs("query", content(1), "namespace", container));
+        callSupermemory(
+            "search_memory",
+            toolArgs(
+                "query", content(1), "namespace", container, "limit", 3, "searchMode", "hybrid"));
     var searched = ok(searchResponse);
     assertTextMatchesStructured(searchResponse);
     assertThat(searched.getString("query")).isEqualTo(content(1));
     assertThat(searched.getString("namespace")).isEqualTo(container);
     assertThat(searched.getString("containerTag")).isEqualTo(container);
     var results = searched.getJsonArray("results");
+    assertThat(results).hasSize(3);
     assertThat(results.getJsonObject(0).fieldNames()).containsExactlyInAnyOrder("id", "text");
     assertThat(results.getJsonObject(0).getString("id")).isEqualTo(b);
     assertThat(results.getJsonObject(0).getString("text")).isEqualTo(content(1));
-    assertThat(ids(results)).containsExactlyInAnyOrder(a, b, c);
     assertThat(searched.getJsonArray("passages")).isEmpty();
     assertThat(searched.getInteger("total")).isEqualTo(3);
     assertThat(searched.getLong("timing")).isNotNegative();
+
+    assertErrorCode(
+        callSupermemory(
+            "search_memory",
+            toolArgs("query", content(1), "namespace", container, "searchMode", "chunks")),
+        "MCP_MEMORY_ARGUMENT_NOT_SUPPORTED");
 
     // containerTag names the same container; another container sees none of these memories.
     var byTag =
         ok(
             callSupermemory(
                 "search_memory", toolArgs("query", content(1), "containerTag", container)));
-    assertThat(ids(byTag.getJsonArray("results"))).containsExactlyInAnyOrder(a, b, c);
+    assertThat(ids(byTag.getJsonArray("results"))).containsExactlyInAnyOrder(a, b, c, d, e);
     var other =
         ok(
             callSupermemory(
@@ -204,9 +206,9 @@ class McpSupermemoryIntegrationTest extends McpMemoryTestSupport {
     var listed = ok(listResponse);
     assertTextMatchesStructured(listResponse);
     var entries = listed.getJsonArray("memoryEntries");
-    assertThat(ids(entries)).containsExactly(c, b, a);
+    assertThat(ids(entries)).containsExactly(e, d, c, b, a);
     JsonObject newest = entries.getJsonObject(0);
-    assertThat(newest.getString("memory")).isEqualTo(content(2));
+    assertThat(newest.getString("memory")).isEqualTo(content(4));
     assertThat(newest.getInteger("version")).isEqualTo(1);
     assertThat(newest.getBoolean("isLatest")).isTrue();
     assertThat(newest.getBoolean("isForgotten")).isFalse();
@@ -215,21 +217,38 @@ class McpSupermemoryIntegrationTest extends McpMemoryTestSupport {
     assertThat(listed.getJsonObject("pagination"))
         .isEqualTo(
             new JsonObject(
-                Map.of("currentPage", 1, "limit", 10, "totalItems", 3, "totalPages", 1)));
+                Map.of("currentPage", 1, "limit", 10, "totalItems", 5, "totalPages", 1)));
 
+    // 3-page walk: first (2), middle (2), partial-last (1), plus past-end (0).
+    var pageOne =
+        ok(
+            callSupermemory(
+                "list_memories", toolArgs("namespace", container, "page", 1, "limit", 2)));
+    assertThat(ids(pageOne.getJsonArray("memoryEntries"))).containsExactly(e, d);
+    assertThat(pageOne.getJsonObject("pagination"))
+        .isEqualTo(
+            new JsonObject(Map.of("currentPage", 1, "limit", 2, "totalItems", 5, "totalPages", 3)));
     var pageTwo =
         ok(
             callSupermemory(
                 "list_memories", toolArgs("namespace", container, "page", 2, "limit", 2)));
-    assertThat(ids(pageTwo.getJsonArray("memoryEntries"))).containsExactly(a);
+    assertThat(ids(pageTwo.getJsonArray("memoryEntries"))).containsExactly(c, b);
     assertThat(pageTwo.getJsonObject("pagination"))
         .isEqualTo(
-            new JsonObject(Map.of("currentPage", 2, "limit", 2, "totalItems", 3, "totalPages", 2)));
+            new JsonObject(Map.of("currentPage", 2, "limit", 2, "totalItems", 5, "totalPages", 3)));
     var pageThree =
         ok(
             callSupermemory(
                 "list_memories", toolArgs("namespace", container, "page", 3, "limit", 2)));
-    assertThat(pageThree.getJsonArray("memoryEntries")).isEmpty();
+    assertThat(ids(pageThree.getJsonArray("memoryEntries"))).containsExactly(a);
+    assertThat(pageThree.getJsonObject("pagination"))
+        .isEqualTo(
+            new JsonObject(Map.of("currentPage", 3, "limit", 2, "totalItems", 5, "totalPages", 3)));
+    var pageFour =
+        ok(
+            callSupermemory(
+                "list_memories", toolArgs("namespace", container, "page", 4, "limit", 2)));
+    assertThat(pageFour.getJsonArray("memoryEntries")).isEmpty();
 
     String unknown = newId();
     var forgetResponse =
@@ -240,6 +259,7 @@ class McpSupermemoryIntegrationTest extends McpMemoryTestSupport {
     assertTextMatchesStructured(forgetResponse);
     assertThat(forgot.getString("action")).isEqualTo("forget");
     assertThat(forgot.getBoolean("success")).isTrue();
+    assertThat(forgot.getString("id")).isEqualTo(b);
     assertThat(forgot.getString("namespace")).isEqualTo(container);
     assertThat(forgot.getJsonArray("forgotten"))
         .isEqualTo(new JsonArray().add(new JsonObject(Map.of("id", b, "memory", content(1)))));
@@ -251,7 +271,7 @@ class McpSupermemoryIntegrationTest extends McpMemoryTestSupport {
     assertThat(errors.getJsonObject(1).getString("error")).contains("MCP_MEMORY_INVALID_ARGUMENT");
     assertThat(forgot.getJsonArray("candidates")).isEmpty();
 
-    assertThat(ids(list(container))).containsExactly(c, a);
+    assertThat(ids(list(container))).containsExactly(e, d, c, a);
   }
 
   @Test
@@ -301,7 +321,12 @@ class McpSupermemoryIntegrationTest extends McpMemoryTestSupport {
               assertArguments(
                   tools.get("search_memory"),
                   "query",
+                  "limit",
+                  "searchMode",
                   "includeStructuredPassages",
+                  "cursor",
+                  "filter",
+                  "namespaces",
                   "namespace",
                   "containerTag");
               assertArguments(

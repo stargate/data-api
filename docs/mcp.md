@@ -126,7 +126,7 @@ stargate:
           dimension: 1024
 ```
 
-The same keys can be set as `stargate.jsonapi.mcp.memory.vectorize.provider`, `.model-name` and `.dimension` or through environment variables. The server creates the table only when all three are set. With any of them missing, the first `store_memory` in a keyspace without the table returns `MCP_MEMORY_NOT_CONFIGURED`. Changing these values later does not change a table that already exists. See the [configuration guide](../CONFIGURATION.md#mcp-agent-memory-configuration).
+The same keys can be set as `stargate.jsonapi.mcp.memory.vectorize.provider`, `.model-name` and `.dimension` or through environment variables. Leave all three unset, or set all three with non-blank names and a positive dimension; setting only a subset or invalid values stops startup. When all three are unset, the first `store_memory` in a keyspace without the table returns `MCP_MEMORY_NOT_CONFIGURED`. Changing these values later does not change a table that already exists. See the [configuration guide](../CONFIGURATION.md#mcp-agent-memory-configuration).
 
 With OAuth, memory with a provider that needs no API key, such as the NVIDIA model above, has not been verified yet. If your provider needs a key, send it in the `x-embedding-api-key` header.
 
@@ -240,7 +240,7 @@ Each framework writes to its own keyspace, in a table named `memories`:
 | Supermemory | `/v1/mcp/common/supermemory` | `mcp_supermemory` |
 | Mnemoverse | `/v1/mcp/common/mnemoverse` | `mcp_mnemoverse` |
 
-Each endpoint accepts the same MCP protocol versions as `/v1/mcp`. Memories are not shared between frameworks, and not with `/v1/mcp/memory`. Each endpoint only sees its own keyspace, and these endpoints ignore a `keyspace` the client might send.
+Each endpoint accepts the same MCP protocol versions as `/v1/mcp`. Memories are not shared between frameworks, and not with `/v1/mcp/memory`. Each endpoint only sees its own keyspace; undeclared arguments such as `keyspace` are rejected with `COMMAND_FIELD_UNKNOWN`.
 
 Only the first write creates anything. Reads, lists and deletes never create a keyspace or a table. Before the first write they return no memories.
 
@@ -274,26 +274,26 @@ Endpoint `/v1/mcp/common/mem0`, keyspace `mcp_mem0`. A memory belongs to a scope
 | `delete_memory` | Deletes one memory by `memory_id`. |
 | `delete_all_memories` | Deletes every memory that matches all the given ids. At least one id is required. |
 
-`filters` is an object. The keys are `user_id`, `agent_id`, `app_id` and `run_id` (a value, or `{"in": [...]}`), `created_at` and `updated_at` (with `gte`, `gt`, `lte` or `lt`) and `metadata` (exact values). Keys in one object must all match. `AND` and `OR` take lists of such objects, one level deep. Every branch needs a `user_id`, `agent_id` or `run_id`.
+`filters` is an object. The keys are `user_id`, `agent_id`, `app_id` and `run_id` (a value, or `{"in": [...]}`), `created_at` and `updated_at` (with `gte`, `gt`, `lte` or `lt`) and `metadata` (exact values). Keys in one object must all match. `AND` and `OR` take lists of such objects, one level deep. Any branch with none of `user_id`, `agent_id` or `run_id` defaults to `user_id` `"mem0-mcp"`.
 
-The scope limit is 10. A branch with one value for each id is one scope. With `in` lists, a branch counts the product of its list lengths, and the branches add up. So `{"user_id": {"in": ["a", "b", "c"]}, "agent_id": {"in": ["x", "y"]}}` is 6 scopes, and an `OR` of two such branches is 12 and is refused. A scope is a combination of ids, so a long `in` list on one key reaches the limit by itself.
+The scope limit is 10. A branch with one value for each id is one scope. With `in` lists, a branch counts the product of its list lengths, and the branches add up. So `{"user_id": {"in": ["a", "b", "c"]}, "agent_id": {"in": ["x", "y"]}}` is 6 scopes, and an `OR` of two such branches is 12 and is refused. A scope is a combination of ids, so a long `in` list on one key reaches the limit by itself. Filters that produce more filter conditions than the server's filter-property limit (64 by default) are also refused.
 
 These forms in `filters` return `MCP_MEMORY_ARGUMENT_NOT_SUPPORTED`, and the error names the form:
 
 - `AND` and `OR` in the same object, or either one nested inside a branch;
-- a key other than the ones listed above;
+- `NOT` or any key other than the ones listed above;
 - an operator other than `in` on an id, or other than `gte`, `gt`, `lte` and `lt` on `created_at` and `updated_at`;
 - the wildcard `"*"` on an id, a timestamp or a metadata key;
-- a metadata value that is an object with an operator key: `in`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `icontains` or `eq`, even when the object is meant as a plain value. Metadata matches only exact values;
-- more than 10 scopes.
+- a metadata value that is an object with an operator key: `in`, `nin`, `ne`, `gt`, `gte`, `lt`, `lte`, `contains`, `icontains` or `eq`, even when the object is meant as a plain value. Metadata matches only exact values;
+- more than 10 scopes or more conditions than the server's filter-property limit.
 
-Malformed `filters` return `MCP_MEMORY_INVALID_ARGUMENT` instead: `filters` that is not an object, an empty or non-list `AND` or `OR`, an entry that is not an object, a blank or non-text id, an empty `in` list, a bad timestamp, a branch without a `user_id`, `agent_id` or `run_id`, or ids or metadata that conflict with each other.
+Malformed `filters` return `MCP_MEMORY_INVALID_ARGUMENT` instead: `filters` that is not an object, an empty or non-list `AND` or `OR`, an entry that is not an object, a blank or non-text id, an empty `in` list, a bad or out-of-range timestamp, or ids or metadata that conflict with each other.
 
 Several scopes, an `OR` in `filters` or an `in` list, run as one combined database query. The result is the same set of memories as running each scope alone. Any `user_id`, `agent_id`, `app_id` or `run_id` argument next to `filters` is added to every branch.
 
 A metadata filter compares each value's JSON text. So an object value matches only with its keys in the same order, and `1.0` does not match `1`.
 
-`add_memory` takes at most 100 entries in `messages`, and at most 10,000 characters in `text` and in each message's `content`. Over either limit, it stores nothing and returns `MCP_MEMORY_INVALID_ARGUMENT`.
+`add_memory` takes at most 100 entries in `messages`, and at most 10,000 characters in `text` and in each stored (non-system) message's `content`. `search_memories` takes at most 10,000 characters in `query`, and `update_memory` takes at most 10,000 characters in `text` or `data`. Over any of these limits, the call changes nothing and returns `MCP_MEMORY_INVALID_ARGUMENT`.
 
 `add_memory` stores the message `role`, and the message `name` as `actor_id`, in the metadata of each memory it creates from `messages`. A memory from `text` gets the role `user`. The stored role replaces a `role` key in the caller's `metadata`, and a message `name` replaces an `actor_id` key. `update_memory` replaces the whole metadata. After an update, `role` and `actor_id` are gone unless the caller passes them again in `metadata`. An empty `metadata` object removes all metadata.
 
@@ -304,9 +304,9 @@ Endpoint `/v1/mcp/common/supermemory`, keyspace `mcp_supermemory`. Memories are 
 | Tool | What it does |
 |------|--------------|
 | `add_memory` | Stores `content` (up to 200,000 characters) as one memory and returns its id. |
-| `search_memory` | Finds up to 10 memories in one container closest in meaning to `query`, most similar first. `passages` in the result is always empty, because only memories are stored. |
+| `search_memory` | Finds up to `limit` memories (1 to 50, default 10) in one container closest in meaning to `query`, most similar first. `searchMode` accepts `"memories"` (default) and `"hybrid"` (`"chunks"` is not supported). `passages` in the result is always empty, because only memories are stored. |
 | `list_memories` | Lists a container newest first. Takes `page` and `limit` (1 to 50, default 10). Returns the memories and a `pagination` block. |
-| `forget_memory` | Deletes memories by `ids` (1 to 100), or without ids deletes the closest memory whose text equals `content` after trimming. When nothing matches, it deletes nothing and returns the closest memories as candidates. |
+| `forget_memory` | Deletes memories by `ids` (1 to 100), or without ids deletes the closest memory whose text equals `content` after stripping surrounding whitespace. When at least one memory is deleted, the result also includes a top-level `id` matching the first deleted memory. When nothing matches `content`, it deletes nothing and returns the closest memories as candidates. |
 
 In the `pagination` block of `list_memories`, `totalItems` counts at most 10,000 memories, and `totalPages` follows from it. A page that starts at or past 10,000 has no entries, even if the container holds more.
 
@@ -318,9 +318,9 @@ Endpoint `/v1/mcp/common/mnemoverse`, keyspace `mcp_mnemoverse`. Memories are gr
 
 | Tool | What it does |
 |------|--------------|
-| `memory_write` | Stores `content` (up to 10,000 characters) in a domain and returns its `memory_id`. `concepts` keeps up to 256 keywords with the memory, but search does not use them yet. `supersedes` lists 1 to 32 ids of memories this one replaces. |
+| `memory_write` | Stores `content` (up to 10,000 characters) in a domain and returns its `memory_id`. `concepts` keeps up to 256 non-blank keywords (up to 200 characters each) with the memory and returns them on reads, though search does not filter by them yet. `supersedes` lists 1 to 32 ids of memories this one replaces. |
 | `memory_read` | Finds the memories closest in meaning to `query`, in one domain or in all. `top_k` is 1 to 100, default 5. `order_by` is `relevance` or `recency`. `since` and `until` limit by creation time. Replaced memories are left out unless `include_history` is true. |
-| `memory_list_recent` | Pages through memories newest first, in one domain or in all, with no query. Pass the `next_cursor` of a page as `cursor` to get the next page. |
+| `memory_list_recent` | Pages through memories newest first, in one domain or in all, with no query. `time_basis` accepts `"added"` (default). Pass the `next_cursor` of a page as `cursor` to get the next page. |
 
 A memory named in `supersedes` stays stored. It is marked with the id of its replacement, and `memory_read` hides it unless `include_history` is true. The ids may be in any domain, not only the domain of the new memory. Ids that match no memory, or that could not be marked, are named in the result, and the new memory is stored anyway.
 
@@ -331,11 +331,13 @@ Listing one domain has no cap. Listing all domains sorts in memory, so it return
 - Nothing is extracted. The text you send is the memory. `infer` on Mem0 `add_memory` is accepted and changes nothing.
 - There are no events, no background processing and no asynchronous writes. A write is complete when the call returns.
 - Search results carry no similarity score yet, for the same reason as `/v1/mcp/memory`. Results come back most similar first. Because there is no score, Mem0 `threshold` accepts only `0` and `0.1`.
-- Some arguments exist in the original but cannot be honored here. These are Mem0 `enable_graph` (only `false`), Mem0 `threshold` (see above), Mnemoverse `diversity` (only `0`) and Mnemoverse `exclude_author`, which is not recorded. Mem0 `filters` forms that are not supported are listed under Mem0 tools. A call that sets one to a value this endpoint cannot honor returns `MCP_MEMORY_ARGUMENT_NOT_SUPPORTED`, which names the tool and the argument.
+- Some arguments exist in the original but cannot be honored here. These are Mem0 `enable_graph` (only `false`), Mem0 `threshold` (see above), Supermemory `searchMode` `"chunks"`, `cursor`, `filter` and `namespaces`, and Mnemoverse `occurred_at`, `concept`, `time_basis` `"event"`, `diversity` (only `0`) and `exclude_author`. Mem0 `filters` forms that are not supported are listed under Mem0 tools. A call that sets one to a value this endpoint cannot honor returns `MCP_MEMORY_ARGUMENT_NOT_SUPPORTED`, which names the tool and the argument.
 - Every argument an endpoint accepts is declared in its tool list. A call with any other argument fails with `COMMAND_FIELD_UNKNOWN`, and the error lists the arguments the tool accepts.
-- Mem0 `messages` are stored as separate memories, with `role` and `actor_id` in metadata, as described above.
+- Mem0 `add_memory` stores both `text` and non-system `messages` when both are provided (unlike upstream `mem0-mcp`, which ignores `text` when `messages` is non-empty), storing `role` and `actor_id` in metadata as described above.
+- Mem0 `get_memories` returns integer page numbers (or `null`) for `next` and `previous`, rather than pagination URL strings.
+- Companion non-memory tools from the upstream servers are omitted (for example Mem0 `list_entities`/`delete_entities`, Supermemory `list_spaces`/`get_profile`, and Mnemoverse `memory_feedback`/`memory_history`).
 - Several Mem0 scopes run as one combined query, as described above.
-- Counts and lists that cross partitions stop at 10,000. Mem0 `get_memories` counts at most 10,000 memories and reads no page that starts past 10,000. Mem0 `delete_all_memories` deletes at most 10,000 memories per call, then returns `MCP_MEMORY_DELETE_LIMIT_REACHED` with the number deleted. Call it again with the same arguments to delete the rest. Supermemory `totalItems` follows the same cap, and Mnemoverse `memory_list_recent` across all domains fails above it.
+- Counts and lists that cross partitions stop at 10,000. Mem0 `get_memories` sorts in memory and fails when more than 10,000 memories match (even on page 1); pages starting at or past 10,000 read no rows and cap `count` at 10,000. Mem0 `delete_all_memories` deletes at most 10,000 memories per call, then returns `MCP_MEMORY_DELETE_LIMIT_REACHED` with the number deleted. Call it again with the same arguments to delete the rest. Supermemory `totalItems` follows the same cap, and Mnemoverse `memory_list_recent` across all domains fails above it.
 
 ### Common memory error codes
 

@@ -12,6 +12,9 @@ import java.util.Optional;
 @Unremovable
 @ConfigMapping(prefix = "stargate.jsonapi.mcp.common")
 public interface McpCommonConfig {
-  /** Ids of the frameworks to turn on, see {@code MemoryFramework#id()}. */
+  /**
+   * Ids of the frameworks to turn on; see {@link
+   * io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.MemoryFramework#id()}.
+   */
   Optional<List<String>> frameworks();
 }

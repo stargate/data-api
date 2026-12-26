@@ -18,17 +18,12 @@ public class DocumentException extends RequestException {
     DOCUMENT_ALREADY_EXISTS, // converted from ErrorCodeV1 -- in use by client DO NOT RENAME
     DOCUMENT_REPLACE_DIFFERENT_DOCID,
 
-    LEXICAL_CONTENT_TOO_LONG,
-
-    MCP_MEMORY_INVALID_ARGUMENT,
-    MCP_MEMORY_NOT_FOUND,
-    MCP_MEMORY_ARGUMENT_NOT_SUPPORTED,
-    MCP_MEMORY_DELETE_LIMIT_REACHED,
-
     INVALID_COLUMN_VALUES,
     INVALID_VECTORIZE_VALUE_TYPE, // converted from ErrorCodeV1
     INVALID_VECTOR_LENGTH, // copy from V1 VECTOR_SIZE_MISMATCH("Length of vector parameter
     // different from declared '$vector' dimension"),
+    LEXICAL_CONTENT_TOO_LONG,
+    MCP_MEMORY_NOT_FOUND,
     MISSING_PRIMARY_KEY_COLUMNS,
 
     SHRED_BAD_BINARY_VECTOR_VALUE,

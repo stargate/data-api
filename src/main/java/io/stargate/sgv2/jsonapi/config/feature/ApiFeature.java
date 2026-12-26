@@ -62,13 +62,14 @@ public enum ApiFeature {
   MCP("mcp", false),
 
   /**
-   * MCP agent-memory feature flag: gates calls to the memory tools. It is independent of {@link
-   * #MCP}.
+   * MCP agent-memory feature flag: gates calls to the memory tools on {@code /v1/mcp/memory} and
+   * the framework-compatible memory endpoints under {@code /v1/mcp/common}. It is independent of
+   * {@link #MCP}.
    *
    * <p>The memory tools are listed either way. If disabled, a memory tool call fails with {@link
-   * SchemaException.Code#MCP_MEMORY_FEATURE_NOT_ENABLED}. With OAuth, the memory endpoint publishes
-   * its challenge and protected resource metadata only when this flag is enabled in server
-   * configuration.
+   * SchemaException.Code#MCP_MEMORY_FEATURE_NOT_ENABLED}. With OAuth, {@code /v1/mcp/memory} and
+   * listed framework endpoints publish their challenges and protected resource metadata only when
+   * this flag is enabled in server configuration.
    *
    * <p>Disabled by default.
    */

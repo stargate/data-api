@@ -65,8 +65,7 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
     if (!publicEndpointPath.equals("/")) {
       metadataPaths.add(metadataPath + publicEndpointPath);
     }
-    List<TransportPaths> protectedPaths =
-        new ArrayList<>(allTransportPaths(endpointPath, memoryEndpointPath));
+    List<TransportPaths> protectedPaths = new ArrayList<>(List.of(transportPaths(endpointPath)));
     // Each memory-family endpoint is kept out of the access log and gets RFC 9728 path-specific
     // metadata below the same well-known path.
     memoryEndpointPath.ifPresent(
@@ -74,6 +73,7 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
           excludePatterns.add(excludePattern(path));
           metadataPaths.add(
               metadataPathFor(metadataPath, path, MEMORY_ROOT_PATH, publicPathPrefix));
+          protectedPaths.add(transportPaths(path));
         });
     frameworkEndpointPaths.forEach(
         (framework, path) -> {
@@ -136,11 +136,6 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
    * @throws IllegalArgumentException when the endpoint is outside the HTTP root
    */
   public static String metadataPathFor(
-      String metadataPath, String endpointPath, String rootPathProperty) {
-    return metadataPathFor(metadataPath, endpointPath, rootPathProperty, Optional.empty());
-  }
-
-  public static String metadataPathFor(
       String metadataPath,
       String endpointPath,
       String rootPathProperty,
@@ -197,15 +192,6 @@ public class McpEndpointConfigSourceFactory implements ConfigSourceFactory {
         PUBLIC_PATH_PREFIX
             + " must be a normalized path starting with '/' and without a trailing slash, query,"
             + " or fragment");
-  }
-
-  /** The transport paths of the default MCP server and, when set, the memory server. */
-  public static List<TransportPaths> allTransportPaths(
-      String endpointPath, Optional<String> memoryEndpointPath) {
-    var paths = new ArrayList<TransportPaths>();
-    paths.add(transportPaths(endpointPath));
-    memoryEndpointPath.map(McpEndpointConfigSourceFactory::transportPaths).ifPresent(paths::add);
-    return List.copyOf(paths);
   }
 
   /** Mirrors the streamable HTTP, SSE, and message routes registered by MCP SDK 2.1.0. */

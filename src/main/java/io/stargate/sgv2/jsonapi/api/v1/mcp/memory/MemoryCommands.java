@@ -28,6 +28,8 @@ public final class MemoryCommands {
   public static final String METADATA = "metadata";
   public static final String CREATED_AT = "created_at";
   public static final String UPDATED_AT = "updated_at";
+  public static final Set<String> COLUMNS =
+      Set.of(NAMESPACE, MEMORY_ID, CONTENT, CONTENT_VECTOR, METADATA, CREATED_AT, UPDATED_AT);
 
   public static final String VECTOR_INDEX = "agent_memory_content_vector";
   public static final String TEXT_INDEX = "agent_memory_content_text";
@@ -42,7 +44,12 @@ public final class MemoryCommands {
    */
   public static final MemoryTableSpec AGENT_MEMORY =
       new MemoryTableSpec(
-          TABLE, MemoryCommands::createTable, createIndexes(), Set.of("createTextIndex"), false);
+          TABLE,
+          MemoryCommands::createTable,
+          createIndexes(),
+          Set.of("createTextIndex"),
+          COLUMNS,
+          false);
 
   private MemoryCommands() {}
 

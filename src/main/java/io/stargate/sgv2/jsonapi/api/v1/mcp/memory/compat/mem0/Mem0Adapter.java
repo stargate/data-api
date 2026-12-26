@@ -8,15 +8,19 @@ import com.fasterxml.uuid.NoArgGenerator;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
+import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
+import io.stargate.sgv2.jsonapi.api.model.command.CommandStatus;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthScope;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryOutcome;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryResults;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryTableRunner;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryTableSpec;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.TablePages;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.CompatArgs;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.MemoryFramework;
-import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.TablePages;
 import io.stargate.sgv2.jsonapi.config.OperationsConfig;
 import io.stargate.sgv2.jsonapi.exception.DocumentException;
+import io.stargate.sgv2.jsonapi.exception.RequestException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.time.Instant;
@@ -33,6 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntFunction;
+import java.util.function.Supplier;
 
 /**
  * Runs the Mem0-compatible tools against {@code mcp_mem0.memories} through the {@link
@@ -41,14 +46,14 @@ import java.util.function.IntFunction;
  *
  * <p>Only {@code add_memory} runs setup: its insert creates the keyspace, the table and its indexes
  * when they are missing. The other tools never run DDL (apart from the vector index repair every
- * memory search does); on a missing keyspace or table they find no memories, unless the memory
- * feature is off, when they return {@code MCP_MEMORY_FEATURE_NOT_ENABLED}.
+ * memory search does); on a missing keyspace or table they find no memories.
  *
- * <p>Reads take their scopes from {@link Mem0Filters}; several scopes run as one query with one
+ * <p>Reads take their scopes from {@link Mem0Filters}; several branches run as one query with one
  * {@code $or}, each branch of it one {@code $and} (see {@link Mem0Filters#toSingleFilter}). Every
  * read is bounded: {@code search_memories} keeps at most {@code top_k} rows, {@code get_memories}
- * at most {@code page_size}, and the count and {@code delete_all_memories} read ids only, at most
- * {@value Mem0Commands#ID_CAP} of them (one more for the delete, to tell whether more remain).
+ * at most {@code page_size} (taking its total count from {@link CommandStatus#SORTED_ROW_COUNT}
+ * when {@code from < ID_CAP}), and {@code delete_all_memories} reads ids only, at most {@value
+ * Mem0Commands#ID_CAP} of them (one more to tell whether more remain).
  *
  * <p>A failed {@link Uni} from the runner (for example an OAuth scope failure) is never recovered,
  * so it reaches the MCP transport as is.
@@ -64,7 +69,9 @@ public class Mem0Adapter {
   /** The most entries {@code add_memory} takes in {@code messages}, system turns included. */
   static final int MAX_MESSAGES = 100;
 
-  /** The most characters of {@code text} and of each message's {@code content}. */
+  /**
+   * The most characters of {@code text}, {@code query}, and each stored message's {@code content}.
+   */
   static final int MAX_TEXT_LENGTH = 10_000;
 
   /** How many deletes {@code delete_all_memories} runs at once. */
@@ -135,8 +142,8 @@ public class Mem0Adapter {
    * {@value Mem0Filters#DEFAULT_USER}.
    *
    * <p>{@code messages} holds at most {@value #MAX_MESSAGES} entries, and {@code text} and each
-   * message's {@code content} at most {@value #MAX_TEXT_LENGTH} characters. Every argument is
-   * checked before anything is stored.
+   * stored message's {@code content} at most {@value #MAX_TEXT_LENGTH} characters. Every argument
+   * is checked before anything is stored.
    *
    * <p>Each memory is one insert, and the first failure ends the call. When an insert after the
    * first fails, the error lists the memories already stored, so a retry need not store them twice.
@@ -148,67 +155,68 @@ public class Mem0Adapter {
       JsonNode metadata,
       Boolean infer,
       Boolean enableGraph) {
-    Ids given = ids == null ? Ids.NONE : ids;
-    Optional<ToolResponse> blank = given.checkNotBlank();
-    if (blank.isPresent()) {
-      return done(blank.get());
-    }
-    if (Boolean.TRUE.equals(enableGraph)) {
-      return done(CompatArgs.notSupported(ADD_TOOL, "enable_graph", NO_GRAPH));
-    }
-    MemoryOutcome<Map<String, String>> encoded = encodeMetadata(metadata);
-    if (encoded.isFailed()) {
-      return done(encoded.failure());
-    }
-    // infer is accepted either way: false is what this endpoint does, and true is Mem0's default.
-    MemoryOutcome<List<Pending>> pending = pending(text, messages, encoded.value());
-    if (pending.isFailed()) {
-      return done(pending.failure());
-    }
-    Map<String, String> idColumns = given.asMap();
-    if (given.userId() == null && given.agentId() == null && given.runId() == null) {
-      // Mem0 stores a write with no user, agent or run under its default user. An app id alone
-      // would leave the memory where no read can reach it.
-      Map<String, String> withUser = new LinkedHashMap<>();
-      withUser.put(Mem0Commands.USER_ID, Mem0Filters.DEFAULT_USER);
-      withUser.putAll(idColumns);
-      idColumns = withUser;
-    }
-    Map<String, String> columns = idColumns;
-    List<Pending> memories = pending.value();
-    return Uni.createFrom()
-        .deferred(
-            () -> {
-              List<Map<String, Object>> stored = new ArrayList<>();
-              ToolResponse[] failure = new ToolResponse[1];
-              return inOrder(
-                      memories.size(),
-                      i -> {
-                        Pending memory = memories.get(i);
-                        UUID id = UUID_V7_GENERATOR.generate();
-                        return tables
-                            .write(
-                                KEYSPACE,
-                                TABLE,
-                                Mem0Commands.insert(
-                                    id, memory.text(), columns, memory.metadata(), now()))
-                            .map(
-                                outcome -> {
-                                  if (outcome.isFailed()) {
-                                    failure[0] = outcome.failure();
-                                    return false;
-                                  }
-                                  stored.add(added(id, memory));
-                                  return true;
-                                });
-                      })
-                  .map(ignored -> added(stored, memories.size(), failure[0]));
-            });
+    return guarded(
+        McpOAuthScope.WRITE,
+        () -> {
+          Ids given = ids == null ? Ids.NONE : ids;
+          Optional<ToolResponse> blank = given.checkNotBlank();
+          if (blank.isPresent()) {
+            return done(blank.get());
+          }
+          if (Boolean.TRUE.equals(enableGraph)) {
+            return done(CompatArgs.notSupported(ADD_TOOL, "enable_graph", NO_GRAPH));
+          }
+          MemoryOutcome<Map<String, String>> encoded = encodeMetadata(metadata);
+          if (encoded.isFailed()) {
+            return done(encoded.failure());
+          }
+          // infer is accepted either way: false is what this endpoint does, and true is Mem0's
+          // default.
+          MemoryOutcome<List<Pending>> pending = pending(text, messages, encoded.value());
+          if (pending.isFailed()) {
+            return done(pending.failure());
+          }
+          Map<String, String> idColumns = given.asMap();
+          if (given.userId() == null && given.agentId() == null && given.runId() == null) {
+            // Mem0 stores a write with no user, agent or run under its default user. An app id
+            // alone would leave the memory outside the default scope.
+            Map<String, String> withUser = new LinkedHashMap<>();
+            withUser.put(Mem0Commands.USER_ID, Mem0Filters.DEFAULT_USER);
+            withUser.putAll(idColumns);
+            idColumns = withUser;
+          }
+          Map<String, String> columns = idColumns;
+          List<Pending> memories = pending.value();
+          List<Map<String, Object>> stored = new ArrayList<>();
+          ToolResponse[] failure = new ToolResponse[1];
+          return inOrder(
+                  memories.size(),
+                  i -> {
+                    Pending memory = memories.get(i);
+                    UUID id = UUID_V7_GENERATOR.generate();
+                    return tables
+                        .write(
+                            KEYSPACE,
+                            TABLE,
+                            Mem0Commands.insert(
+                                id, memory.text(), columns, memory.metadata(), now()))
+                        .map(
+                            outcome -> {
+                              if (outcome.isFailed()) {
+                                failure[0] = outcome.failure();
+                                return false;
+                              }
+                              stored.add(added(id, memory));
+                              return true;
+                            });
+                  })
+              .map(ignored -> added(stored, memories.size(), failure[0]));
+        });
   }
 
   /**
    * Vector search over the scopes, most similar first. It runs one query (one {@code $or} for
-   * several scopes), follows page states, and keeps the first {@code top_k} distinct memories.
+   * several branches), follows page states, and keeps the first {@code top_k} distinct memories.
    */
   public Uni<ToolResponse> search(
       String query,
@@ -218,67 +226,68 @@ public class Mem0Adapter {
       Integer limit,
       Double threshold,
       Boolean enableGraph) {
-    if (query == null || query.isBlank()) {
-      return done(CompatArgs.invalid("'query' is required and must not be blank."));
-    }
-    if (Boolean.TRUE.equals(enableGraph)) {
-      return done(CompatArgs.notSupported(SEARCH_TOOL, "enable_graph", NO_GRAPH));
-    }
-    if (threshold != null && threshold != 0 && threshold != DEFAULT_THRESHOLD) {
-      return done(
-          CompatArgs.notSupported(
-              SEARCH_TOOL,
-              "threshold",
-              "results carry no similarity score here, so no cutoff can be applied; only 0"
-                  + " and 0.1, Mem0's default, are accepted."));
-    }
-    MemoryOutcome<Integer> k = topK(topK, limit);
-    if (k.isFailed()) {
-      return done(k.failure());
-    }
-    MemoryOutcome<ObjectNode> filter = filter(SEARCH_TOOL, filters, ids);
-    if (filter.isFailed()) {
-      return done(filter.failure());
-    }
-    int wanted = k.value();
-    return Uni.createFrom()
-        .deferred(
-            () -> {
-              List<JsonNode> kept = new ArrayList<>();
-              Set<String> keptIds = new HashSet<>();
-              return TablePages.forEach(
-                      state ->
-                          tables.search(
-                              KEYSPACE,
-                              TABLE,
-                              Mem0Commands.search(filter.value(), query, wanted, state)),
-                      page -> {
-                        for (JsonNode row : page) {
-                          if (keptIds.add(text(row, Mem0Commands.MEMORY_ID))) {
-                            kept.add(row);
-                            if (kept.size() == wanted) {
-                              return false;
-                            }
-                          }
+    return guarded(
+        McpOAuthScope.READ,
+        () -> {
+          Optional<ToolResponse> badQuery = CompatArgs.requireText("query", query, MAX_TEXT_LENGTH);
+          if (badQuery.isPresent()) {
+            return done(badQuery.get());
+          }
+          if (Boolean.TRUE.equals(enableGraph)) {
+            return done(CompatArgs.notSupported(SEARCH_TOOL, "enable_graph", NO_GRAPH));
+          }
+          if (threshold != null && threshold != 0 && threshold != DEFAULT_THRESHOLD) {
+            return done(
+                CompatArgs.notSupported(
+                    SEARCH_TOOL,
+                    "threshold",
+                    "results carry no similarity score here, so no cutoff can be applied; only 0"
+                        + " and 0.1, Mem0's default, are accepted."));
+          }
+          MemoryOutcome<Integer> k = topK(topK, limit);
+          if (k.isFailed()) {
+            return done(k.failure());
+          }
+          MemoryOutcome<ObjectNode> filter = filter(SEARCH_TOOL, filters, ids);
+          if (filter.isFailed()) {
+            return done(filter.failure());
+          }
+          int wanted = k.value();
+          List<JsonNode> kept = new ArrayList<>();
+          Set<String> keptIds = new HashSet<>();
+          return TablePages.forEach(
+                  state ->
+                      tables.search(
+                          KEYSPACE,
+                          TABLE,
+                          Mem0Commands.search(filter.value(), query, wanted, state)),
+                  page -> {
+                    for (JsonNode row : page) {
+                      if (keptIds.add(text(row, Mem0Commands.MEMORY_ID))) {
+                        kept.add(row);
+                        if (kept.size() == wanted) {
+                          return false;
                         }
-                        return true;
-                      })
-                  .map(
-                      failure ->
-                          failure.orElseGet(
-                              () ->
-                                  MemoryResults.success(
-                                      Map.of(
-                                          "results",
-                                          kept.stream().map(Mem0Adapter::item).toList()))));
-            });
+                      }
+                    }
+                    return true;
+                  })
+              .map(
+                  failure ->
+                      failure.orElseGet(
+                          () ->
+                              MemoryResults.success(
+                                  Map.of(
+                                      "results", kept.stream().map(Mem0Adapter::item).toList()))));
+        });
   }
 
   /**
    * One page of the scopes' memories, newest first, with the number of matching memories (capped at
    * {@value Mem0Commands#ID_CAP}) and the next and previous page numbers. The rows are sorted in
-   * memory and read in chunks with a skip; the ids for the count are read page by page at the same
-   * time. A page that starts at or past the cap reads no rows.
+   * memory and read in chunks with a skip. When {@code from < ID_CAP}, the total matching count is
+   * taken from {@link CommandStatus#SORTED_ROW_COUNT} on the sorted read so no parallel ID scan is
+   * needed; a page that starts at or past the cap reads no rows and counts IDs up to the cap.
    */
   public Uni<ToolResponse> list(
       JsonNode filters,
@@ -287,64 +296,84 @@ public class Mem0Adapter {
       Integer pageSize,
       Integer topK,
       Boolean enableGraph) {
-    if (Boolean.TRUE.equals(enableGraph)) {
-      return done(CompatArgs.notSupported(LIST_TOOL, "enable_graph", NO_GRAPH));
-    }
-    int p = page == null ? 1 : page;
-    int size = pageSize == null ? DEFAULT_PAGE_SIZE : pageSize;
-    if (p < 1) {
-      return done(CompatArgs.invalid("'page' must be 1 or more."));
-    }
-    if (size < 1 || size > MAX_PAGE_SIZE) {
-      return done(CompatArgs.invalid("'page_size' must be between 1 and " + MAX_PAGE_SIZE + "."));
-    }
-    if (topK != null && (topK < 1 || topK > MAX_TOP_K)) {
-      return done(CompatArgs.invalid("'top_k' must be between 1 and " + MAX_TOP_K + "."));
-    }
-    MemoryOutcome<ObjectNode> filter = filter(LIST_TOOL, filters, ids);
-    if (filter.isFailed()) {
-      return done(filter.failure());
-    }
-    long from = (long) (p - 1) * size;
-    int wanted = topK == null ? size : Math.min(size, topK);
-    Uni<MemoryOutcome<List<JsonNode>>> rows =
-        from >= Mem0Commands.ID_CAP
-            ? done(MemoryOutcome.ok(List.of()))
-            : sortedRows(
-                filter.value(), (int) from, (int) Math.min(wanted, Mem0Commands.ID_CAP - from));
-    return Uni.combine()
-        .all()
-        .unis(rows, count(filter.value()))
-        .asTuple()
-        .map(
-            both -> {
-              if (both.getItem1().isFailed()) {
-                return both.getItem1().failure();
-              }
-              if (both.getItem2().isFailed()) {
-                return both.getItem2().failure();
-              }
-              int count = both.getItem2().value();
-              Map<String, Object> payload = new LinkedHashMap<>();
-              payload.put("count", count);
-              payload.put("next", (long) p * size < count ? p + 1 : null);
-              payload.put("previous", p > 1 ? p - 1 : null);
-              payload.put(
-                  "results", both.getItem1().value().stream().map(Mem0Adapter::item).toList());
-              return MemoryResults.success(payload);
-            });
+    return guarded(
+        McpOAuthScope.READ,
+        () -> {
+          if (Boolean.TRUE.equals(enableGraph)) {
+            return done(CompatArgs.notSupported(LIST_TOOL, "enable_graph", NO_GRAPH));
+          }
+          int p = page == null ? 1 : page;
+          int size = pageSize == null ? DEFAULT_PAGE_SIZE : pageSize;
+          if (p < 1) {
+            return done(CompatArgs.invalid("'page' must be 1 or more."));
+          }
+          if (size < 1 || size > MAX_PAGE_SIZE) {
+            return done(
+                CompatArgs.invalid("'page_size' must be between 1 and " + MAX_PAGE_SIZE + "."));
+          }
+          if (topK != null && (topK < 1 || topK > MAX_TOP_K)) {
+            return done(CompatArgs.invalid("'top_k' must be between 1 and " + MAX_TOP_K + "."));
+          }
+          MemoryOutcome<ObjectNode> filter = filter(LIST_TOOL, filters, ids);
+          if (filter.isFailed()) {
+            return done(filter.failure());
+          }
+          long from = (long) (p - 1) * size;
+          int wanted = topK == null ? size : Math.min(size, topK);
+          if (from >= Mem0Commands.ID_CAP) {
+            return count(filter.value())
+                .map(
+                    counted ->
+                        counted.isFailed()
+                            ? counted.failure()
+                            : listResponse(p, size, counted.value(), List.of()));
+          }
+          return sortedRows(
+                  filter.value(), (int) from, (int) Math.min(wanted, Mem0Commands.ID_CAP - from))
+              .flatMap(
+                  sorted -> {
+                    if (sorted.isFailed()) {
+                      return done(sorted.failure());
+                    }
+                    SortedPage result = sorted.value();
+                    if (result.totalCount() != null) {
+                      return done(listResponse(p, size, result.totalCount(), result.rows()));
+                    }
+                    return count(filter.value())
+                        .map(
+                            counted ->
+                                counted.isFailed()
+                                    ? counted.failure()
+                                    : listResponse(p, size, counted.value(), result.rows()));
+                  });
+        });
+  }
+
+  private static ToolResponse listResponse(int page, int size, int count, List<JsonNode> rows) {
+    Map<String, Object> payload = new LinkedHashMap<>();
+    payload.put("count", count);
+    payload.put("next", (long) page * size < count ? page + 1 : null);
+    payload.put("previous", page > 1 ? page - 1 : null);
+    payload.put("results", rows.stream().map(Mem0Adapter::item).toList());
+    return MemoryResults.success(payload);
   }
 
   /** One memory by its id. */
   public Uni<ToolResponse> get(String memoryId) {
-    MemoryOutcome<UUID> id = memoryId(memoryId);
-    if (id.isFailed()) {
-      return done(id.failure());
-    }
-    return find(id.value())
-        .map(
-            found ->
-                found.isFailed() ? found.failure() : MemoryResults.success(item(found.value())));
+    return guarded(
+        McpOAuthScope.READ,
+        () -> {
+          MemoryOutcome<UUID> id = memoryId(memoryId);
+          if (id.isFailed()) {
+            return done(id.failure());
+          }
+          return find(id.value())
+              .map(
+                  found ->
+                      found.isFailed()
+                          ? found.failure()
+                          : MemoryResults.success(item(found.value())));
+        });
   }
 
   /**
@@ -355,72 +384,92 @@ public class Mem0Adapter {
    * memory id reach it.
    */
   public Uni<ToolResponse> update(String memoryId, String text, String data, JsonNode metadata) {
-    MemoryOutcome<UUID> id = memoryId(memoryId);
-    if (id.isFailed()) {
-      return done(id.failure());
-    }
-    Optional<ToolResponse> blank =
-        CompatArgs.requireNonBlank("text", text).or(() -> CompatArgs.requireNonBlank("data", data));
-    if (blank.isPresent()) {
-      return done(blank.get());
-    }
-    MemoryOutcome<String> newText = CompatArgs.oneOf("text", text, "data", data);
-    if (newText.isFailed()) {
-      return done(newText.failure());
-    }
-    MemoryOutcome<Map<String, String>> encoded = encodeMetadata(metadata);
-    if (encoded.isFailed()) {
-      return done(encoded.failure());
-    }
-    boolean metadataGiven = metadata != null && !metadata.isNull() && !metadata.isMissingNode();
-    if (newText.value() == null && !metadataGiven) {
-      return done(
-          CompatArgs.invalid(
-              "update_memory needs new 'text' (or 'data', another name for it) or 'metadata'."));
-    }
-    Map<String, String> newMetadata = metadataGiven ? encoded.value() : null;
-    return find(id.value())
-        .flatMap(
-            found -> {
-              if (found.isFailed()) {
-                return done(found.failure());
-              }
-              Instant now = now();
-              return tables
-                  .read(
-                      KEYSPACE,
-                      TABLE,
-                      Mem0Commands.update(id.value(), newText.value(), newMetadata, now))
-                  .map(
-                      updated ->
-                          updated.isFailed()
-                              ? updated.failure()
-                              : MemoryResults.success(
+    return guarded(
+        McpOAuthScope.WRITE,
+        () -> {
+          MemoryOutcome<UUID> id = memoryId(memoryId);
+          if (id.isFailed()) {
+            return done(id.failure());
+          }
+          Optional<ToolResponse> invalidText =
+              checkOptionalText("text", text).or(() -> checkOptionalText("data", data));
+          if (invalidText.isPresent()) {
+            return done(invalidText.get());
+          }
+          MemoryOutcome<String> newText = CompatArgs.oneOf("text", text, "data", data);
+          if (newText.isFailed()) {
+            return done(newText.failure());
+          }
+          MemoryOutcome<Map<String, String>> encoded = encodeMetadata(metadata);
+          if (encoded.isFailed()) {
+            return done(encoded.failure());
+          }
+          boolean metadataGiven =
+              metadata != null && !metadata.isNull() && !metadata.isMissingNode();
+          if (newText.value() == null && !metadataGiven) {
+            return done(
+                CompatArgs.invalid(
+                    "update_memory needs new 'text' (or 'data', another name for it) or"
+                        + " 'metadata'."));
+          }
+          Map<String, String> newMetadata = metadataGiven ? encoded.value() : null;
+          return find(id.value())
+              .flatMap(
+                  found -> {
+                    if (found.isFailed()) {
+                      return done(found.failure());
+                    }
+                    Instant now = now();
+                    return tables
+                        .runIfExists(
+                            KEYSPACE,
+                            TABLE,
+                            Mem0Commands.update(id.value(), newText.value(), newMetadata, now))
+                        .map(
+                            updated -> {
+                              if (updated.isFailed()) {
+                                return updated.failure();
+                              }
+                              if (updated.value().isEmpty()) {
+                                return notFound(id.value());
+                              }
+                              return MemoryResults.success(
                                   item(
                                       updatedRow(
-                                          found.value(), newText.value(), newMetadata, now))));
-            });
+                                          found.value(), newText.value(), newMetadata, now)));
+                            });
+                  });
+        });
   }
 
   /** Deletes one memory by its id; an unknown id is not found. */
   public Uni<ToolResponse> delete(String memoryId) {
-    MemoryOutcome<UUID> id = memoryId(memoryId);
-    if (id.isFailed()) {
-      return done(id.failure());
-    }
-    return find(id.value())
-        .flatMap(
-            found ->
-                found.isFailed()
-                    ? done(found.failure())
-                    : tables
-                        .read(KEYSPACE, TABLE, Mem0Commands.delete(id.value()))
-                        .map(
-                            deleted ->
-                                deleted.isFailed()
-                                    ? deleted.failure()
-                                    : MemoryResults.success(
-                                        Map.of("message", "Memory deleted successfully!"))));
+    return guarded(
+        McpOAuthScope.WRITE,
+        () -> {
+          MemoryOutcome<UUID> id = memoryId(memoryId);
+          if (id.isFailed()) {
+            return done(id.failure());
+          }
+          return find(id.value())
+              .flatMap(
+                  found ->
+                      found.isFailed()
+                          ? done(found.failure())
+                          : tables
+                              .runIfExists(KEYSPACE, TABLE, Mem0Commands.delete(id.value()))
+                              .map(
+                                  deleted -> {
+                                    if (deleted.isFailed()) {
+                                      return deleted.failure();
+                                    }
+                                    if (deleted.value().isEmpty()) {
+                                      return notFound(id.value());
+                                    }
+                                    return MemoryResults.success(
+                                        Map.of("message", "Memory deleted successfully!"));
+                                  }));
+        });
   }
 
   /**
@@ -430,46 +479,58 @@ public class Mem0Adapter {
    * MCP_MEMORY_DELETE_LIMIT_REACHED}, so the caller can call again for the rest.
    */
   public Uni<ToolResponse> deleteAll(Ids ids) {
-    Ids given = ids == null ? Ids.NONE : ids;
-    Optional<ToolResponse> blank = given.checkNotBlank();
-    if (blank.isPresent()) {
-      return done(blank.get());
-    }
-    Map<String, String> columns = given.asMap();
-    if (columns.isEmpty()) {
-      return done(
-          CompatArgs.invalid(
-              "delete_all_memories needs at least one of 'user_id', 'agent_id', 'app_id' or"
-                  + " 'run_id'; it never deletes every memory."));
-    }
-    // Built here, not by Mem0Filters, which would fall back to the default user.
-    ObjectNode filter = new Mem0Scope(columns, null, null, null).toFilter();
+    return guarded(
+        McpOAuthScope.WRITE,
+        () -> {
+          Ids given = ids == null ? Ids.NONE : ids;
+          Optional<ToolResponse> blank = given.checkNotBlank();
+          if (blank.isPresent()) {
+            return done(blank.get());
+          }
+          Map<String, String> columns = given.asMap();
+          if (columns.isEmpty()) {
+            return done(
+                CompatArgs.invalid(
+                    "delete_all_memories needs at least one of 'user_id', 'agent_id', 'app_id' or"
+                        + " 'run_id'; it never deletes every memory."));
+          }
+          // Built here, not by Mem0Filters, which would fall back to the default user.
+          ObjectNode filter = Mem0Scope.ofExactIds(columns, null, null, null).toFilter();
+          List<UUID> matching = new ArrayList<>();
+          boolean[] more = new boolean[1];
+          return TablePages.forEach(
+                  state ->
+                      tables.read(
+                          KEYSPACE,
+                          TABLE,
+                          Mem0Commands.listIds(filter, Mem0Commands.ID_CAP + 1, state)),
+                  page -> {
+                    for (JsonNode row : page) {
+                      if (matching.size() == Mem0Commands.ID_CAP) {
+                        more[0] = true;
+                        return false;
+                      }
+                      matching.add(UUID.fromString(text(row, Mem0Commands.MEMORY_ID)));
+                    }
+                    return true;
+                  })
+              .flatMap(
+                  failure ->
+                      failure.isPresent() ? done(failure.get()) : deleteEach(matching, more[0]));
+        });
+  }
+
+  /**
+   * Checks authorization details and the {@code mcp-memory} feature flag before validating tool
+   * arguments or running preliminary reads.
+   */
+  private Uni<ToolResponse> guarded(
+      McpOAuthScope requiredScope, Supplier<Uni<ToolResponse>> action) {
     return Uni.createFrom()
         .deferred(
             () -> {
-              List<UUID> matching = new ArrayList<>();
-              boolean[] more = new boolean[1];
-              return TablePages.forEach(
-                      state ->
-                          tables.read(
-                              KEYSPACE,
-                              TABLE,
-                              Mem0Commands.listIds(filter, Mem0Commands.ID_CAP + 1, state)),
-                      page -> {
-                        for (JsonNode row : page) {
-                          if (matching.size() == Mem0Commands.ID_CAP) {
-                            more[0] = true;
-                            return false;
-                          }
-                          matching.add(UUID.fromString(text(row, Mem0Commands.MEMORY_ID)));
-                        }
-                        return true;
-                      })
-                  .flatMap(
-                      failure ->
-                          failure.isPresent()
-                              ? done(failure.get())
-                              : deleteEach(matching, more[0]));
+              Optional<ToolResponse> denied = tables.checkAccess(KEYSPACE, requiredScope);
+              return denied.isPresent() ? done(denied.get()) : action.get();
             });
   }
 
@@ -483,6 +544,7 @@ public class Mem0Adapter {
     AtomicInteger deleted = new AtomicInteger();
     AtomicReference<ToolResponse> failure = new AtomicReference<>();
     AtomicBoolean stopped = new AtomicBoolean();
+    AtomicBoolean tableMissing = new AtomicBoolean();
     return Multi.createFrom()
         .iterable(ids)
         .select()
@@ -491,7 +553,7 @@ public class Mem0Adapter {
         .transformToUni(
             id ->
                 tables
-                    .read(KEYSPACE, TABLE, Mem0Commands.delete(id))
+                    .runIfExists(KEYSPACE, TABLE, Mem0Commands.delete(id))
                     .invoke(
                         outcome -> {
                           if (outcome.isFailed()) {
@@ -499,6 +561,7 @@ public class Mem0Adapter {
                             stopped.set(true);
                           } else if (outcome.value().isEmpty()) {
                             // The table is gone, so nothing is left to delete.
+                            tableMissing.set(true);
                             stopped.set(true);
                           } else {
                             deleted.incrementAndGet();
@@ -507,30 +570,35 @@ public class Mem0Adapter {
         .merge(DELETE_CONCURRENCY)
         .onItem()
         .ignoreAsUni()
-        .map(ignored -> deletedAll(deleted.get(), more, failure.get()));
+        .map(ignored -> deletedAll(deleted.get(), more && !tableMissing.get(), failure.get()));
   }
+
+  /**
+   * Rows from a sorted list read plus the server-reported total sorted row count when available.
+   */
+  private record SortedPage(List<JsonNode> rows, Integer totalCount) {}
 
   /**
    * Rows {@code from} to {@code from + wanted} of the scopes, newest first. The sort runs in memory
    * and returns no page state, so the rows are read in chunks of at most the operations page size,
    * each with a skip, until enough arrive or a chunk comes back short.
    */
-  private Uni<MemoryOutcome<List<JsonNode>>> sortedRows(ObjectNode filter, int from, int wanted) {
+  private Uni<MemoryOutcome<SortedPage>> sortedRows(ObjectNode filter, int from, int wanted) {
     int chunk = operations.defaultPageSize();
     return Uni.createFrom()
         .deferred(
             () -> {
               List<JsonNode> kept = new ArrayList<>();
+              Set<String> keptIds = new HashSet<>();
+              int[] offset = {from};
+              Integer[] totalCount = new Integer[1];
               ToolResponse[] failure = new ToolResponse[1];
               return inOrder(
                       Integer.MAX_VALUE,
                       i -> {
                         int requested = Math.min(chunk, wanted - kept.size());
                         return tables
-                            .read(
-                                KEYSPACE,
-                                TABLE,
-                                Mem0Commands.list(filter, from + kept.size(), requested))
+                            .read(KEYSPACE, TABLE, Mem0Commands.list(filter, offset[0], requested))
                             .map(
                                 outcome -> {
                                   if (outcome.isFailed()) {
@@ -538,19 +606,45 @@ public class Mem0Adapter {
                                     return false;
                                   }
                                   if (outcome.value().isEmpty()) {
+                                    if (totalCount[0] == null && kept.isEmpty()) {
+                                      totalCount[0] = 0;
+                                    }
                                     return false;
                                   }
-                                  List<JsonNode> rows = TablePages.documents(outcome.value().get());
-                                  kept.addAll(rows.subList(0, Math.min(rows.size(), requested)));
+                                  CommandResult result = outcome.value().get();
+                                  if (totalCount[0] == null) {
+                                    totalCount[0] = sortedRowCount(result);
+                                  }
+                                  List<JsonNode> rows = TablePages.documents(result);
+                                  offset[0] += rows.size();
+                                  for (JsonNode row : rows) {
+                                    if (kept.size() >= wanted) {
+                                      break;
+                                    }
+                                    if (keptIds.add(text(row, Mem0Commands.MEMORY_ID))) {
+                                      kept.add(row);
+                                    }
+                                  }
                                   return rows.size() >= requested && kept.size() < wanted;
                                 });
                       })
                   .map(
                       ignored ->
                           failure[0] != null
-                              ? MemoryOutcome.<List<JsonNode>>failed(failure[0])
-                              : MemoryOutcome.ok(kept));
+                              ? MemoryOutcome.<SortedPage>failed(failure[0])
+                              : MemoryOutcome.ok(new SortedPage(kept, totalCount[0])));
             });
+  }
+
+  private static Integer sortedRowCount(CommandResult result) {
+    if (result.status() == null) {
+      return null;
+    }
+    Object raw = result.status().get(CommandStatus.SORTED_ROW_COUNT);
+    if (raw instanceof Number count) {
+      return Math.min(count.intValue(), Mem0Commands.ID_CAP);
+    }
+    return null;
   }
 
   /** Counts the scopes' ids page by page, stopping at the cap. */
@@ -598,21 +692,23 @@ public class Mem0Adapter {
     if (steps <= 0) {
       return Uni.createFrom().voidItem();
     }
-    int[] next = new int[1];
-    boolean[] done = new boolean[1];
+    final class State {
+      int next;
+      boolean done;
+    }
     return Multi.createBy()
         .repeating()
         .uni(
-            () -> next,
-            n ->
-                step.apply(n[0])
+            State::new,
+            state ->
+                step.apply(state.next)
                     .map(
                         more -> {
-                          n[0]++;
-                          done[0] = !more || n[0] >= steps;
-                          return n;
+                          state.next++;
+                          state.done = !more || state.next >= steps;
+                          return state;
                         }))
-        .whilst(n -> !done[0])
+        .whilst(state -> !state.done)
         .collect()
         .last()
         .replaceWithVoid();
@@ -648,7 +744,7 @@ public class Mem0Adapter {
     if (more) {
       return MemoryResults.errorWith(
           MemoryResults.error(
-              DocumentException.Code.MCP_MEMORY_DELETE_LIMIT_REACHED.get(
+              RequestException.Code.MCP_MEMORY_DELETE_LIMIT_REACHED.get(
                   "deleted", String.valueOf(deleted))),
           count);
     }
@@ -665,12 +761,9 @@ public class Mem0Adapter {
       return MemoryOutcome.failed(
           CompatArgs.invalid("add_memory needs 'text' or 'messages', or both."));
     }
-    Optional<ToolResponse> blank = CompatArgs.requireNonBlank("text", text);
-    if (blank.isPresent()) {
-      return MemoryOutcome.failed(blank.get());
-    }
-    if (text != null && text.length() > MAX_TEXT_LENGTH) {
-      return MemoryOutcome.failed(tooLong("text"));
+    Optional<ToolResponse> invalidText = checkOptionalText("text", text);
+    if (invalidText.isPresent()) {
+      return MemoryOutcome.failed(invalidText.get());
     }
     if (messages != null && messages.size() > MAX_MESSAGES) {
       return MemoryOutcome.failed(
@@ -716,9 +809,6 @@ public class Mem0Adapter {
       return MemoryOutcome.failed(
           CompatArgs.invalid("'" + where + ".content' must be a non-blank string."));
     }
-    if (content.asText().length() > MAX_TEXT_LENGTH) {
-      return MemoryOutcome.failed(tooLong(where + ".content"));
-    }
     JsonNode name = entry.get("name");
     boolean named = name != null && !name.isNull();
     if (named && (!name.isTextual() || name.asText().isBlank())) {
@@ -726,7 +816,11 @@ public class Mem0Adapter {
           CompatArgs.invalid("'" + where + ".name' must be a non-blank string when given."));
     }
     if (role.asText().equals(SYSTEM_ROLE)) {
+      // System prompts are discarded and often exceed MAX_TEXT_LENGTH, so skip the length cap.
       return MemoryOutcome.ok(Optional.empty());
+    }
+    if (content.asText().length() > MAX_TEXT_LENGTH) {
+      return MemoryOutcome.failed(CompatArgs.tooLong(where + ".content", MAX_TEXT_LENGTH));
     }
     return MemoryOutcome.ok(
         Optional.of(
@@ -773,12 +867,25 @@ public class Mem0Adapter {
   }
 
   /** The one Data API filter for a read's scopes. */
-  private static MemoryOutcome<ObjectNode> filter(String tool, JsonNode filters, Ids ids) {
+  private MemoryOutcome<ObjectNode> filter(String tool, JsonNode filters, Ids ids) {
     Ids given = ids == null ? Ids.NONE : ids;
-    MemoryOutcome<List<Mem0Scope>> scopes = Mem0Filters.parse(tool, filters, given.asMap());
+    int maxFilterProperties = operations.maxFilterObjectProperties();
+    if (maxFilterProperties <= 0) {
+      maxFilterProperties = OperationsConfig.DEFAULT_MAX_FILTER_SIZE;
+    }
+    MemoryOutcome<List<Mem0Scope>> scopes =
+        Mem0Filters.parse(tool, filters, given.asMap(), maxFilterProperties);
     return scopes.isFailed()
         ? MemoryOutcome.failed(scopes.failure())
         : MemoryOutcome.ok(Mem0Filters.toSingleFilter(scopes.value()));
+  }
+
+  private static Optional<ToolResponse> checkOptionalText(String name, String value) {
+    Optional<ToolResponse> blank = CompatArgs.requireNonBlank(name, value);
+    if (blank.isPresent() || value == null || value.length() <= MAX_TEXT_LENGTH) {
+      return blank;
+    }
+    return Optional.of(CompatArgs.tooLong(name, MAX_TEXT_LENGTH));
   }
 
   private static MemoryOutcome<Map<String, String>> encodeMetadata(JsonNode metadata) {
@@ -863,14 +970,10 @@ public class Mem0Adapter {
     return value.isTextual() ? value.asText() : value.toString();
   }
 
-  private static ToolResponse tooLong(String name) {
-    return CompatArgs.invalid("'" + name + "' must be at most " + MAX_TEXT_LENGTH + " characters.");
-  }
-
   private static ToolResponse notFound(UUID id) {
     return MemoryResults.error(
         DocumentException.Code.MCP_MEMORY_NOT_FOUND.get(
-            "memoryId", id.toString(), "namespace", KEYSPACE));
+            "memoryId", id.toString(), "location", "in this memory store"));
   }
 
   private static String text(JsonNode row, String field) {

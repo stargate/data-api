@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryOutcome;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.CompatArgs;
+import io.stargate.sgv2.jsonapi.config.OperationsConfig;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -27,23 +28,38 @@ import java.util.Set;
  * <p>Shapes are a flat object (keys ANDed), {@code {"AND":[...]}} and {@code {"OR":[...]}}. Leaves
  * are the four ids (equality or {@code in}), {@code created_at} and {@code updated_at} ({@code
  * gte}, {@code lte}, {@code gt}, {@code lt}) and {@code metadata} equality. Each {@code OR} branch
- * and each {@code in} value is one scope; the scopes are alternatives.
+ * becomes one {@link Mem0Scope} (emitting {@code $in} for multi-value id lists); the total scope
+ * combinations across all branches are capped at {@value #MAX_SCOPES}, and the total Data API
+ * comparison expressions are bounded by {@code maxFilterProperties}.
  */
 public final class Mem0Filters {
 
-  /** The user a read or add falls back to when the caller names no scope at all. */
+  /** The user a read or add falls back to when a branch names none of user, agent, or run. */
   public static final String DEFAULT_USER = "mem0-mcp";
 
-  /** The most scopes one call may expand to. */
+  /**
+   * The most scope combinations one call may cover across all {@code OR} branches and {@code in}
+   * lists.
+   */
   public static final int MAX_SCOPES = 10;
 
   private static final JsonNodeFactory F = JsonNodeFactory.instance;
   private static final List<String> ID_KEYS = List.of("user_id", "agent_id", "app_id", "run_id");
   private static final List<String> READ_ID_KEYS = List.of("user_id", "agent_id", "run_id");
+  private static final Set<String> RANGE_OPERATORS = Set.of("gte", "gt", "lte", "lt");
   private static final Set<String> METADATA_OPERATORS =
-      Set.of("in", "ne", "gt", "gte", "lt", "lte", "contains", "icontains", "eq");
+      Set.of("in", "nin", "ne", "gt", "gte", "lt", "lte", "contains", "icontains", "eq");
 
   private Mem0Filters() {}
+
+  /**
+   * Parses {@code filters} and ANDs {@code topLevelIds} into every branch using the default Data
+   * API filter-expression limit ({@value OperationsConfig#DEFAULT_MAX_FILTER_SIZE}).
+   */
+  public static MemoryOutcome<List<Mem0Scope>> parse(
+      String tool, JsonNode filters, Map<String, String> topLevelIds) {
+    return parse(tool, filters, topLevelIds, OperationsConfig.DEFAULT_MAX_FILTER_SIZE);
+  }
 
   /**
    * Parses {@code filters} and ANDs {@code topLevelIds} into every branch.
@@ -52,12 +68,14 @@ public final class Mem0Filters {
    * @param filters the Mem0 {@code filters} argument; null, JSON null or an empty object mean none
    * @param topLevelIds the id arguments given beside {@code filters} (a null map or null values
    *     mean not given)
-   * @return 1 to {@value #MAX_SCOPES} scopes, or a failed outcome
+   * @param maxFilterProperties maximum Data API comparison expressions permitted in one filter
+   * @return 1 to {@value #MAX_SCOPES} branch scopes covering at most {@value #MAX_SCOPES} scope
+   *     combinations, or a failed outcome
    */
   public static MemoryOutcome<List<Mem0Scope>> parse(
-      String tool, JsonNode filters, Map<String, String> topLevelIds) {
+      String tool, JsonNode filters, Map<String, String> topLevelIds, int maxFilterProperties) {
     try {
-      return MemoryOutcome.ok(new Parser(tool).parse(filters, topLevelIds));
+      return MemoryOutcome.ok(new Parser(tool, maxFilterProperties).parse(filters, topLevelIds));
     } catch (Reject r) {
       return MemoryOutcome.failed(r.response);
     }
@@ -218,9 +236,11 @@ public final class Mem0Filters {
 
   private static final class Parser {
     private final String tool;
+    private final int maxFilterProperties;
 
-    Parser(String tool) {
+    Parser(String tool, int maxFilterProperties) {
       this.tool = tool;
+      this.maxFilterProperties = maxFilterProperties;
     }
 
     List<Mem0Scope> parse(JsonNode filters, Map<String, String> topLevelIds) {
@@ -231,15 +251,12 @@ public final class Mem0Filters {
               || filters.isMissingNode()
               || (filters.isObject() && filters.isEmpty());
       if (noFilters) {
-        if (top.ids.isEmpty()) {
-          top.ids.put("user_id", new LinkedHashSet<>(List.of(DEFAULT_USER)));
-        }
-        return expand(List.of(top));
+        return buildScopes(List.of(top));
       }
       if (!filters.isObject()) {
         throw new Reject(CompatArgs.invalid("'filters' must be an object."));
       }
-      return expand(branches(filters, top));
+      return buildScopes(branches(filters, top));
     }
 
     private Conditions topLevel(Map<String, String> topLevelIds) {
@@ -267,7 +284,8 @@ public final class Mem0Filters {
                 tool,
                 "filters",
                 "'AND' beside 'OR' in one object is not supported (Mem0 silently drops the 'OR');"
-                    + " nest them as separate branches or send one of them."));
+                    + " send only 'AND' or 'OR', repeat shared conditions in each 'OR' branch, or"
+                    + " pass shared ids as top-level arguments."));
       }
       Conditions base = top.and(leaves(filters, true));
       if (hasAnd) {
@@ -278,8 +296,12 @@ public final class Mem0Filters {
         return List.of(all);
       }
       if (hasOr) {
-        List<Conditions> branches = new ArrayList<>();
-        for (JsonNode item : list(filters, "OR")) {
+        List<JsonNode> items = list(filters, "OR");
+        if (items.size() > MAX_SCOPES) {
+          throw tooMany();
+        }
+        List<Conditions> branches = new ArrayList<>(items.size());
+        for (JsonNode item : items) {
           branches.add(base.and(leaves(item, false)));
         }
         return branches;
@@ -401,24 +423,27 @@ public final class Mem0Filters {
       Iterator<Map.Entry<String, JsonNode>> fields = value.fields();
       while (fields.hasNext()) {
         Map.Entry<String, JsonNode> operator = fields.next();
-        Instant instant = instant(field, operator.getKey(), operator.getValue());
-        Mem0Scope.TimeRange one;
-        switch (operator.getKey()) {
-          case "gte" -> one = new Mem0Scope.TimeRange(instant, true, null, false);
-          case "gt" -> one = new Mem0Scope.TimeRange(instant, false, null, false);
-          case "lte" -> one = new Mem0Scope.TimeRange(null, false, instant, true);
-          case "lt" -> one = new Mem0Scope.TimeRange(null, false, instant, false);
-          default ->
-              throw new Reject(
-                  CompatArgs.notSupported(
-                      tool,
-                      "filters",
-                      "The operator '"
-                          + operator.getKey()
-                          + "' on '"
-                          + field
-                          + "' is not supported; use 'gte', 'lte', 'gt' or 'lt'."));
+        String op = operator.getKey();
+        if (!RANGE_OPERATORS.contains(op)) {
+          throw new Reject(
+              CompatArgs.notSupported(
+                  tool,
+                  "filters",
+                  "The operator '"
+                      + op
+                      + "' on '"
+                      + field
+                      + "' is not supported; use 'gte', 'lte', 'gt' or 'lt'."));
         }
+        Instant instant = instant(field, op, operator.getValue());
+        Mem0Scope.TimeRange one =
+            switch (op) {
+              case "gte" -> new Mem0Scope.TimeRange(instant, true, null, false);
+              case "gt" -> new Mem0Scope.TimeRange(instant, false, null, false);
+              case "lte" -> new Mem0Scope.TimeRange(null, false, instant, true);
+              case "lt" -> new Mem0Scope.TimeRange(null, false, instant, false);
+              default -> throw new IllegalStateException("Unexpected range operator: " + op);
+            };
         range = range == null ? one : Conditions.intersect(range, one);
       }
       return range;
@@ -431,6 +456,23 @@ public final class Mem0Filters {
             CompatArgs.invalid("'" + where + "' must be an ISO-8601 timestamp or date string."));
       }
       String text = value.asText().trim();
+      Instant parsed = parseInstant(text);
+      if (parsed == null) {
+        throw new Reject(
+            CompatArgs.invalid(
+                "'" + where + "' is not an ISO-8601 timestamp or date: '" + text + "'."));
+      }
+      try {
+        parsed.toEpochMilli();
+      } catch (ArithmeticException e) {
+        throw new Reject(
+            CompatArgs.invalid(
+                "'" + where + "' timestamp is out of supported range: '" + text + "'."));
+      }
+      return parsed;
+    }
+
+    private static Instant parseInstant(String text) {
       try {
         return Instant.parse(text);
       } catch (DateTimeParseException ignored) {
@@ -449,9 +491,7 @@ public final class Mem0Filters {
       try {
         return LocalDate.parse(text).atStartOfDay().toInstant(ZoneOffset.UTC);
       } catch (DateTimeParseException ignored) {
-        throw new Reject(
-            CompatArgs.invalid(
-                "'" + where + "' is not an ISO-8601 timestamp or date: '" + text + "'."));
+        return null;
       }
     }
 
@@ -492,40 +532,46 @@ public final class Mem0Filters {
       return entries;
     }
 
-    private List<Mem0Scope> expand(List<Conditions> branches) {
-      List<Mem0Scope> scopes = new ArrayList<>();
+    private List<Mem0Scope> buildScopes(List<Conditions> branches) {
+      List<Mem0Scope> scopes = new ArrayList<>(branches.size());
+      long totalCombinations = 0;
+      int totalExpressions = 0;
       for (Conditions branch : branches) {
-        if (READ_ID_KEYS.stream().noneMatch(branch.ids::containsKey)) {
-          throw new Reject(
-              CompatArgs.invalid(
-                  "A read needs at least one of 'user_id', 'agent_id' or 'run_id' in every branch;"
-                      + " 'app_id' alone is not enough."));
+        Map<String, Set<String>> branchIds = new LinkedHashMap<>(branch.ids);
+        if (READ_ID_KEYS.stream().noneMatch(branchIds::containsKey)) {
+          // Match add_memory and upstream mem0-mcp: reads without user_id, agent_id, or run_id
+          // scope to the default user so app_id or date-only filters stay bounded.
+          Map<String, Set<String>> withDefault = new LinkedHashMap<>();
+          withDefault.put(Mem0Commands.USER_ID, new LinkedHashSet<>(List.of(DEFAULT_USER)));
+          withDefault.putAll(branchIds);
+          branchIds = withDefault;
         }
         long count = 1;
-        for (Set<String> values : branch.ids.values()) {
+        for (Set<String> values : branchIds.values()) {
           count *= values.size();
           if (count > MAX_SCOPES) {
             break;
           }
         }
-        if (scopes.size() + count > MAX_SCOPES) {
+        totalCombinations += count;
+        if (totalCombinations > MAX_SCOPES) {
           throw tooMany();
         }
-        List<Map<String, String>> combos = List.of(new LinkedHashMap<>());
-        for (Map.Entry<String, Set<String>> id : branch.ids.entrySet()) {
-          List<Map<String, String>> next = new ArrayList<>();
-          for (Map<String, String> combo : combos) {
-            for (String value : id.getValue()) {
-              Map<String, String> extended = new LinkedHashMap<>(combo);
-              extended.put(id.getKey(), value);
-              next.add(extended);
-            }
-          }
-          combos = next;
+        Mem0Scope scope =
+            new Mem0Scope(branchIds, branch.createdAt, branch.updatedAt, branch.metadata);
+        totalExpressions += scope.expressionCount();
+        if (totalExpressions > maxFilterProperties) {
+          throw new Reject(
+              CompatArgs.notSupported(
+                  tool,
+                  "filters",
+                  "The filters produce "
+                      + totalExpressions
+                      + " filter conditions, exceeding the server limit of "
+                      + maxFilterProperties
+                      + "."));
         }
-        for (Map<String, String> combo : combos) {
-          scopes.add(new Mem0Scope(combo, branch.createdAt, branch.updatedAt, branch.metadata));
-        }
+        scopes.add(scope);
       }
       return scopes;
     }

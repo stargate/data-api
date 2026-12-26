@@ -89,14 +89,16 @@ the command's diagnostic trace. Client headers and metadata cannot choose that I
 Raw framework traffic logging is disabled. The `mcp-safe-logging` filter also discards that category
 if `quarkus.mcp.server.traffic-logging.enabled` is overridden. It is attached to the standard console,
 file, syslog and socket handlers. Any added handler or log exporter must apply the same filter
-before publishing records. Keep these filters in deployment overrides. Both MCP endpoints, `/v1/mcp`
-and the agent-memory endpoint `/v1/mcp/memory`, follow these rules. Each endpoint and its
-access-log exclusion are derived together from `quarkus.http.root-path` and the endpoint's own root
-path, `quarkus.mcp.server.http.root-path` for `/v1/mcp` and `quarkus.mcp.server.memory.http.root-path`
-for `/v1/mcp/memory`. Changing any of these paths requires no separate logging configuration.
-Keep the authentication path configuration aligned with the endpoints. Explicit
-`quarkus.http.access-log.exclude-pattern` overrides replace the generated exclusion and must also
-exclude both MCP endpoints and their descendants. Ordinary HTTP API logging is unaffected.
+before publishing records. Keep these filters in deployment overrides. Every MCP endpoint — `/v1/mcp`,
+`/v1/mcp/memory`, and the framework-compatible memory endpoints under `/v1/mcp/common` (`mem0`,
+`supermemory`, `mnemoverse`) — follows these rules. Each endpoint and its access-log exclusion are
+derived together from `quarkus.http.root-path` and the endpoint's own root path:
+`quarkus.mcp.server.http.root-path` for `/v1/mcp`, `quarkus.mcp.server.memory.http.root-path` for
+`/v1/mcp/memory`, and `quarkus.mcp.server.<framework>.http.root-path` for each framework endpoint.
+Changing any of these paths requires no separate logging configuration. Keep the authentication path
+configuration aligned with the endpoints. Explicit `quarkus.http.access-log.exclude-pattern` overrides
+replace the generated exclusion and must also exclude every configured MCP endpoint and its
+descendants. Ordinary HTTP API logging is unaffected.
 
 For a diagnostic session, set `stargate.jsonapi.mcp.diagnostics-until` (environment variable
 `STARGATE_JSONAPI_MCP_DIAGNOSTICS_UNTIL`) to an absolute ISO-8601 UTC timestamp no more than 15 minutes
@@ -117,26 +119,28 @@ that service is integrated.
 | Property                        | Type      | Default | Description                                                                                                         |
 |---------------------------------|-----------|---------|---------------------------------------------------------------------------------------------------------------------|
 | `stargate.feature.flags.tables` | `boolean` | `true` (enabled by default)   | Setting it to `true` enables Tables functionality; `false` disables; leaving as `null` uses the default (enabled).|
-| `stargate.feature.flags.mcp-memory` | `boolean` | `false` (disabled by default) | Setting it to `true` enables the MCP agent-memory tools at `/v1/mcp/memory`; leaving as `null` allows the `Feature-Flag-mcp-memory` request header to enable it. See [MCP agent memory configuration](#mcp-agent-memory-configuration). |
+| `stargate.feature.flags.mcp-memory` | `boolean` | `false` (disabled by default) | Setting it to `true` enables the MCP agent-memory tools at `/v1/mcp/memory` and listed framework memory endpoints under `/v1/mcp/common`; leaving as `null` allows the `Feature-Flag-mcp-memory` request header to enable them. See [MCP agent memory configuration](#mcp-agent-memory-configuration). |
 
 ## MCP agent memory configuration
-*Configuration for the MCP agent-memory tools served at `/v1/mcp/memory`, defined by [McpMemoryConfig.java](src/main/java/io/stargate/sgv2/jsonapi/config/McpMemoryConfig.java). The endpoint is enabled by the `stargate.feature.flags.mcp-memory` flag. See the [MCP guide](docs/mcp.md#agent-memory).*
+*Configuration for the MCP agent-memory tools served at `/v1/mcp/memory` and framework-compatible endpoints under `/v1/mcp/common`, defined by [McpMemoryConfig.java](src/main/java/io/stargate/sgv2/jsonapi/config/McpMemoryConfig.java) and [McpCommonConfig.java](src/main/java/io/stargate/sgv2/jsonapi/config/McpCommonConfig.java). All of these endpoints are gated by the `stargate.feature.flags.mcp-memory` flag. See the [MCP guide](docs/mcp.md#agent-memory).*
 
 | Property                                         | Type     | Default | Description                                                                                                                                         |
 |--------------------------------------------------|----------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
-| `stargate.jsonapi.mcp.memory.vectorize.provider`   | `string` | unset   | Embedding provider of the `agent_memory` table, such as `nvidia`.                                                                                   |
+| `stargate.jsonapi.mcp.memory.vectorize.provider`   | `string` | unset   | Embedding provider of the MCP memory tables (`agent_memory` and framework `memories`), such as `nvidia`.                                            |
 | `stargate.jsonapi.mcp.memory.vectorize.model-name` | `string` | unset   | Embedding model, such as `NV-Embed-QA`.                                                                                                             |
 | `stargate.jsonapi.mcp.memory.vectorize.dimension`  | `int`    | unset   | Vector dimension of the model, such as `1024`.                                                                                                      |
 | `stargate.jsonapi.mcp.common.frameworks`           | `list of string` | empty   | Ids of the framework-compatible memory endpoints to turn on under `/v1/mcp/common`: `mem0`, `supermemory` and `mnemoverse`. An endpoint that is not listed answers HTTP 404. They also need `stargate.feature.flags.mcp-memory` and the `vectorize` properties above. See [Common tool sets](docs/mcp.md#common-tool-sets). |
-| `quarkus.mcp.server.memory.http.root-path`         | `string` | `/v1/mcp/memory` | Path of the memory endpoint below `quarkus.http.root-path`. The `quarkus.mcp.server.memory.*` block in `application.yaml` repeats the settings of the default MCP server, which named servers do not inherit. |
+| `quarkus.mcp.server.memory.http.root-path`         | `string` | `/v1/mcp/memory` | Path of the memory endpoint below `quarkus.http.root-path`. Named MCP servers (`memory`, `mem0`, `supermemory`, `mnemoverse`) in `application.yaml` repeat the settings of the default MCP server, which named servers do not inherit. |
 
-The server creates the table only when all three `vectorize` properties are set; otherwise memory
-calls that need the table return `MCP_MEMORY_NOT_CONFIGURED`. For Astra, `nvidia`, `NV-Embed-QA` and
+The server creates a memory table only when all three `vectorize` properties are set; leaving all three
+unset makes memory calls that need the table return `MCP_MEMORY_NOT_CONFIGURED`, while setting only
+a subset, blank names or a non-positive dimension stops startup. For Astra, `nvidia`, `NV-Embed-QA` and
 `1024` need no API key. The commented example in `application.yaml` shows the same values. Changing
-them later does not change a table that already exists. With OAuth, the memory endpoint publishes
-its challenge and metadata only when `stargate.feature.flags.mcp-memory` is `true` in server
-configuration, independent of `stargate.feature.flags.mcp`. With a fixed public base URL, the server
-then refuses to start unless `mp.jwt.verify.audiences` lists the memory resource URL, as described
+them later does not change a table that already exists. With OAuth, `/v1/mcp/memory` and each listed
+framework endpoint publish their own challenges and metadata only when `stargate.feature.flags.mcp-memory`
+is `true` in server configuration, independent of `stargate.feature.flags.mcp`. With a fixed public
+base URL, the server then refuses to start unless `mp.jwt.verify.audiences` lists every published
+resource URL (for `/v1/mcp/memory` and each listed framework under `/v1/mcp/common`), as described
 in the MCP guide.
 
 ## MCP browser Origin configuration
@@ -144,12 +148,14 @@ in the MCP guide.
 
 | Property                               | Type     | Default | Description                                                                                                                                                                         |
 |----------------------------------------|----------|---------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `stargate.jsonapi.mcp.allowed-origins` | `list`   | empty   | Comma separated browser Origins that may call the MCP endpoints, `/v1/mcp` and `/v1/mcp/memory`, written exactly as browsers send them, such as `https://app.example.com`. Empty rejects every request that has an Origin header. |
+| `stargate.jsonapi.mcp.allowed-origins` | `list`   | empty   | Comma separated browser Origins that may call the enabled MCP endpoints (`/v1/mcp`, `/v1/mcp/memory`, and listed `/v1/mcp/common/*` endpoints), written exactly as browsers send them, such as `https://app.example.com`. Empty rejects every request that has an Origin header. |
 
 Requests without an `Origin` header come from native clients and are not affected. A request with
 any other `Origin`, including a malformed value or more than one `Origin` header, receives HTTP 403
 with a fixed JSON-RPC error body before authentication runs. Approved Origins can send a CORS
 preflight without credentials and can read the `WWW-Authenticate` challenge. Browser access allows
-POST only, with the `Authorization`, `Content-Type`, `MCP-Protocol-Version`, `Mcp-Method` and
-`Mcp-Name` request headers. Origin approval never replaces authentication. Entries must use a lowercase `http` or `https` scheme and host, no path
+POST and DELETE, with the `Authorization`, `Content-Type`, `MCP-Protocol-Version`, `Mcp-Method`,
+`Mcp-Name`, `Mcp-Session-Id`, `Feature-Flag-mcp`, `Feature-Flag-mcp-memory`, `Feature-Flag-request-tracing`,
+and embedding/reranking credential request headers (plus `Token` outside OAuth mode). Origin approval
+never replaces authentication. Entries must use a lowercase `http` or `https` scheme and host, no path
 and no default port. Any other entry stops startup. Wildcards are not supported.

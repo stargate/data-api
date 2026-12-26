@@ -1,6 +1,7 @@
 package io.stargate.sgv2.jsonapi.api.v1.mcp.memory;
 
 import io.quarkiverse.mcp.server.ToolResponse;
+import java.util.Objects;
 import java.util.function.Function;
 
 /**
@@ -11,12 +12,23 @@ import java.util.function.Function;
  */
 public record MemoryOutcome<T>(T value, ToolResponse failure) {
 
+  public MemoryOutcome {
+    if (failure != null) {
+      if (value != null) {
+        throw new IllegalArgumentException("MemoryOutcome cannot hold both a value and a failure.");
+      }
+      if (!failure.isError()) {
+        throw new IllegalArgumentException("MemoryOutcome failure must be an error ToolResponse.");
+      }
+    }
+  }
+
   public static <T> MemoryOutcome<T> ok(T value) {
     return new MemoryOutcome<>(value, null);
   }
 
   public static <T> MemoryOutcome<T> failed(ToolResponse failure) {
-    return new MemoryOutcome<>(null, failure);
+    return new MemoryOutcome<>(null, Objects.requireNonNull(failure, "failure must not be null"));
   }
 
   public boolean isFailed() {

@@ -26,17 +26,16 @@ public class Mem0Tools {
       "Which memories to read, as an object. Supported keys: user_id, agent_id, app_id and run_id"
           + " (a value, or {\"in\": [values]}), created_at and updated_at (with gte, gt, lte or"
           + " lt), and metadata (exact values). Keys in one object must all match; \"AND\" and"
-          + " \"OR\" take lists of such objects, one level deep. Every branch needs a user_id,"
-          + " agent_id or run_id. With no filters and no ids, the user \"mem0-mcp\" is read. To"
-          + " read two scopes at once, use OR, for example"
-          + " {\"OR\":[{\"user_id\":\"alice\"},{\"agent_id\":\"planner\"}]}";
+          + " \"OR\" take lists of such objects, one level deep. Any branch without user_id,"
+          + " agent_id or run_id defaults to user_id \"mem0-mcp\". To read two scopes at once, use"
+          + " OR, for example {\"OR\":[{\"user_id\":\"alice\"},{\"agent_id\":\"planner\"}]}";
   private static final String READ_USER =
       "Reads only memories of this user. It is ANDed into filters.";
   private static final String READ_AGENT =
       "Reads only memories of this agent. It is ANDed into filters.";
   private static final String READ_APP =
-      "Reads only memories of this app. It is ANDed into filters; a read still needs a user_id,"
-          + " agent_id or run_id.";
+      "Reads only memories of this app. It is ANDed into filters; without user_id, agent_id or"
+          + " run_id the read defaults to user_id \"mem0-mcp\".";
   private static final String READ_RUN =
       "Reads only memories of this run. It is ANDed into filters.";
   private static final String GRAPH =
@@ -119,7 +118,8 @@ public class Mem0Tools {
               idempotentHint = true,
               openWorldHint = false))
   public Uni<ToolResponse> searchMemories(
-      @ToolArg(description = "Text saying what to look for.") String query,
+      @ToolArg(description = "Text saying what to look for, at most 10,000 characters.")
+          String query,
       @ToolArg(description = FILTERS, required = false) JsonNode filters,
       @ToolArg(name = "user_id", description = READ_USER, required = false) String userId,
       @ToolArg(name = "agent_id", description = READ_AGENT, required = false) String agentId,
@@ -215,9 +215,12 @@ public class Mem0Tools {
               openWorldHint = false))
   public Uni<ToolResponse> updateMemory(
       @ToolArg(name = "memory_id", description = MEMORY_ID) String memoryId,
-      @ToolArg(description = "New text of the memory.", required = false) String text,
+      @ToolArg(description = "New text of the memory, at most 10,000 characters.", required = false)
+          String text,
       @ToolArg(
-              description = "Another name for text. When both are given they must be equal.",
+              description =
+                  "Another name for text, at most 10,000 characters. When both are given they must"
+                      + " be equal.",
               required = false)
           String data,
       @ToolArg(

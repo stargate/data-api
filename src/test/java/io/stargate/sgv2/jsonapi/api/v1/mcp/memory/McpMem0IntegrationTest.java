@@ -25,20 +25,14 @@ import java.util.UUID;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.MethodOrderer;
-import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestMethodOrder;
 
 /**
- * Integration tests for the Mem0-compatible tools at {@code /v1/mcp/common/mem0}. The class starts
- * with no {@code mcp_mem0} keyspace, so the first two tests run in order: reads and deletes first,
- * which must create nothing, then the first write, which creates everything. The other tests each
- * use ids of their own.
+ * Integration tests for the Mem0-compatible tools at {@code /v1/mcp/common/mem0}. Every test is
+ * self-contained and independent of execution order.
  */
 @QuarkusIntegrationTest
 @WithTestResource(value = DseTestResource.class)
-@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class McpMem0IntegrationTest extends McpMemoryTestSupport {
   private static final String MEM0_PATH = "/v1/mcp/common/mem0";
   private static final String KEYSPACE = MemoryFramework.MEM0.keyspace();
@@ -115,8 +109,9 @@ class McpMem0IntegrationTest extends McpMemoryTestSupport {
   }
 
   @Test
-  @Order(1)
-  void readsAndDeletesBeforeAnyWriteCreateNothing() {
+  void coldStartReadsCreateNothingAndFirstWriteCreatesSchema() {
+    dropKeyspace(KEYSPACE);
+
     assertThat(search(toolArgs("query", content(0), "user_id", "alice"))).isEmpty();
     assertThat(search(toolArgs("query", content(0)))).isEmpty();
 
@@ -126,21 +121,20 @@ class McpMem0IntegrationTest extends McpMemoryTestSupport {
     assertThat(listed.getValue("previous")).isNull();
     assertThat(listed.getJsonArray("results")).isEmpty();
 
-    String id = newId();
-    assertErrorCode(callMem0("get_memory", toolArgs("memory_id", id)), "MCP_MEMORY_NOT_FOUND");
+    String missingId = newId();
     assertErrorCode(
-        callMem0("update_memory", toolArgs("memory_id", id, "text", "x")), "MCP_MEMORY_NOT_FOUND");
-    assertErrorCode(callMem0("delete_memory", toolArgs("memory_id", id)), "MCP_MEMORY_NOT_FOUND");
+        callMem0("get_memory", toolArgs("memory_id", missingId)), "MCP_MEMORY_NOT_FOUND");
+    assertErrorCode(
+        callMem0("update_memory", toolArgs("memory_id", missingId, "text", "x")),
+        "MCP_MEMORY_NOT_FOUND");
+    assertErrorCode(
+        callMem0("delete_memory", toolArgs("memory_id", missingId)), "MCP_MEMORY_NOT_FOUND");
     assertThat(
             ok(callMem0("delete_all_memories", toolArgs("user_id", "alice"))).getInteger("deleted"))
         .isZero();
 
     assertKeyspaceExists(false);
-  }
 
-  @Test
-  @Order(2)
-  void firstWriteCreatesKeyspaceTableAndIndexes() {
     String user = randomName("first_");
     var response = callMem0("add_memory", toolArgs("text", content(0), "user_id", user));
     var added = ok(response);
@@ -276,22 +270,63 @@ class McpMem0IntegrationTest extends McpMemoryTestSupport {
     String a = add(toolArgs("text", content(0), "user_id", user));
     String b = add(toolArgs("text", content(1), "user_id", user));
     String c = add(toolArgs("text", content(2), "user_id", user));
+    String d = add(toolArgs("text", content(3), "user_id", user));
+    String e = add(toolArgs("text", content(4), "user_id", user));
 
+    // Three pages: first (2), middle (2), partial-last (1), plus past-end (0).
     var first = ok(callMem0("get_memories", toolArgs("user_id", user, "page_size", 2)));
     assertThat(first.fieldNames()).containsExactly("count", "next", "previous", "results");
-    assertThat(first.getInteger("count")).isEqualTo(3);
+    assertThat(first.getInteger("count")).isEqualTo(5);
     assertThat(first.getInteger("next")).isEqualTo(2);
     assertThat(first.getValue("previous")).isNull();
-    assertThat(ids(first.getJsonArray("results"))).containsExactly(c, b);
+    assertThat(ids(first.getJsonArray("results"))).containsExactly(e, d);
 
     var second = ok(callMem0("get_memories", toolArgs("user_id", user, "page", 2, "page_size", 2)));
-    assertThat(second.getValue("next")).isNull();
+    assertThat(second.getInteger("count")).isEqualTo(5);
+    assertThat(second.getInteger("next")).isEqualTo(3);
     assertThat(second.getInteger("previous")).isEqualTo(1);
-    assertThat(ids(second.getJsonArray("results"))).containsExactly(a);
+    assertThat(ids(second.getJsonArray("results"))).containsExactly(c, b);
+
+    var third = ok(callMem0("get_memories", toolArgs("user_id", user, "page", 3, "page_size", 2)));
+    assertThat(third.getInteger("count")).isEqualTo(5);
+    assertThat(third.getValue("next")).isNull();
+    assertThat(third.getInteger("previous")).isEqualTo(2);
+    assertThat(ids(third.getJsonArray("results"))).containsExactly(a);
+
+    var past = ok(callMem0("get_memories", toolArgs("user_id", user, "page", 4, "page_size", 2)));
+    assertThat(past.getInteger("count")).isEqualTo(5);
+    assertThat(past.getValue("next")).isNull();
+    assertThat(past.getInteger("previous")).isEqualTo(3);
+    assertThat(past.getJsonArray("results")).isEmpty();
 
     var capped =
         ok(callMem0("get_memories", toolArgs("user_id", user, "page_size", 2, "top_k", 1)));
-    assertThat(ids(capped.getJsonArray("results"))).containsExactly(c);
+    assertThat(ids(capped.getJsonArray("results"))).containsExactly(e);
+  }
+
+  @Test
+  void inFilterAndDefaultUserAppIdReadWorkEndToEnd() {
+    String u1 = randomName("in1_");
+    String u2 = randomName("in2_");
+    String agent = randomName("ag_");
+    String m1 = add(toolArgs("text", content(0), "user_id", u1, "agent_id", agent));
+    String m2 = add(toolArgs("text", content(1), "user_id", u2, "agent_id", agent));
+    add(toolArgs("text", content(2), "user_id", randomName("other_"), "agent_id", agent));
+
+    var inFilter = Map.of("user_id", Map.of("in", List.of(u1, u2)), "agent_id", agent);
+    assertThat(ids(search(toolArgs("query", content(0), "filters", inFilter))))
+        .containsExactlyInAnyOrder(m1, m2);
+    var listedIn = ok(callMem0("get_memories", toolArgs("filters", inFilter)));
+    assertThat(listedIn.getInteger("count")).isEqualTo(2);
+    assertThat(ids(listedIn.getJsonArray("results"))).containsExactly(m2, m1);
+
+    // app_id-only write and read both scope to default user "mem0-mcp".
+    String app = randomName("app_");
+    String appMem = add(toolArgs("text", content(3), "app_id", app));
+    assertThat(ids(search(toolArgs("query", content(3), "app_id", app)))).containsExactly(appMem);
+    var appListed = ok(callMem0("get_memories", toolArgs("app_id", app)));
+    assertThat(appListed.getInteger("count")).isEqualTo(1);
+    assertThat(ids(appListed.getJsonArray("results"))).containsExactly(appMem);
   }
 
   @Test
@@ -459,6 +494,12 @@ class McpMem0IntegrationTest extends McpMemoryTestSupport {
     assertThat(reread.getString("run_id")).isEqualTo(run);
     assertThat(Instant.parse(reread.getString("created_at"))).isEqualTo(created);
 
+    // Empty metadata clears stored metadata via $unset.
+    var cleared = ok(callMem0("update_memory", toolArgs("memory_id", id, "metadata", Map.of())));
+    assertThat(cleared.getJsonObject("metadata")).isEqualTo(new JsonObject());
+    assertThat(ok(callMem0("get_memory", toolArgs("memory_id", id))).getJsonObject("metadata"))
+        .isEqualTo(new JsonObject());
+
     assertErrorCode(
         callMem0("update_memory", toolArgs("memory_id", id, "text", "a", "data", "b")),
         "MCP_MEMORY_INVALID_ARGUMENT");
@@ -475,13 +516,22 @@ class McpMem0IntegrationTest extends McpMemoryTestSupport {
   void deleteAllForRunKeepsOtherRuns() {
     String user = randomName("del_");
     String run = randomName("run_");
-    add(toolArgs("text", content(0), "user_id", user, "run_id", run));
-    add(toolArgs("text", content(1), "user_id", user, "run_id", run));
+    // Delete >8 rows to exercise DELETE_CONCURRENCY = 8 against real CDI + database.
+    for (int i = 0; i < 10; i++) {
+      add(
+          toolArgs(
+              "text",
+              content(i % SAMPLE_VECTORIZE_CONTENTS.size()),
+              "user_id",
+              user,
+              "run_id",
+              run));
+    }
     String kept = add(toolArgs("text", content(2), "user_id", user, "run_id", randomName("run_")));
 
     var deleted = ok(callMem0("delete_all_memories", toolArgs("user_id", user, "run_id", run)));
     assertThat(deleted.fieldNames()).containsExactly("message", "deleted");
-    assertThat(deleted.getInteger("deleted")).isEqualTo(2);
+    assertThat(deleted.getInteger("deleted")).isEqualTo(10);
 
     var left = ok(callMem0("get_memories", toolArgs("user_id", user)));
     assertThat(left.getInteger("count")).isEqualTo(1);

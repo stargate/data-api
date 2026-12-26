@@ -27,6 +27,8 @@ public final class SupermemoryCommands {
   public static final String CONTENT_VECTOR = "content_vector";
   public static final String CREATED_AT = "created_at";
   public static final String UPDATED_AT = "updated_at";
+  public static final Set<String> COLUMNS =
+      Set.of(CONTAINER_TAG, MEMORY_ID, CONTENT, CONTENT_VECTOR, CREATED_AT, UPDATED_AT);
 
   public static final String VECTOR_INDEX = "memories_content_vector";
 
@@ -38,7 +40,7 @@ public final class SupermemoryCommands {
   /** The table behind the Supermemory endpoint. It creates its keyspace on first write. */
   public static final MemoryTableSpec SPEC =
       new MemoryTableSpec(
-          TABLE, SupermemoryCommands::createTable, List.of(vectorIndex()), Set.of(), true);
+          TABLE, SupermemoryCommands::createTable, List.of(vectorIndex()), Set.of(), COLUMNS, true);
 
   private SupermemoryCommands() {}
 

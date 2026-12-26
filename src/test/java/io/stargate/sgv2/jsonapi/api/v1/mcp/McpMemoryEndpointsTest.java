@@ -85,6 +85,66 @@ class McpMemoryEndpointsTest {
     assertThat(listed.disabledFrameworkFor(MEM0)).isEmpty();
     assertThat(listed.disabledFrameworkFor("/v1/mcp/memory")).isEmpty();
     assertThat(listed.disabledFrameworkFor("/v1/mcp")).isEmpty();
+    assertThat(listed.configuredEndpointPaths())
+        .containsExactly("/v1/mcp/memory", MEM0, SUPERMEMORY);
+    assertThat(listed.fixedKeyspaceFor(MEM0)).contains("mcp_mem0");
+    assertThat(listed.fixedKeyspaceFor(SUPERMEMORY)).isEmpty();
+    assertThat(listed.fixedKeyspaceFor("/v1/mcp/memory")).isEmpty();
+    assertThat(listed.fixedKeyspaceFor("/v1/mcp")).isEmpty();
+  }
+
+  @Test
+  void duplicateOrConflictingEndpointPathsFailStartup() {
+    assertThatThrownBy(
+            () ->
+                endpoints(
+                    Map.of(
+                        "quarkus.mcp.server.memory.http.root-path",
+                        "/v1/mcp/memory",
+                        MemoryFramework.MEM0.rootPathProperty(),
+                        "/v1/mcp/memory")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining(MemoryFramework.MEM0.rootPathProperty())
+        .hasMessageContaining("quarkus.mcp.server.memory.http.root-path");
+
+    assertThatThrownBy(
+            () ->
+                endpoints(
+                    Map.of(
+                        MemoryFramework.MEM0.rootPathProperty(),
+                        "/v1/mcp/common/shared",
+                        MemoryFramework.SUPERMEMORY.rootPathProperty(),
+                        "/v1/mcp/common/shared")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining(MemoryFramework.SUPERMEMORY.rootPathProperty())
+        .hasMessageContaining(MemoryFramework.MEM0.rootPathProperty());
+
+    assertThatThrownBy(() -> endpoints(Map.of(MemoryFramework.MEM0.rootPathProperty(), "/v1/mcp")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining(MemoryFramework.MEM0.rootPathProperty())
+        .hasMessageContaining("quarkus.mcp.server.http.root-path");
+  }
+
+  @Test
+  void disabledFrameworkAtRootOrContainingAnEnabledEndpointFailsStartup() {
+    assertThatThrownBy(() -> endpoints(Map.of(MemoryFramework.MEM0.rootPathProperty(), "/")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining(MemoryFramework.MEM0.rootPathProperty())
+        .hasMessageContaining("'/'");
+
+    assertThatThrownBy(
+            () ->
+                endpoints(
+                    Map.of(
+                        MemoryFramework.SUPERMEMORY.rootPathProperty(),
+                        "/v1/mcp/common",
+                        MemoryFramework.MEM0.rootPathProperty(),
+                        MEM0,
+                        FRAMEWORKS,
+                        "mem0")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining(MemoryFramework.SUPERMEMORY.rootPathProperty())
+        .hasMessageContaining(MemoryFramework.MEM0.rootPathProperty());
   }
 
   /** Builds the bean the way Quarkus does, from the derived endpoint properties and the mapping. */

@@ -30,6 +30,16 @@ public final class MnemoverseCommands {
   public static final String SUPERSEDED_BY = "superseded_by";
   public static final String CREATED_AT = "created_at";
   public static final String UPDATED_AT = "updated_at";
+  public static final Set<String> COLUMNS =
+      Set.of(
+          DOMAIN,
+          MEMORY_ID,
+          CONTENT,
+          CONTENT_VECTOR,
+          CONCEPTS,
+          SUPERSEDED_BY,
+          CREATED_AT,
+          UPDATED_AT);
 
   public static final String VECTOR_INDEX = "memories_content_vector";
   public static final String MEMORY_ID_INDEX = "memories_memory_id";
@@ -51,6 +61,7 @@ public final class MnemoverseCommands {
               index("createIndex", CREATED_AT_INDEX, CREATED_AT),
               index("createVectorIndex", VECTOR_INDEX, CONTENT_VECTOR)),
           Set.of(),
+          COLUMNS,
           true);
 
   private MnemoverseCommands() {}
@@ -124,7 +135,8 @@ public final class MnemoverseCommands {
     addCreatedAtRange(filter, since, until);
     ObjectNode body = F.objectNode();
     body.set("filter", filter);
-    body.set("projection", projection(DOMAIN, MEMORY_ID, CONTENT, SUPERSEDED_BY, CREATED_AT));
+    body.set(
+        "projection", projection(DOMAIN, MEMORY_ID, CONTENT, CONCEPTS, SUPERSEDED_BY, CREATED_AT));
     body.set("sort", F.objectNode().put(CONTENT_VECTOR, query));
     body.set("options", options(limit, pageState));
     return wrap("find", body);
@@ -224,7 +236,7 @@ public final class MnemoverseCommands {
   }
 
   private static ObjectNode listProjection() {
-    return projection(DOMAIN, MEMORY_ID, CONTENT, CREATED_AT);
+    return projection(DOMAIN, MEMORY_ID, CONTENT, CONCEPTS, CREATED_AT);
   }
 
   private static ObjectNode projection(String... columns) {

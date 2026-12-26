@@ -8,6 +8,7 @@ import io.quarkiverse.mcp.server.TextContent;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandError;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
+import io.stargate.sgv2.jsonapi.api.model.command.ResponseData;
 import io.stargate.sgv2.jsonapi.exception.APIException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -38,24 +39,34 @@ public final class MemoryResults {
     if (result == null || result.data() == null) {
       return List.of();
     }
+    List<JsonNode> docs;
+    if (result.data() instanceof ResponseData.SingleResponseData single) {
+      JsonNode doc = single.document();
+      docs = doc == null || doc.isNull() ? List.of() : List.of(doc);
+    } else {
+      docs = result.data().getResponseDocuments();
+    }
     List<MemoryRecord> records = new ArrayList<>();
-    for (JsonNode doc : result.data().getResponseDocuments()) {
+    for (JsonNode doc : docs) {
       if (doc == null || doc.isNull()) {
         continue;
       }
-      JsonNode similarity = doc.get("$similarity");
-      Double score = similarity != null && similarity.isNumber() ? similarity.asDouble() : null;
-      records.add(
-          new MemoryRecord(
-              text(doc, MemoryCommands.MEMORY_ID),
-              text(doc, MemoryCommands.NAMESPACE),
-              text(doc, MemoryCommands.CONTENT),
-              metadata(doc.get(MemoryCommands.METADATA)),
-              score,
-              text(doc, MemoryCommands.CREATED_AT),
-              text(doc, MemoryCommands.UPDATED_AT)));
+      records.add(record(doc));
     }
     return records;
+  }
+
+  static MemoryRecord record(JsonNode doc) {
+    JsonNode similarity = doc.get("$similarity");
+    Double score = similarity != null && similarity.isNumber() ? similarity.asDouble() : null;
+    return new MemoryRecord(
+        text(doc, MemoryCommands.MEMORY_ID),
+        text(doc, MemoryCommands.NAMESPACE),
+        text(doc, MemoryCommands.CONTENT),
+        metadata(doc.get(MemoryCommands.METADATA)),
+        score,
+        text(doc, MemoryCommands.CREATED_AT),
+        text(doc, MemoryCommands.UPDATED_AT));
   }
 
   public static ToolResponse success(Map<String, Object> payload) {
@@ -63,6 +74,9 @@ public final class MemoryResults {
   }
 
   public static ToolResponse error(CommandResult result) {
+    if (result == null || result.errors() == null || result.errors().isEmpty()) {
+      throw new IllegalArgumentException("CommandResult must contain at least one error");
+    }
     List<Map<String, String>> errors = new ArrayList<>();
     for (CommandError e : result.errors()) {
       errors.add(errorObject(e.errorCode(), e.title(), e.message()));
@@ -79,10 +93,21 @@ public final class MemoryResults {
    * operation that changed something before it failed, so the caller can see what was changed.
    */
   public static ToolResponse errorWith(ToolResponse failure, Map<String, ?> fields) {
-    Map<String, Object> payload = new LinkedHashMap<>();
-    if (failure.structuredContent() instanceof Map<?, ?> content) {
-      content.forEach((key, value) -> payload.put(String.valueOf(key), value));
+    if (failure == null || !failure.isError()) {
+      throw new IllegalArgumentException("failure must be an error ToolResponse");
     }
+    if (fields == null) {
+      throw new IllegalArgumentException("fields must not be null");
+    }
+    if (fields.containsKey("errors")) {
+      throw new IllegalArgumentException("fields must not override 'errors'");
+    }
+    if (!(failure.structuredContent() instanceof Map<?, ?> content)
+        || !content.containsKey("errors")) {
+      throw new IllegalArgumentException("failure must contain structured 'errors'");
+    }
+    Map<String, Object> payload = new LinkedHashMap<>();
+    content.forEach((key, value) -> payload.put(String.valueOf(key), value));
     payload.putAll(fields);
     return build(true, payload);
   }

@@ -6,7 +6,8 @@ import java.util.Map;
 
 /**
  * One agent memory as returned to MCP clients. JSON field names are snake_case; {@code score} is
- * only present for similarity search results.
+ * present when the backend returns {@code $similarity} (currently omitted for table vectorize-text
+ * sorts).
  */
 public record MemoryRecord(
     @JsonProperty("memory_id") String memoryId,

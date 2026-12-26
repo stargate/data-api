@@ -10,13 +10,14 @@ import io.quarkiverse.mcp.server.ToolResponse;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthScope;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryOutcome;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryResults;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryTableRunner;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryTableSpec;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.TablePages;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.CompatArgs;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.MemoryFramework;
-import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.TablePages;
 import io.stargate.sgv2.jsonapi.config.OperationsConfig;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -36,10 +37,10 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
 /**
@@ -50,11 +51,11 @@ import javax.annotation.Nullable;
  * <p>Only {@code memory_write} runs setup: its insert creates the keyspace, the table and its
  * indexes when they are missing. {@code memory_read} and {@code memory_list_recent} never run DDL
  * (apart from the vector index repair every memory search does); on a missing keyspace or table
- * they find no memories, unless the memory feature is off, when they return {@code
- * MCP_MEMORY_FEATURE_NOT_ENABLED}.
+ * they find no memories.
  *
  * <p>Each tool keeps a bounded number of rows: {@code memory_read} at most {@code top_k}, of at
- * most {@code 2 × top_k} read, and {@code memory_list_recent} at most {@code limit}. A page of a
+ * most {@code 2 × top_k} read when filtering superseded rows ({@code top_k} when {@code
+ * include_history} is true), and {@code memory_list_recent} at most {@code limit}. A page of a
  * listing starts from its cursor; it never reads the earlier pages again.
  *
  * <p>A failed {@link Uni} from the runner (for example an OAuth scope failure) is never recovered,
@@ -67,7 +68,9 @@ public class MnemoverseAdapter {
   static final int MAX_DOMAIN_LENGTH = 100;
   static final int MAX_CONTENT_LENGTH = 10_000;
   static final int MAX_CONCEPTS = 256;
+  static final int MAX_CONCEPT_LENGTH = 200;
   static final int MAX_SUPERSEDES = 32;
+  static final int MAX_SUPERSEDE_ID_LENGTH = 128;
   static final int MAX_QUERY_LENGTH = 5_000;
   static final int DEFAULT_TOP_K = 5;
   static final int MAX_TOP_K = 100;
@@ -78,10 +81,17 @@ public class MnemoverseAdapter {
   static final int MAX_CURSOR_LENGTH = 512;
   static final String RELEVANCE = "relevance";
   static final String RECENCY = "recency";
+  static final String TIME_BASIS_ADDED = "added";
+  static final String TIME_BASIS_EVENT = "event";
 
+  private static final String WRITE_TOOL = "memory_write";
   private static final String READ_TOOL = "memory_read";
   private static final String LIST_TOOL = "memory_list_recent";
   private static final String NO_AUTHORS = "This endpoint does not record who wrote a memory.";
+  private static final String NO_CONCEPT_FILTER =
+      "filtering by concept is not supported on this endpoint.";
+  private static final String NO_EVENT_TIME =
+      "this endpoint records creation time only, not separate event times.";
 
   // Cursor fields. A cursor in one domain holds the domain and the last id; a cursor across
   // domains holds the last row's time and id, and how many rows at that time were returned.
@@ -92,7 +102,6 @@ public class MnemoverseAdapter {
 
   private static final NoArgGenerator UUID_V7_GENERATOR = Generators.timeBasedEpochGenerator();
   private static final MemoryTableSpec TABLE = MnemoverseCommands.SPEC;
-  private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final Comparator<JsonNode> NEWEST_FIRST =
       Comparator.comparing(MnemoverseAdapter::createdAt)
           .thenComparing(MnemoverseAdapter::memoryId)
@@ -100,11 +109,14 @@ public class MnemoverseAdapter {
 
   private final MemoryTableRunner tables;
   private final OperationsConfig operations;
+  private final ObjectMapper objectMapper;
 
   @Inject
-  public MnemoverseAdapter(MemoryTableRunner tables, OperationsConfig operations) {
+  public MnemoverseAdapter(
+      MemoryTableRunner tables, OperationsConfig operations, ObjectMapper objectMapper) {
     this.tables = tables;
     this.operations = operations;
+    this.objectMapper = objectMapper;
   }
 
   /**
@@ -117,124 +129,133 @@ public class MnemoverseAdapter {
    * call.
    */
   public Uni<ToolResponse> write(
-      String content, List<String> concepts, String domain, List<String> supersedes) {
-    Optional<ToolResponse> invalid =
-        requireText("content", content, MAX_CONTENT_LENGTH)
-            .or(() -> checkDomain(domain))
-            .or(() -> checkConcepts(concepts))
-            .or(() -> checkSupersedes(supersedes));
-    if (invalid.isPresent()) {
-      return done(invalid.get());
-    }
-    String d = domain == null ? DEFAULT_DOMAIN : domain;
-    List<String> c = concepts == null ? List.of() : concepts;
-    return Uni.createFrom()
-        .deferred(
-            () -> {
-              Supersession supersession = new Supersession(supersedes);
-              UUID id = UUID_V7_GENERATOR.generate();
-              Instant now = now();
-              return lookUp(supersession)
-                  .flatMap(
-                      failure ->
-                          failure.isPresent()
-                              ? done(failure.get())
-                              : tables
-                                  .write(
-                                      KEYSPACE,
-                                      TABLE,
-                                      MnemoverseCommands.insert(d, id, content, c, now))
-                                  .flatMap(
-                                      o ->
-                                          o.isFailed()
-                                              ? done(o.failure())
-                                              : mark(supersession, id, now)
-                                                  .map(ignored -> stored(id, supersession))));
-            });
+      String content,
+      List<String> concepts,
+      String domain,
+      List<String> supersedes,
+      String occurredAt) {
+    return guarded(
+        McpOAuthScope.WRITE,
+        () -> {
+          Optional<ToolResponse> invalid =
+              CompatArgs.requireText("content", content, MAX_CONTENT_LENGTH)
+                  .or(() -> checkDomain(domain))
+                  .or(() -> checkConcepts(concepts))
+                  .or(() -> checkSupersedes(supersedes));
+          if (invalid.isPresent()) {
+            return done(invalid.get());
+          }
+          if (occurredAt != null) {
+            return done(CompatArgs.notSupported(WRITE_TOOL, "occurred_at", NO_EVENT_TIME));
+          }
+          String d = domain == null ? DEFAULT_DOMAIN : domain;
+          List<String> c = concepts == null ? List.of() : concepts;
+          Supersession supersession = new Supersession(supersedes);
+          return lookUp(supersession)
+              .flatMap(
+                  failure -> {
+                    if (failure.isPresent()) {
+                      return done(failure.get());
+                    }
+                    UUID id = UUID_V7_GENERATOR.generate();
+                    Instant now = now();
+                    return tables
+                        .write(KEYSPACE, TABLE, MnemoverseCommands.insert(d, id, content, c, now))
+                        .flatMap(
+                            o ->
+                                o.isFailed()
+                                    ? done(o.failure())
+                                    : mark(supersession, id, now)
+                                        .map(ignored -> stored(id, supersession)));
+                  });
+        });
   }
 
   /**
-   * Vector search in one domain, or across every domain, most similar first. It reads at most
-   * {@code 2 × top_k} rows (200 at most), following page states, leaves out superseded memories
-   * unless {@code include_history} is true, and keeps the first {@code top_k}. {@code recency} puts
-   * those newest first.
+   * Vector search in one domain, or across every domain, most similar first. When {@code
+   * include_history} is false, it reads at most {@code 2 × top_k} rows (200 at most), following
+   * page states, leaves out superseded memories, and keeps the first {@code top_k}; when {@code
+   * include_history} is true, it reads {@code top_k} rows. {@code recency} puts those newest first.
    */
   public Uni<ToolResponse> read(
       String query,
       Integer topK,
       String domain,
+      String concept,
       String orderBy,
       String since,
       String until,
       Boolean includeHistory,
       Double diversity,
       String excludeAuthor) {
-    Optional<ToolResponse> invalid =
-        requireText("query", query, MAX_QUERY_LENGTH)
-            .or(() -> checkRange("top_k", topK, MAX_TOP_K))
-            .or(() -> checkDomain(domain))
-            .or(() -> checkOrderBy(orderBy));
-    if (invalid.isPresent()) {
-      return done(invalid.get());
-    }
-    MemoryOutcome<Instant> from = instant("since", since);
-    if (from.isFailed()) {
-      return done(from.failure());
-    }
-    MemoryOutcome<Instant> to = instant("until", until);
-    if (to.isFailed()) {
-      return done(to.failure());
-    }
-    if (diversity != null && diversity != 0) {
-      return done(
-          CompatArgs.notSupported(
-              READ_TOOL,
-              "diversity",
-              "only 0, the default, is supported: results are not reordered for variety."));
-    }
-    if (excludeAuthor != null) {
-      return done(CompatArgs.notSupported(READ_TOOL, "exclude_author", NO_AUTHORS));
-    }
-    int k = topK == null ? DEFAULT_TOP_K : topK;
-    int rows = Math.min(2 * k, MAX_READ_ROWS);
-    boolean history = Boolean.TRUE.equals(includeHistory);
-    boolean recency = RECENCY.equals(orderBy);
-    return Uni.createFrom()
-        .deferred(
-            () -> {
-              List<JsonNode> kept = new ArrayList<>();
-              return TablePages.forEach(
-                      state ->
-                          tables.search(
-                              KEYSPACE,
-                              TABLE,
-                              MnemoverseCommands.search(
-                                  domain, query, from.value(), to.value(), rows, state)),
-                      page -> {
-                        for (JsonNode row : page) {
-                          if (history || text(row, MnemoverseCommands.SUPERSEDED_BY) == null) {
-                            kept.add(row);
-                            if (kept.size() == k) {
-                              return false;
-                            }
-                          }
+    return guarded(
+        McpOAuthScope.READ,
+        () -> {
+          Optional<ToolResponse> invalid =
+              CompatArgs.requireText("query", query, MAX_QUERY_LENGTH)
+                  .or(() -> checkRange("top_k", topK, MAX_TOP_K))
+                  .or(() -> checkDomain(domain))
+                  .or(() -> checkOrderBy(orderBy));
+          if (invalid.isPresent()) {
+            return done(invalid.get());
+          }
+          MemoryOutcome<Instant> from = instant("since", since, true);
+          if (from.isFailed()) {
+            return done(from.failure());
+          }
+          MemoryOutcome<Instant> to = instant("until", until, false);
+          if (to.isFailed()) {
+            return done(to.failure());
+          }
+          if (concept != null) {
+            return done(CompatArgs.notSupported(READ_TOOL, "concept", NO_CONCEPT_FILTER));
+          }
+          if (diversity != null && diversity != 0) {
+            return done(
+                CompatArgs.notSupported(
+                    READ_TOOL,
+                    "diversity",
+                    "only 0, the default, is supported: results are not reordered for variety."));
+          }
+          if (excludeAuthor != null) {
+            return done(CompatArgs.notSupported(READ_TOOL, "exclude_author", NO_AUTHORS));
+          }
+          int k = topK == null ? DEFAULT_TOP_K : topK;
+          boolean history = Boolean.TRUE.equals(includeHistory);
+          int rows = history ? k : Math.min(2 * k, MAX_READ_ROWS);
+          boolean recency = RECENCY.equals(orderBy);
+          List<JsonNode> kept = new ArrayList<>();
+          return TablePages.forEach(
+                  state ->
+                      tables.search(
+                          KEYSPACE,
+                          TABLE,
+                          MnemoverseCommands.search(
+                              domain, query, from.value(), to.value(), rows, state)),
+                  page -> {
+                    for (JsonNode row : page) {
+                      if (history || text(row, MnemoverseCommands.SUPERSEDED_BY) == null) {
+                        kept.add(row);
+                        if (kept.size() == k) {
+                          return false;
                         }
-                        return true;
-                      })
-                  .map(
-                      failure ->
-                          failure.orElseGet(
-                              () -> {
-                                if (recency) {
-                                  kept.sort(NEWEST_FIRST);
-                                }
-                                Map<String, Object> payload = new LinkedHashMap<>();
-                                payload.put(
-                                    "items",
-                                    kept.stream().map(MnemoverseAdapter::readItem).toList());
-                                return MemoryResults.success(payload);
-                              }));
-            });
+                      }
+                    }
+                    return true;
+                  })
+              .map(
+                  failure ->
+                      failure.orElseGet(
+                          () -> {
+                            if (recency) {
+                              kept.sort(NEWEST_FIRST);
+                            }
+                            Map<String, Object> payload = new LinkedHashMap<>();
+                            payload.put(
+                                "items", kept.stream().map(MnemoverseAdapter::readItem).toList());
+                            return MemoryResults.success(payload);
+                          }));
+        });
   }
 
   /**
@@ -252,41 +273,85 @@ public class MnemoverseAdapter {
    */
   public Uni<ToolResponse> listRecent(
       String domain,
+      String concept,
       String since,
       String until,
+      String timeBasis,
       Integer limit,
       String cursor,
       String excludeAuthor) {
-    Optional<ToolResponse> invalid = checkDomain(domain);
-    if (invalid.isPresent()) {
-      return done(invalid.get());
-    }
-    MemoryOutcome<Instant> from = instant("since", since);
-    if (from.isFailed()) {
-      return done(from.failure());
-    }
-    MemoryOutcome<Instant> to = instant("until", until);
-    if (to.isFailed()) {
-      return done(to.failure());
-    }
-    invalid = checkRange("limit", limit, MAX_LIMIT);
-    if (invalid.isPresent()) {
-      return done(invalid.get());
-    }
-    if (excludeAuthor != null) {
-      return done(CompatArgs.notSupported(LIST_TOOL, "exclude_author", NO_AUTHORS));
-    }
-    MemoryOutcome<Optional<ObjectNode>> position = decodeCursor(cursor, domain);
-    if (position.isFailed()) {
-      return done(position.failure());
-    }
-    int l = limit == null ? DEFAULT_LIMIT : limit;
-    Optional<ObjectNode> start = position.value();
-    if (domain != null) {
-      UUID after = start.map(c -> UUID.fromString(c.get(CURSOR_ID).asText())).orElse(null);
-      return listInDomain(domain, after, from.value(), to.value(), l);
-    }
-    return listAcrossDomains(start.map(Boundary::of).orElse(null), from.value(), to.value(), l);
+    return guarded(
+        McpOAuthScope.READ,
+        () -> {
+          Optional<ToolResponse> invalid = checkDomain(domain);
+          if (invalid.isPresent()) {
+            return done(invalid.get());
+          }
+          MemoryOutcome<Instant> from = instant("since", since, true);
+          if (from.isFailed()) {
+            return done(from.failure());
+          }
+          MemoryOutcome<Instant> to = instant("until", until, false);
+          if (to.isFailed()) {
+            return done(to.failure());
+          }
+          invalid = checkRange("limit", limit, MAX_LIMIT);
+          if (invalid.isPresent()) {
+            return done(invalid.get());
+          }
+          if (concept != null) {
+            return done(CompatArgs.notSupported(LIST_TOOL, "concept", NO_CONCEPT_FILTER));
+          }
+          if (timeBasis != null) {
+            if (timeBasis.equals(TIME_BASIS_EVENT)) {
+              return done(
+                  CompatArgs.notSupported(
+                      LIST_TOOL,
+                      "time_basis",
+                      "this endpoint records creation time only, so only \""
+                          + TIME_BASIS_ADDED
+                          + "\" is supported."));
+            }
+            if (!timeBasis.equals(TIME_BASIS_ADDED)) {
+              return done(
+                  CompatArgs.invalid(
+                      "'time_basis' must be \""
+                          + TIME_BASIS_ADDED
+                          + "\" or \""
+                          + TIME_BASIS_EVENT
+                          + "\"."));
+            }
+          }
+          if (excludeAuthor != null) {
+            return done(CompatArgs.notSupported(LIST_TOOL, "exclude_author", NO_AUTHORS));
+          }
+          MemoryOutcome<Optional<ObjectNode>> position = decodeCursor(cursor, domain);
+          if (position.isFailed()) {
+            return done(position.failure());
+          }
+          int l = limit == null ? DEFAULT_LIMIT : limit;
+          Optional<ObjectNode> start = position.value();
+          if (domain != null) {
+            UUID after = start.map(c -> UUID.fromString(c.get(CURSOR_ID).asText())).orElse(null);
+            return listInDomain(domain, after, from.value(), to.value(), l);
+          }
+          return listAcrossDomains(
+              start.map(Boundary::of).orElse(null), from.value(), to.value(), l);
+        });
+  }
+
+  /**
+   * Checks authorization details and the {@code mcp-memory} feature flag before validating tool
+   * arguments or running preliminary reads.
+   */
+  private Uni<ToolResponse> guarded(
+      McpOAuthScope requiredScope, Supplier<Uni<ToolResponse>> action) {
+    return Uni.createFrom()
+        .deferred(
+            () -> {
+              Optional<ToolResponse> denied = tables.checkAccess(KEYSPACE, requiredScope);
+              return denied.isPresent() ? done(denied.get()) : action.get();
+            });
   }
 
   private Uni<ToolResponse> listInDomain(
@@ -318,20 +383,21 @@ public class MnemoverseAdapter {
   /**
    * One page across all domains, newest first. Each chunk is one sorted read of at most the
    * operations page size, and the database sorts every matching row in memory for each, so a large
-   * {@code limit} costs several full sorts. The cursor does not record {@code since} or {@code
-   * until}: a page read with other values can skip rows that share the boundary time.
+   * {@code limit} costs several full sorts. When {@code until} is earlier than the cursor's time,
+   * no row at the cursor's time can match, so the skip offset starts at 0 instead of dropping rows
+   * at {@code until}.
    */
   private Uni<ToolResponse> listAcrossDomains(
       @Nullable Boundary cursor, Instant since, Instant until, int limit) {
-    Instant upper =
-        cursor == null || (until != null && until.isBefore(cursor.createdAt()))
-            ? until
-            : cursor.createdAt();
+    boolean untilBeforeCursor =
+        cursor != null && until != null && until.isBefore(cursor.createdAt());
+    Instant upper = cursor == null || untilBeforeCursor ? until : cursor.createdAt();
+    Boundary effectiveCursor = untilBeforeCursor ? null : cursor;
     int pageSize = operations.defaultPageSize();
     return Uni.createFrom()
         .deferred(
             () -> {
-              Chunks chunks = new Chunks(cursor, limit);
+              Chunks chunks = new Chunks(effectiveCursor, limit);
               return Multi.createBy()
                   .repeating()
                   .uni(
@@ -353,7 +419,9 @@ public class MnemoverseAdapter {
                       ignored ->
                           chunks.failure != null
                               ? chunks.failure
-                              : listed(chunks.kept, chunks.more ? chunks.boundary.encode() : null));
+                              : listed(
+                                  chunks.kept,
+                                  chunks.more ? encodeBoundary(chunks.boundary) : null));
             });
   }
 
@@ -419,8 +487,12 @@ public class MnemoverseAdapter {
       for (JsonNode row : rows) {
         UUID id = memoryId(row);
         // A row the cursor or this page already covers. Rows written since the last read can
-        // shift the sorted rows, which can bring one back.
+        // shift the sorted rows, which can bring one back; count skipped rows at the boundary
+        // timestamp so next_cursor.tied stays accurate.
         if ((cursor != null && cursor.covers(row)) || keptIds.contains(id)) {
+          if (boundary != null && boundary.createdAt().equals(createdAt(row))) {
+            boundary = new Boundary(boundary.createdAt(), boundary.memoryId(), boundary.tied() + 1);
+          }
           continue;
         }
         if (kept.size() == limit) {
@@ -461,14 +533,6 @@ public class MnemoverseAdapter {
     private boolean covers(JsonNode row) {
       return createdAt.equals(MnemoverseAdapter.createdAt(row))
           && MnemoverseAdapter.memoryId(row).compareTo(memoryId) >= 0;
-    }
-
-    private String encode() {
-      ObjectNode cursor = MAPPER.createObjectNode();
-      cursor.put(CURSOR_TIME, createdAt.toString());
-      cursor.put(CURSOR_ID, memoryId.toString());
-      cursor.put(CURSOR_TIED, tied);
-      return MnemoverseAdapter.encode(cursor);
     }
   }
 
@@ -546,7 +610,7 @@ public class MnemoverseAdapter {
           chain.flatMap(
               ignored ->
                   tables
-                      .read(
+                      .runIfExists(
                           KEYSPACE,
                           TABLE,
                           MnemoverseCommands.supersede(key.getValue(), memoryId, by, now))
@@ -572,11 +636,11 @@ public class MnemoverseAdapter {
   }
 
   /** The first error of a failed response, as its code and message. */
-  private static String describe(ToolResponse failure) {
+  private String describe(ToolResponse failure) {
     JsonNode error =
         failure.structuredContent() == null
-            ? MAPPER.missingNode()
-            : MAPPER.valueToTree(failure.structuredContent()).path("errors").path(0);
+            ? objectMapper.missingNode()
+            : objectMapper.valueToTree(failure.structuredContent()).path("errors").path(0);
     String code = error.path("errorCode").asText("");
     String message = error.path("message").asText("");
     if (code.isEmpty() || message.isEmpty()) {
@@ -616,6 +680,10 @@ public class MnemoverseAdapter {
     item.put("memory_id", text(row, MnemoverseCommands.MEMORY_ID));
     item.put("content", text(row, MnemoverseCommands.CONTENT));
     item.put("domain", text(row, MnemoverseCommands.DOMAIN));
+    List<String> concepts = concepts(row.get(MnemoverseCommands.CONCEPTS));
+    if (!concepts.isEmpty()) {
+      item.put("concepts", concepts);
+    }
     item.put("created_at", text(row, MnemoverseCommands.CREATED_AT));
     return item;
   }
@@ -629,19 +697,40 @@ public class MnemoverseAdapter {
     return item;
   }
 
-  private static String domainCursor(String domain, JsonNode last) {
-    ObjectNode cursor = MAPPER.createObjectNode();
+  private static List<String> concepts(@Nullable JsonNode node) {
+    if (node == null || !node.isArray() || node.isEmpty()) {
+      return List.of();
+    }
+    List<String> out = new ArrayList<>(node.size());
+    for (JsonNode entry : node) {
+      if (entry != null && entry.isTextual()) {
+        out.add(entry.asText());
+      }
+    }
+    return out;
+  }
+
+  private String domainCursor(String domain, JsonNode last) {
+    ObjectNode cursor = objectMapper.createObjectNode();
     cursor.put(CURSOR_DOMAIN, domain);
     cursor.put(CURSOR_ID, memoryId(last).toString());
     return encode(cursor);
   }
 
+  private String encodeBoundary(Boundary boundary) {
+    ObjectNode cursor = objectMapper.createObjectNode();
+    cursor.put(CURSOR_TIME, boundary.createdAt().toString());
+    cursor.put(CURSOR_ID, boundary.memoryId().toString());
+    cursor.put(CURSOR_TIED, boundary.tied());
+    return encode(cursor);
+  }
+
   /** A cursor is the URL-safe base64 of a small JSON object, without padding. */
-  private static String encode(ObjectNode cursor) {
+  private String encode(ObjectNode cursor) {
     try {
       return Base64.getUrlEncoder()
           .withoutPadding()
-          .encodeToString(MAPPER.writeValueAsBytes(cursor));
+          .encodeToString(objectMapper.writeValueAsBytes(cursor));
     } catch (JsonProcessingException e) {
       throw new IllegalStateException("Could not encode a list cursor", e);
     }
@@ -649,10 +738,11 @@ public class MnemoverseAdapter {
 
   /**
    * Decodes a cursor for a listing in {@code domain} (null for every domain). The item is empty
-   * without a cursor. A cursor that does not decode, has another shape, or was made for another
-   * domain, or for every domain instead of one (or the reverse), is invalid.
+   * without a cursor. A cursor that does not decode, has another shape, has an out-of-range {@code
+   * tied} count, or was made for another domain, or for every domain instead of one (or the
+   * reverse), is invalid.
    */
-  private static MemoryOutcome<Optional<ObjectNode>> decodeCursor(
+  private MemoryOutcome<Optional<ObjectNode>> decodeCursor(
       @Nullable String cursor, @Nullable String domain) {
     if (cursor == null) {
       return MemoryOutcome.ok(Optional.empty());
@@ -664,12 +754,16 @@ public class MnemoverseAdapter {
       if (cursor.length() > MAX_CURSOR_LENGTH) {
         return MemoryOutcome.failed(notACursor);
       }
-      node = MAPPER.readTree(Base64.getUrlDecoder().decode(cursor));
+      node = objectMapper.readTree(Base64.getUrlDecoder().decode(cursor));
     } catch (IllegalArgumentException | IOException e) {
       return MemoryOutcome.failed(notACursor);
     }
     if (!(node instanceof ObjectNode object)) {
       return MemoryOutcome.failed(notACursor);
+    }
+    int maxSortCount = operations.maxDocumentSortCount();
+    if (maxSortCount <= 0) {
+      maxSortCount = 10_000;
     }
     Set<String> fields = new HashSet<>();
     object.fieldNames().forEachRemaining(fields::add);
@@ -682,7 +776,8 @@ public class MnemoverseAdapter {
             && isInstant(object.get(CURSOR_TIME))
             && isUuid(object.get(CURSOR_ID))
             && object.get(CURSOR_TIED).isInt()
-            && object.get(CURSOR_TIED).asInt() >= 1;
+            && object.get(CURSOR_TIED).asInt() >= 1
+            && object.get(CURSOR_TIED).asInt() <= maxSortCount;
     if (!inDomain && !acrossDomains) {
       return MemoryOutcome.failed(notACursor);
     }
@@ -716,21 +811,11 @@ public class MnemoverseAdapter {
       return false;
     }
     try {
-      Instant.parse(node.asText());
+      Instant.parse(node.asText()).toEpochMilli();
       return true;
-    } catch (DateTimeParseException e) {
+    } catch (DateTimeParseException | ArithmeticException e) {
       return false;
     }
-  }
-
-  private static Optional<ToolResponse> requireText(String name, String value, int maxLength) {
-    if (value == null || value.isBlank()) {
-      return Optional.of(CompatArgs.invalid("'" + name + "' must not be blank."));
-    }
-    if (value.length() > maxLength) {
-      return Optional.of(tooLong(name, maxLength));
-    }
-    return Optional.empty();
   }
 
   private static Optional<ToolResponse> checkDomain(String domain) {
@@ -738,7 +823,7 @@ public class MnemoverseAdapter {
     if (blank.isPresent() || domain == null || domain.length() <= MAX_DOMAIN_LENGTH) {
       return blank;
     }
-    return Optional.of(tooLong("domain", MAX_DOMAIN_LENGTH));
+    return Optional.of(CompatArgs.tooLong("domain", MAX_DOMAIN_LENGTH));
   }
 
   private static Optional<ToolResponse> checkConcepts(List<String> concepts) {
@@ -749,8 +834,15 @@ public class MnemoverseAdapter {
       return Optional.of(
           CompatArgs.invalid("'concepts' must hold at most " + MAX_CONCEPTS + " concepts."));
     }
-    if (concepts.stream().anyMatch(Objects::isNull)) {
-      return Optional.of(CompatArgs.invalid("'concepts' must not hold a null concept."));
+    for (String concept : concepts) {
+      if (concept == null || concept.isBlank()) {
+        return Optional.of(CompatArgs.invalid("'concepts' must not hold a blank concept."));
+      }
+      if (concept.length() > MAX_CONCEPT_LENGTH) {
+        return Optional.of(
+            CompatArgs.invalid(
+                "'concepts' entries must be at most " + MAX_CONCEPT_LENGTH + " characters."));
+      }
     }
     return Optional.empty();
   }
@@ -763,8 +855,17 @@ public class MnemoverseAdapter {
       return Optional.of(
           CompatArgs.invalid("'supersedes' must hold 1 to " + MAX_SUPERSEDES + " ids."));
     }
-    if (supersedes.stream().anyMatch(id -> id == null || id.isBlank())) {
-      return Optional.of(CompatArgs.invalid("'supersedes' must not hold a blank id."));
+    for (String id : supersedes) {
+      if (id == null || id.isBlank()) {
+        return Optional.of(CompatArgs.invalid("'supersedes' must not hold a blank id."));
+      }
+      if (id.length() > MAX_SUPERSEDE_ID_LENGTH) {
+        return Optional.of(
+            CompatArgs.invalid(
+                "'supersedes' entries must be at most "
+                    + MAX_SUPERSEDE_ID_LENGTH
+                    + " characters."));
+      }
     }
     return Optional.empty();
   }
@@ -786,9 +887,10 @@ public class MnemoverseAdapter {
 
   /**
    * Parses an ISO-8601 date and time; one without an offset or zone is UTC. The database stores
-   * milliseconds, so the time is cut to milliseconds. Null stays null.
+   * milliseconds, so sub-millisecond lower bounds ({@code since}) are rounded up to the next
+   * millisecond and upper bounds ({@code until}) are truncated down. Null stays null.
    */
-  private static MemoryOutcome<Instant> instant(String name, String value) {
+  private static MemoryOutcome<Instant> instant(String name, String value, boolean ceilToMillis) {
     if (value == null) {
       return MemoryOutcome.ok(null);
     }
@@ -810,14 +912,15 @@ public class MnemoverseAdapter {
           parsed instanceof ZonedDateTime zoned
               ? zoned.toInstant()
               : ((LocalDateTime) parsed).toInstant(ZoneOffset.UTC);
-      return MemoryOutcome.ok(instant.truncatedTo(ChronoUnit.MILLIS));
-    } catch (DateTimeParseException e) {
+      Instant millis = instant.truncatedTo(ChronoUnit.MILLIS);
+      if (ceilToMillis && instant.getNano() % 1_000_000 != 0) {
+        millis = millis.plusMillis(1);
+      }
+      millis.toEpochMilli();
+      return MemoryOutcome.ok(millis);
+    } catch (DateTimeParseException | ArithmeticException e) {
       return MemoryOutcome.failed(invalid);
     }
-  }
-
-  private static ToolResponse tooLong(String name, int maxLength) {
-    return CompatArgs.invalid("'" + name + "' must be at most " + maxLength + " characters.");
   }
 
   private static UUID memoryId(JsonNode row) {

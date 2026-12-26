@@ -11,6 +11,7 @@ import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryOutcome;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 public class Mem0FiltersTest {
@@ -64,7 +65,7 @@ public class Mem0FiltersTest {
     assertThat(scopes).hasSize(1);
     assertThat(scopes.get(0).ids())
         .containsExactlyInAnyOrderEntriesOf(
-            Map.of("user_id", "alice", "agent_id", "bot", "run_id", "r1"));
+            Map.of("user_id", Set.of("alice"), "agent_id", Set.of("bot"), "run_id", Set.of("r1")));
   }
 
   @Test
@@ -73,31 +74,67 @@ public class Mem0FiltersTest {
         scopes(parse("{\"AND\":[{\"user_id\":\"alice\"},{\"app_id\":\"app\"}]}"));
     assertThat(scopes).hasSize(1);
     assertThat(scopes.get(0).ids())
-        .containsExactlyInAnyOrderEntriesOf(Map.of("user_id", "alice", "app_id", "app"));
+        .containsExactlyInAnyOrderEntriesOf(
+            Map.of("user_id", Set.of("alice"), "app_id", Set.of("app")));
   }
 
   @Test
   void orMakesOneScopePerBranch() {
     List<Mem0Scope> scopes = scopes(parse("{\"OR\":[{\"user_id\":\"a\"},{\"agent_id\":\"b\"}]}"));
     assertThat(scopes).hasSize(2);
-    assertThat(scopes.get(0).ids()).containsExactlyEntriesOf(Map.of("user_id", "a"));
-    assertThat(scopes.get(1).ids()).containsExactlyEntriesOf(Map.of("agent_id", "b"));
+    assertThat(scopes.get(0).ids()).containsExactlyEntriesOf(Map.of("user_id", Set.of("a")));
+    assertThat(scopes.get(1).ids()).containsExactlyEntriesOf(Map.of("agent_id", Set.of("b")));
   }
 
   @Test
-  void inMakesOneScopePerValue() {
+  void inEmitsDataApiInWithoutCartesianOrExplosion() {
     List<Mem0Scope> scopes = scopes(parse("{\"user_id\":{\"in\":[\"a\",\"b\",\"c\"]}}"));
-    assertThat(scopes).extracting(s -> s.ids().get("user_id")).containsExactly("a", "b", "c");
+    assertThat(scopes).hasSize(1);
+    assertThat(scopes.get(0).ids().get("user_id")).containsExactly("a", "b", "c");
+    assertThat((JsonNode) Mem0Filters.toSingleFilter(scopes))
+        .isEqualTo(json("{\"user_id\":{\"$in\":[\"a\",\"b\",\"c\"]}}"));
   }
 
   @Test
-  void inOnTwoKeysMakesTheProduct() {
+  void inOnTwoKeysKeepsSingleBranchWithinExpressionBudget() {
     List<Mem0Scope> scopes =
         scopes(parse("{\"user_id\":{\"in\":[\"a\",\"b\"]},\"agent_id\":{\"in\":[\"x\",\"y\"]}}"));
-    assertThat(scopes).hasSize(4);
-    assertThat(scopes)
-        .extracting(s -> s.ids().get("user_id") + "/" + s.ids().get("agent_id"))
-        .containsExactlyInAnyOrder("a/x", "a/y", "b/x", "b/y");
+    assertThat(scopes).hasSize(1);
+    assertThat(scopes.get(0).expressionCount()).isEqualTo(2);
+    assertThat((JsonNode) Mem0Filters.toSingleFilter(scopes))
+        .isEqualTo(
+            json("{\"user_id\":{\"$in\":[\"a\",\"b\"]},\"agent_id\":{\"$in\":[\"x\",\"y\"]}}"));
+  }
+
+  @Test
+  void tenValueInWithAllOtherFieldsFitsUnder64FilterProperties() {
+    List<Mem0Scope> scopes =
+        scopes(
+            parse(
+                "{\"user_id\":{\"in\":[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\",\"10\"]},"
+                    + "\"agent_id\":\"a\",\"app_id\":\"p\",\"run_id\":\"r\","
+                    + "\"created_at\":{\"gte\":\"2026-01-01T00:00:00Z\",\"lte\":\"2026-02-01T00:00:00Z\"},"
+                    + "\"updated_at\":{\"gte\":\"2026-01-01T00:00:00Z\",\"lte\":\"2026-02-01T00:00:00Z\"},"
+                    + "\"metadata\":{\"k\":\"v\"}}"));
+    assertThat(scopes).hasSize(1);
+    assertThat(scopes.get(0).expressionCount()).isEqualTo(9);
+  }
+
+  @Test
+  void filterExceedingMaxFilterPropertiesIsNotSupported() {
+    String branch =
+        "{\"user_id\":\"u%d\",\"agent_id\":\"a\",\"app_id\":\"p\",\"run_id\":\"r\","
+            + "\"created_at\":{\"gte\":\"2026-01-01T00:00:00Z\",\"lte\":\"2026-02-01T00:00:00Z\"},"
+            + "\"updated_at\":{\"gte\":\"2026-01-01T00:00:00Z\",\"lte\":\"2026-02-01T00:00:00Z\"},"
+            + "\"metadata\":{\"k\":\"v\"}}";
+    StringBuilder or = new StringBuilder("{\"OR\":[");
+    for (int i = 0; i < 8; i++) {
+      if (i > 0) or.append(",");
+      or.append(branch.formatted(i));
+    }
+    or.append("]}");
+    // 8 branches * 9 expressions = 72 > 64 default limit
+    assertNotSupported(parse(or.toString()), "64");
   }
 
   @Test
@@ -109,9 +146,13 @@ public class Mem0FiltersTest {
                 Map.of("user_id", "alice", "app_id", "app")));
     assertThat(scopes).hasSize(2);
     for (Mem0Scope scope : scopes) {
-      assertThat(scope.ids()).containsEntry("user_id", "alice").containsEntry("app_id", "app");
+      assertThat(scope.ids())
+          .containsEntry("user_id", Set.of("alice"))
+          .containsEntry("app_id", Set.of("app"));
     }
-    assertThat(scopes).extracting(s -> s.ids().get("agent_id")).containsExactly("a1", "a2");
+    assertThat(scopes)
+        .extracting(s -> s.ids().get("agent_id").iterator().next())
+        .containsExactly("a1", "a2");
   }
 
   /** An OR inside filters must not escape the root ids beside it. */
@@ -122,8 +163,11 @@ public class Mem0FiltersTest {
             parse("{\"user_id\":\"alice\",\"OR\":[{\"agent_id\":\"a1\"},{\"agent_id\":\"a2\"}]}"));
 
     assertThat(scopes).hasSize(2);
-    assertThat(scopes).allSatisfy(s -> assertThat(s.ids()).containsEntry("user_id", "alice"));
-    assertThat(scopes).extracting(s -> s.ids().get("agent_id")).containsExactly("a1", "a2");
+    assertThat(scopes)
+        .allSatisfy(s -> assertThat(s.ids()).containsEntry("user_id", Set.of("alice")));
+    assertThat(scopes)
+        .extracting(s -> s.ids().get("agent_id").iterator().next())
+        .containsExactly("a1", "a2");
     JsonNode or = Mem0Filters.toSingleFilter(scopes).get("$or");
     assertThat(or).hasSize(2);
     assertThat((Iterable<JsonNode>) or.get(0).get("$and"))
@@ -136,7 +180,7 @@ public class Mem0FiltersTest {
   void topLevelIdsWithoutFiltersMakeOneScope() {
     List<Mem0Scope> scopes = scopes(Mem0Filters.parse(TOOL, null, Map.of("user_id", "alice")));
     assertThat(scopes).hasSize(1);
-    assertThat(scopes.get(0).ids()).containsExactlyEntriesOf(Map.of("user_id", "alice"));
+    assertThat(scopes.get(0).ids()).containsExactlyEntriesOf(Map.of("user_id", Set.of("alice")));
   }
 
   @Test
@@ -144,7 +188,7 @@ public class Mem0FiltersTest {
     List<Mem0Scope> scopes =
         scopes(parse("{\"OR\":[{\"user_id\":\"alice\"}]}", Map.of("user_id", "alice")));
     assertThat(scopes).hasSize(1);
-    assertThat(scopes.get(0).ids()).containsExactlyEntriesOf(Map.of("user_id", "alice"));
+    assertThat(scopes.get(0).ids()).containsExactlyEntriesOf(Map.of("user_id", Set.of("alice")));
   }
 
   @Test
@@ -162,7 +206,7 @@ public class Mem0FiltersTest {
     List<Mem0Scope> scopes =
         scopes(parse("{\"user_id\":{\"in\":[\"alice\",\"bob\"]}}", Map.of("user_id", "bob")));
     assertThat(scopes).hasSize(1);
-    assertThat(scopes.get(0).ids()).containsEntry("user_id", "bob");
+    assertThat(scopes.get(0).ids()).containsEntry("user_id", Set.of("bob"));
   }
 
   @Test
@@ -175,16 +219,33 @@ public class Mem0FiltersTest {
   }
 
   @Test
-  void appIdAloneIsInvalidForRead() {
-    assertInvalid(parse("{\"app_id\":\"app\"}"), "user_id", "agent_id", "run_id");
-    assertInvalid(
-        Mem0Filters.parse(TOOL, null, Map.of("app_id", "app")), "user_id", "agent_id", "run_id");
-    assertInvalid(parse("{\"OR\":[{\"user_id\":\"a\"},{\"app_id\":\"app\"}]}"), "user_id");
-  }
+  void readBranchWithoutUserAgentOrRunDefaultsToDefaultUser() {
+    List<Mem0Scope> appOnly = scopes(parse("{\"app_id\":\"app\"}"));
+    assertThat(appOnly).hasSize(1);
+    assertThat(appOnly.get(0).ids())
+        .containsExactlyInAnyOrderEntriesOf(
+            Map.of("user_id", Set.of(Mem0Filters.DEFAULT_USER), "app_id", Set.of("app")));
 
-  @Test
-  void rangeWithoutAnyIdIsInvalidForRead() {
-    assertInvalid(parse("{\"created_at\":{\"gte\":\"2026-01-01T00:00:00Z\"}}"), "user_id");
+    List<Mem0Scope> topLevelAppOnly =
+        scopes(Mem0Filters.parse(TOOL, null, Map.of("app_id", "app")));
+    assertThat(topLevelAppOnly).hasSize(1);
+    assertThat(topLevelAppOnly.get(0).ids())
+        .containsExactlyInAnyOrderEntriesOf(
+            Map.of("user_id", Set.of(Mem0Filters.DEFAULT_USER), "app_id", Set.of("app")));
+
+    List<Mem0Scope> orWithAppOnly =
+        scopes(parse("{\"OR\":[{\"user_id\":\"a\"},{\"app_id\":\"app\"}]}"));
+    assertThat(orWithAppOnly).hasSize(2);
+    assertThat(orWithAppOnly.get(0).ids()).containsExactlyEntriesOf(Map.of("user_id", Set.of("a")));
+    assertThat(orWithAppOnly.get(1).ids())
+        .containsExactlyInAnyOrderEntriesOf(
+            Map.of("user_id", Set.of(Mem0Filters.DEFAULT_USER), "app_id", Set.of("app")));
+
+    List<Mem0Scope> rangeOnly =
+        scopes(parse("{\"created_at\":{\"gte\":\"2026-01-01T00:00:00Z\"}}"));
+    assertThat(rangeOnly).hasSize(1);
+    assertThat(rangeOnly.get(0).ids())
+        .containsExactlyEntriesOf(Map.of("user_id", Set.of(Mem0Filters.DEFAULT_USER)));
   }
 
   @Test
@@ -253,16 +314,20 @@ public class Mem0FiltersTest {
   }
 
   @Test
-  void unparsableTimestampIsInvalidNamingTheField() {
+  void unparsableOrOutOfRangeTimestampIsInvalidNamingTheField() {
     assertInvalid(
         parse("{\"user_id\":\"u\",\"created_at\":{\"gte\":\"yesterday\"}}"), "created_at");
+    assertInvalid(
+        parse("{\"user_id\":\"u\",\"created_at\":{\"gte\":\"+999999999-01-01T00:00:00Z\"}}"),
+        "created_at");
     assertInvalid(parse("{\"user_id\":\"u\",\"updated_at\":{\"lt\":12}}"), "updated_at");
     assertInvalid(parse("{\"user_id\":\"u\",\"updated_at\":\"2026-01-01\"}"), "updated_at");
   }
 
   @Test
-  void unknownTimeOperatorIsNotSupported() {
+  void unknownTimeOperatorIsNotSupportedEvenWithNonStringValue() {
     assertNotSupported(parse("{\"user_id\":\"u\",\"created_at\":{\"ne\":\"2026-01-01\"}}"), "ne");
+    assertNotSupported(parse("{\"user_id\":\"u\",\"created_at\":{\"in\":[\"2026-01-01\"]}}"), "in");
   }
 
   @Test
@@ -307,6 +372,7 @@ public class Mem0FiltersTest {
   void metadataOperatorIsNotSupported() {
     assertNotSupported(
         parse("{\"user_id\":\"u\",\"metadata\":{\"k\":{\"contains\":\"x\"}}}"), "contains");
+    assertNotSupported(parse("{\"user_id\":\"u\",\"metadata\":{\"k\":{\"nin\":[\"x\"]}}}"), "nin");
   }
 
   @Test
@@ -326,9 +392,11 @@ public class Mem0FiltersTest {
   }
 
   @Test
-  void andBesideOrIsRejected() {
-    assertNotSupported(
-        parse("{\"AND\":[{\"user_id\":\"a\"}],\"OR\":[{\"agent_id\":\"b\"}]}"), "AND", "OR");
+  void andBesideOrIsRejectedWithoutContradictoryAdvice() {
+    MemoryOutcome<List<Mem0Scope>> outcome =
+        parse("{\"AND\":[{\"user_id\":\"a\"}],\"OR\":[{\"agent_id\":\"b\"}]}");
+    assertNotSupported(outcome, "AND", "OR");
+    assertThat(errorText(outcome)).doesNotContain("nest them as separate branches");
   }
 
   @Test
@@ -378,12 +446,13 @@ public class Mem0FiltersTest {
 
   @Test
   void exactlyTenScopesIsFine() {
-    assertThat(
-            scopes(
-                parse(
-                    "{\"user_id\":{\"in\":[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\","
-                        + "\"10\"]}}")))
-        .hasSize(10);
+    List<Mem0Scope> scopes =
+        scopes(
+            parse(
+                "{\"user_id\":{\"in\":[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\","
+                    + "\"10\"]}}"));
+    assertThat(scopes).hasSize(1);
+    assertThat(scopes.get(0).ids().get("user_id")).hasSize(10);
   }
 
   @Test
@@ -396,7 +465,8 @@ public class Mem0FiltersTest {
             Mem0Filters.parse(TOOL, null, null))) {
       List<Mem0Scope> scopes = scopes(outcome);
       assertThat(scopes).hasSize(1);
-      assertThat(scopes.get(0).ids()).containsExactlyEntriesOf(Map.of("user_id", "mem0-mcp"));
+      assertThat(scopes.get(0).ids())
+          .containsExactlyEntriesOf(Map.of("user_id", Set.of("mem0-mcp")));
     }
   }
 

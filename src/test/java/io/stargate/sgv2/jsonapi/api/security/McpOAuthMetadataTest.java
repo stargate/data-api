@@ -325,6 +325,7 @@ class McpOAuthMetadataTest {
     assertThat(metadata.acceptsAudience(request, Set.of(otherAudience))).isFalse();
     assertThat(metadata.acceptsAudience(request, Set.of(resource, otherAudience))).isTrue();
     assertThat(metadata.acceptsAudience(request, null)).isFalse();
+    assertThat(metadata.acceptsAudience(request("/v1/collections"), Set.of(resource))).isFalse();
   }
 
   @ParameterizedTest
@@ -751,9 +752,38 @@ class McpOAuthMetadataTest {
     assertThat(metadata.acceptsAudience(request(ENDPOINT), Set.of(MEM0_RESOURCE))).isFalse();
     assertThat(metadata.acceptsAudience(request(MEM0), Set.of(MEMORY_RESOURCE))).isFalse();
     assertThat(metadata.acceptsAudience(request(MEM0), Set.of(PUBLIC_BASE + ENDPOINT))).isFalse();
+    assertThat(metadata.acceptsAudience(request(SUPERMEMORY), Set.of(PUBLIC_BASE + ENDPOINT)))
+        .as("unlisted framework path must not fall back to default endpoint audience")
+        .isFalse();
     assertThat(metadata.acceptsAudience(request(MEM0), Set.of(MEM0_RESOURCE))).isTrue();
     assertThat(metadata.acceptsAudience(request(MEM0 + "/sse"), Set.of(MEM0_RESOURCE))).isTrue();
     assertThat(metadata.acceptsAudience(request(MEMORY), Set.of(MEMORY_RESOURCE))).isTrue();
+  }
+
+  @Test
+  void hostSuffixWorksForListedFrameworkEndpoints() {
+    var config = mock(McpAuthConfig.class);
+    when(config.publicBaseUrl()).thenReturn(Optional.empty());
+    when(config.publicHostSuffix()).thenReturn(Optional.of(".apps.example.com"));
+    when(config.publicPathPrefix()).thenReturn(Optional.empty());
+    when(config.serverUrl()).thenReturn(Optional.of(URI.create("https://auth.example.com")));
+    when(config.scopesSupported()).thenReturn(Optional.empty());
+
+    var metadata = metadata(config, ENDPOINT, mem0Listed(), METADATA, true, true, true);
+    var context = request(MEM0);
+    var httpRequest = mock(io.vertx.core.http.HttpServerRequest.class);
+    when(context.request()).thenReturn(httpRequest);
+    when(httpRequest.authority())
+        .thenReturn(io.vertx.core.net.HostAndPort.authority("db1.apps.example.com", 443));
+
+    String expectedResource = "https://db1.apps.example.com" + MEM0;
+    assertThat(metadata.documentFor(context, MEM0).orElseThrow().resource())
+        .isEqualTo(URI.create(expectedResource));
+    assertThat(metadata.challenge(context))
+        .contains("Bearer resource_metadata=\"https://db1.apps.example.com" + MEM0_METADATA + "\"");
+    assertThat(metadata.acceptsAudience(context, Set.of(expectedResource))).isTrue();
+    assertThat(metadata.acceptsAudience(context, Set.of("https://db2.apps.example.com" + MEM0)))
+        .isFalse();
   }
 
   @ParameterizedTest
@@ -762,14 +792,9 @@ class McpOAuthMetadataTest {
     "/, " + SUPERMEMORY + ", quarkus.mcp.server.mem0.http.root-path, below the HTTP root",
     "/v1/mcp, "
         + SUPERMEMORY
-        + ", quarkus.mcp.server.mem0.http.root-path, quarkus.mcp.server.http.root-path",
-    "/v1/mcp/memory, "
-        + SUPERMEMORY
-        + ", quarkus.mcp.server.mem0.http.root-path, quarkus.mcp.server.memory.http.root-path",
-    "/v1/mcp/common/shared, /v1/mcp/common/shared,"
-        + " quarkus.mcp.server.supermemory.http.root-path, quarkus.mcp.server.mem0.http.root-path"
+        + ", quarkus.mcp.server.mem0.http.root-path, quarkus.mcp.server.http.root-path"
   })
-  void oauthRejectsAFrameworkEndpointAtTheHttpRootOrAnotherEndpoint(
+  void oauthRejectsAFrameworkEndpointAtTheHttpRootOrDefaultEndpoint(
       String mem0, String supermemory, String rejected, String expected) {
     var endpoints =
         new McpMemoryEndpoints(

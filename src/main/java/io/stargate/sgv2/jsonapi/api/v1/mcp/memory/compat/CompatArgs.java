@@ -3,7 +3,7 @@ package io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat;
 import io.quarkiverse.mcp.server.ToolResponse;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryOutcome;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryResults;
-import io.stargate.sgv2.jsonapi.exception.DocumentException;
+import io.stargate.sgv2.jsonapi.exception.RequestException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -15,13 +15,13 @@ public final class CompatArgs {
 
   public static ToolResponse notSupported(String tool, String argument, String detail) {
     return MemoryResults.error(
-        DocumentException.Code.MCP_MEMORY_ARGUMENT_NOT_SUPPORTED.get(
+        RequestException.Code.MCP_MEMORY_ARGUMENT_NOT_SUPPORTED.get(
             "tool", tool, "argument", argument, "detail", detail));
   }
 
   public static ToolResponse invalid(String detail) {
     return MemoryResults.error(
-        DocumentException.Code.MCP_MEMORY_INVALID_ARGUMENT.get("detail", detail));
+        RequestException.Code.MCP_MEMORY_INVALID_ARGUMENT.get("detail", detail));
   }
 
   /**
@@ -32,6 +32,21 @@ public final class CompatArgs {
       return Optional.of(invalid("'" + name + "' must not be blank."));
     }
     return Optional.empty();
+  }
+
+  /** Rejects a null, blank, or overly long text argument. */
+  public static Optional<ToolResponse> requireText(String name, String value, int maxLength) {
+    if (value == null || value.isBlank()) {
+      return Optional.of(invalid("'" + name + "' must not be blank."));
+    }
+    if (value.length() > maxLength) {
+      return Optional.of(tooLong(name, maxLength));
+    }
+    return Optional.empty();
+  }
+
+  public static ToolResponse tooLong(String name, int maxLength) {
+    return invalid("'" + name + "' must be at most " + maxLength + " characters.");
   }
 
   /**

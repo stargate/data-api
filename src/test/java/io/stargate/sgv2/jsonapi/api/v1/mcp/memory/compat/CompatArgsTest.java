@@ -23,7 +23,8 @@ public class CompatArgsTest {
         .contains("MCP_MEMORY_ARGUMENT_NOT_SUPPORTED")
         .contains("search")
         .contains("rerank")
-        .contains("not available");
+        .contains("not available")
+        .contains("Omit 'rerank'");
   }
 
   @Test

@@ -9,7 +9,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -21,7 +20,9 @@ import io.quarkiverse.mcp.server.ToolResponse;
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.subscription.UniEmitter;
 import io.stargate.sgv2.jsonapi.api.model.command.CommandResult;
+import io.stargate.sgv2.jsonapi.api.model.command.CommandStatus;
 import io.stargate.sgv2.jsonapi.api.model.command.ResponseData;
+import io.stargate.sgv2.jsonapi.api.v1.mcp.McpOAuthScope;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryOutcome;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryResults;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryTableRunner;
@@ -29,11 +30,13 @@ import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryTableSpec;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.mem0.Mem0Adapter.Ids;
 import io.stargate.sgv2.jsonapi.config.OperationsConfig;
 import io.stargate.sgv2.jsonapi.exception.SchemaException;
+import io.stargate.sgv2.jsonapi.exception.ServerException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -56,9 +59,18 @@ class Mem0AdapterTest {
   @BeforeEach
   void setUp() {
     tables = mock(MemoryTableRunner.class);
+    when(tables.checkAccess(eq(KS), any())).thenReturn(Optional.empty());
     OperationsConfig operations = mock(OperationsConfig.class);
     when(operations.defaultPageSize()).thenReturn(PAGE_SIZE);
+    when(operations.maxFilterObjectProperties()).thenReturn(64);
     adapter = new Mem0Adapter(tables, operations);
+  }
+
+  private void verifyNoDatabaseCalls() {
+    verify(tables, never()).write(any(), any(), any());
+    verify(tables, never()).read(any(), any(), any());
+    verify(tables, never()).runIfExists(any(), any(), any());
+    verify(tables, never()).search(any(), any(), any());
   }
 
   // ---- helpers ----
@@ -155,6 +167,13 @@ class Mem0AdapterTest {
         new ResponseData.MultiResponseData(new ArrayList<>(docs), nextPageState), null, null);
   }
 
+  private static CommandResult sortedRowsResult(int sortedRowCount, List<? extends JsonNode> docs) {
+    return new CommandResult(
+        new ResponseData.MultiResponseData(new ArrayList<>(docs), null),
+        Map.of(CommandStatus.SORTED_ROW_COUNT, sortedRowCount),
+        null);
+  }
+
   private static CommandResult single(JsonNode doc) {
     return new CommandResult(new ResponseData.SingleResponseData(doc), null, null);
   }
@@ -173,7 +192,7 @@ class Mem0AdapterTest {
 
   private static ToolResponse notConfigured() {
     return MemoryResults.error(
-        SchemaException.Code.MCP_MEMORY_NOT_CONFIGURED.get("table", "memories"));
+        ServerException.Code.MCP_MEMORY_NOT_CONFIGURED.get("table", "memories"));
   }
 
   private void writesSucceed() {
@@ -190,6 +209,12 @@ class Mem0AdapterTest {
   private List<ObjectNode> capturedReads(int times) {
     ArgumentCaptor<ObjectNode> commands = ArgumentCaptor.forClass(ObjectNode.class);
     verify(tables, times(times)).read(eq(KS), same(SPEC), commands.capture());
+    return commands.getAllValues();
+  }
+
+  private List<ObjectNode> capturedMutations(int times) {
+    ArgumentCaptor<ObjectNode> commands = ArgumentCaptor.forClass(ObjectNode.class);
+    verify(tables, times(times)).runIfExists(eq(KS), same(SPEC), commands.capture());
     return commands.getAllValues();
   }
 
@@ -240,7 +265,7 @@ class Mem0AdapterTest {
               int limit = command.at("/find/options/limit").asInt();
               int from = Math.min(skip, all.size());
               int to = Math.min(from + Math.min(limit, PAGE_SIZE), all.size());
-              return found(rows(null, all.subList(from, to)));
+              return found(sortedRowsResult(all.size(), all.subList(from, to)));
             });
   }
 
@@ -368,7 +393,7 @@ class Mem0AdapterTest {
     assertInvalid(
         await(adapter.add(null, List.of(), user("a"), null, null, null)), "text", "messages");
     assertInvalid(await(adapter.add("  ", null, user("a"), null, null, null)), "text");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
   }
 
   @Test
@@ -377,7 +402,29 @@ class Mem0AdapterTest {
         await(adapter.add(null, List.of(message("system", "x")), user("a"), null, null, null)),
         "messages",
         "system");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
+  }
+
+  @Test
+  void addSkipsContentLengthCapForDiscardedSystemMessages() {
+    writesSucceed();
+    String longSystemPrompt = "s".repeat(15_000);
+
+    JsonNode result =
+        payload(
+            await(
+                adapter.add(
+                    null,
+                    List.of(message("system", longSystemPrompt), message("user", "kept")),
+                    user("a"),
+                    null,
+                    null,
+                    null)));
+
+    assertThat(result.get("results")).hasSize(1);
+    assertThat(writtenDocuments(1))
+        .extracting(d -> d.get("memory").asText())
+        .containsExactly("kept");
   }
 
   @Test
@@ -399,7 +446,7 @@ class Mem0AdapterTest {
                   "fine", List.of(message("user", "ok"), entry), user("a"), null, null, null)),
           "messages[1]");
     }
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
   }
 
   @Test
@@ -443,7 +490,7 @@ class Mem0AdapterTest {
         await(adapter.list(null, user("a"), null, null, null, true)),
         "get_memories",
         "enable_graph");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
 
     writesSucceed();
     payload(await(adapter.add("x", null, user("a"), null, null, false)));
@@ -459,7 +506,7 @@ class Mem0AdapterTest {
     assertInvalid(await(adapter.list(null, blankRun, null, null, null, null)), "run_id");
     assertInvalid(await(adapter.deleteAll(blankUser)), "user_id");
     assertInvalid(await(adapter.deleteAll(new Ids(null, "\t", null, null))), "agent_id");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
   }
 
   @Test
@@ -467,7 +514,7 @@ class Mem0AdapterTest {
     assertInvalid(await(adapter.add("x", null, user("a"), json("[1]"), null, null)), "metadata");
     assertInvalid(await(adapter.add("x", null, user("a"), json("\"x\""), null, null)), "metadata");
     assertInvalid(await(adapter.update(uuid(1), null, null, json("3"))), "metadata");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
   }
 
   @Test
@@ -630,7 +677,7 @@ class Mem0AdapterTest {
   void topKAndLimitConflict() {
     assertInvalid(
         await(adapter.search("tea", null, user("a"), 3, 4, null, null)), "top_k", "limit");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
   }
 
   @Test
@@ -641,7 +688,7 @@ class Mem0AdapterTest {
         "threshold");
     assertNotSupported(
         await(adapter.search("tea", null, user("a"), null, null, 1.0, null)), "threshold");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
 
     // 0.1 is Mem0's default and 0 turns the cutoff off, which is what this endpoint does.
     searchReturns(List.of());
@@ -650,10 +697,14 @@ class Mem0AdapterTest {
   }
 
   @Test
-  void blankQueryIsInvalid() {
+  void blankOrOversizedQueryIsInvalid() {
     assertInvalid(await(adapter.search(null, null, user("a"), null, null, null, null)), "query");
     assertInvalid(await(adapter.search(" \n", null, user("a"), null, null, null, null)), "query");
-    verifyNoInteractions(tables);
+    assertInvalid(
+        await(adapter.search("q".repeat(10_001), null, user("a"), null, null, null, null)),
+        "query",
+        "10000");
+    verifyNoDatabaseCalls();
   }
 
   @Test
@@ -740,11 +791,8 @@ class Mem0AdapterTest {
 
     assertThat(capturedSearch()).isEqualTo(Mem0Commands.search(expected, "tea", 10, null));
     assertThat(listed.get("count").asInt()).isEqualTo(3);
-    // One row read and one id read, each with the whole $or.
-    assertThat(capturedReads(2))
-        .containsExactlyInAnyOrder(
-            Mem0Commands.list(expected, 0, 10),
-            Mem0Commands.listIds(expected, Mem0Commands.ID_CAP, null));
+    // One sorted read carrying SORTED_ROW_COUNT; no separate id-count scan is needed.
+    assertThat(capturedReads(1)).containsExactly(Mem0Commands.list(expected, 0, 10));
   }
 
   @Test
@@ -770,12 +818,9 @@ class Mem0AdapterTest {
         "search_memories",
         "ne");
     assertInvalid(
-        await(adapter.list(json("{\"app_id\":\"a\"}"), Ids.NONE, null, null, null, null)),
-        "app_id");
-    assertInvalid(
         await(adapter.list(json("{\"user_id\":\"bob\"}"), user("alice"), null, null, null, null)),
         "user_id");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
   }
 
   // ---- get_memories ----
@@ -814,13 +859,11 @@ class Mem0AdapterTest {
     assertThat(past.get("next").isNull()).isTrue();
     assertThat(past.get("previous").asInt()).isEqualTo(3);
 
-    // Page 2: one sorted read with skip 10; the count reads ids only, page by page.
+    // One sorted read per page; count comes from SORTED_ROW_COUNT with zero id-count scans.
     ObjectNode filter = filterFor("get_memories", null, user("alice"));
-    assertThat(capturedReads(4 + 4 * 2))
-        .contains(
-            Mem0Commands.list(filter, 10, 10),
-            Mem0Commands.listIds(filter, Mem0Commands.ID_CAP, null),
-            Mem0Commands.listIds(filter, Mem0Commands.ID_CAP, "20"));
+    List<ObjectNode> reads = capturedReads(4);
+    assertThat(reads).noneMatch(Mem0AdapterTest::isIdList);
+    assertThat(reads).contains(Mem0Commands.list(filter, 10, 10));
   }
 
   @Test
@@ -832,8 +875,8 @@ class Mem0AdapterTest {
     assertThat(ids(result.get("results"))).containsExactly(uuid(11), uuid(12), uuid(13));
     assertThat(result.get("count").asInt()).isEqualTo(25);
     assertThat(result.get("next").asInt()).isEqualTo(3);
-    assertThat(capturedReads(3))
-        .contains(Mem0Commands.list(filterFor("get_memories", null, user("alice")), 10, 3));
+    assertThat(capturedReads(1))
+        .containsExactly(Mem0Commands.list(filterFor("get_memories", null, user("alice")), 10, 3));
   }
 
   @Test
@@ -845,8 +888,7 @@ class Mem0AdapterTest {
     assertThat(ids(result.get("results")))
         .containsExactlyElementsOf(IntStream.rangeClosed(101, 200).mapToObj(i -> uuid(i)).toList());
     ObjectNode filter = filterFor("get_memories", null, user("alice"));
-    assertThat(capturedReads(2 + 13))
-        .filteredOn(c -> !isIdList(c))
+    assertThat(capturedReads(2))
         .containsExactly(Mem0Commands.list(filter, 100, 50), Mem0Commands.list(filter, 150, 50));
   }
 
@@ -860,9 +902,27 @@ class Mem0AdapterTest {
     assertThat(result.get("count").asInt()).isEqualTo(70);
     assertThat(result.get("next").isNull()).isTrue();
     ObjectNode filter = filterFor("get_memories", null, user("alice"));
-    assertThat(capturedReads(2 + 4))
-        .filteredOn(c -> !isIdList(c))
+    assertThat(capturedReads(2))
         .containsExactly(Mem0Commands.list(filter, 0, 50), Mem0Commands.list(filter, 50, 50));
+  }
+
+  @Test
+  void getMemoriesDeduplicatesOverlappingRowsAcrossChunks() {
+    List<ObjectNode> chunk1 = rowsFor("alice", 50);
+    List<ObjectNode> chunk2 = new ArrayList<>();
+    chunk2.add(row(50, "alice")); // duplicate shifted by concurrent write
+    chunk2.add(row(51, "alice"));
+    chunk2.add(row(52, "alice"));
+    when(tables.read(eq(KS), same(SPEC), any()))
+        .thenReturn(found(sortedRowsResult(52, chunk1)))
+        .thenReturn(found(sortedRowsResult(52, chunk2)));
+
+    JsonNode result = payload(await(adapter.list(null, user("alice"), 1, 100, null, null)));
+
+    assertThat(ids(result.get("results")))
+        .hasSize(52)
+        .doesNotHaveDuplicates()
+        .endsWith(uuid(50), uuid(51), uuid(52));
   }
 
   /** Id pages of 5,000 with a next page every time, so a count always reaches the cap. */
@@ -895,16 +955,7 @@ class Mem0AdapterTest {
   @Test
   void getMemoriesLastPageBeforeTheCap() {
     when(tables.read(eq(KS), same(SPEC), any()))
-        .thenAnswer(
-            invocation -> {
-              ObjectNode command = invocation.getArgument(2);
-              if (!isIdList(command)) {
-                return found(rows(null, rowsFor("alice", 10)));
-              }
-              String state = pageState(command);
-              int page = state == null ? 0 : Integer.parseInt(state.substring(5));
-              return found(idPageOf5000(page));
-            });
+        .thenReturn(found(sortedRowsResult(10_000, rowsFor("alice", 10))));
 
     // Page 334 of 30 starts at row 9,990; the cap leaves it 10 rows.
     JsonNode result = payload(await(adapter.list(null, user("alice"), 334, 30, null, null)));
@@ -912,8 +963,7 @@ class Mem0AdapterTest {
     assertThat(result.get("results")).hasSize(10);
     assertThat(result.get("count").asInt()).isEqualTo(10_000);
     assertThat(result.get("next").isNull()).isTrue();
-    assertThat(capturedReads(3))
-        .filteredOn(c -> !isIdList(c))
+    assertThat(capturedReads(1))
         .containsExactly(
             Mem0Commands.list(filterFor("get_memories", null, user("alice")), 9_990, 10));
   }
@@ -922,13 +972,10 @@ class Mem0AdapterTest {
   void getMemoriesReturnsRowOrCountFailureUnchanged() {
     ToolResponse failure = notConfigured();
     when(tables.read(eq(KS), same(SPEC), any()))
-        .thenAnswer(
-            invocation ->
-                isIdList(invocation.getArgument(2))
-                    ? found(rows(null, List.of(idRow(1))))
-                    : Uni.createFrom().item(MemoryOutcome.failed(failure)));
+        .thenReturn(Uni.createFrom().item(MemoryOutcome.failed(failure)));
     assertThat(await(adapter.list(null, user("a"), null, null, null, null))).isSameAs(failure);
 
+    // Fallback id-count failure when SORTED_ROW_COUNT is absent
     when(tables.read(eq(KS), same(SPEC), any()))
         .thenAnswer(
             invocation ->
@@ -945,7 +992,7 @@ class Mem0AdapterTest {
     assertInvalid(await(adapter.list(null, user("a"), null, 101, null, null)), "page_size", "100");
     assertInvalid(await(adapter.list(null, user("a"), null, null, 0, null)), "top_k");
     assertInvalid(await(adapter.list(null, user("a"), null, null, 101, null)), "top_k");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
   }
 
   // ---- get_memory, update_memory, delete_memory ----
@@ -957,14 +1004,16 @@ class Mem0AdapterTest {
       assertInvalid(await(adapter.update(bad, "x", null, null)), "memory_id");
       assertInvalid(await(adapter.delete(bad)), "memory_id");
     }
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
   }
 
   @Test
-  void getMemoryUnknownIsNotFound() {
+  void getMemoryUnknownIsNotFoundWithoutLeakingKeyspace() {
     when(tables.read(eq(KS), same(SPEC), any())).thenReturn(found(single(null)));
 
-    assertError(await(adapter.get(uuid(1))), "MCP_MEMORY_NOT_FOUND", uuid(1));
+    ToolResponse response = await(adapter.get(uuid(1)));
+    assertError(response, "MCP_MEMORY_NOT_FOUND", uuid(1), "in this memory store");
+    assertThat(tree(response).at("/errors/0/message").asText()).doesNotContain(KS);
     assertThat(capturedReads(1)).containsExactly(Mem0Commands.findById(UUID.fromString(uuid(1))));
   }
 
@@ -983,12 +1032,8 @@ class Mem0AdapterTest {
   }
 
   private void rowExists(ObjectNode stored) {
-    when(tables.read(eq(KS), same(SPEC), any()))
-        .thenAnswer(
-            invocation ->
-                ((ObjectNode) invocation.getArgument(2)).has("findOne")
-                    ? found(single(stored))
-                    : found(ok()));
+    when(tables.read(eq(KS), same(SPEC), any())).thenReturn(found(single(stored)));
+    when(tables.runIfExists(eq(KS), same(SPEC), any())).thenReturn(found(ok()));
   }
 
   @Test
@@ -1016,14 +1061,16 @@ class Mem0AdapterTest {
       assertThat(item.get("updated_at").asText()).isNotEqualTo(CREATED);
     }
 
-    List<ObjectNode> reads = capturedReads(6);
-    assertThat(reads.get(0)).isEqualTo(Mem0Commands.findById(UUID.fromString(uuid(1))));
-    JsonNode set = reads.get(1).at("/updateOne/update/$set");
+    assertThat(capturedReads(3))
+        .allMatch(c -> c.equals(Mem0Commands.findById(UUID.fromString(uuid(1)))));
+    List<ObjectNode> mutations = capturedMutations(3);
+    JsonNode set = mutations.get(0).at("/updateOne/update/$set");
     assertThat(fieldNames(set)).containsExactly("memory", "memory_vector", "updated_at");
     assertThat(set.get("memory").asText()).isEqualTo("new text");
     assertThat(set.get("memory_vector").asText()).isEqualTo("new text");
     assertThat(set.get("updated_at").asText()).isEqualTo(byText.get("updated_at").asText());
-    assertThat(reads.get(3).at("/updateOne/update/$set/memory").asText()).isEqualTo("newer text");
+    assertThat(mutations.get(1).at("/updateOne/update/$set/memory").asText())
+        .isEqualTo("newer text");
   }
 
   @Test
@@ -1038,17 +1085,38 @@ class Mem0AdapterTest {
     assertThat(replaced.get("memory").asText()).isEqualTo("memory 1");
     assertThat(replaced.get("metadata")).isEqualTo(json("{\"n\":2}"));
     assertThat(cleared.get("metadata")).isEqualTo(json("{}"));
-    List<ObjectNode> reads = capturedReads(4);
-    JsonNode update = reads.get(1).at("/updateOne/update");
+    List<ObjectNode> mutations = capturedMutations(2);
+    JsonNode update = mutations.get(0).at("/updateOne/update");
     assertThat(fieldNames(update.get("$set"))).containsExactly("metadata", "updated_at");
     assertThat(update.at("/$set/metadata")).isEqualTo(json("{\"n\":\"2\"}"));
-    assertThat(reads.get(3).at("/updateOne/update/$unset")).isEqualTo(json("{\"metadata\":\"\"}"));
+    assertThat(mutations.get(1).at("/updateOne/update/$unset"))
+        .isEqualTo(json("{\"metadata\":\"\"}"));
+  }
+
+  @Test
+  void updateEnforcesTextAndDataLengthCap() {
+    String tooLong = "x".repeat(10_001);
+    assertInvalid(await(adapter.update(uuid(1), tooLong, null, null)), "'text'", "10000");
+    assertInvalid(await(adapter.update(uuid(1), null, tooLong, null)), "'data'", "10000");
+    verifyNoDatabaseCalls();
+
+    rowExists(row(1, "alice"));
+    payload(await(adapter.update(uuid(1), "x".repeat(10_000), null, null)));
+  }
+
+  @Test
+  void updateAndDeleteReturnNotFoundIfTableDropsAfterLookup() {
+    when(tables.read(eq(KS), same(SPEC), any())).thenReturn(found(single(row(1, "alice"))));
+    when(tables.runIfExists(eq(KS), same(SPEC), any())).thenReturn(missing());
+
+    assertError(await(adapter.update(uuid(1), "new", null, null)), "MCP_MEMORY_NOT_FOUND", uuid(1));
+    assertError(await(adapter.delete(uuid(1))), "MCP_MEMORY_NOT_FOUND", uuid(1));
   }
 
   @Test
   void textAndDataConflict() {
     assertInvalid(await(adapter.update(uuid(1), "a", "b", null)), "text", "data");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
   }
 
   @Test
@@ -1057,7 +1125,7 @@ class Mem0AdapterTest {
     assertInvalid(await(adapter.update(uuid(1), null, null, json("null"))), "text", "metadata");
     assertInvalid(await(adapter.update(uuid(1), " ", null, null)), "text");
     assertInvalid(await(adapter.update(uuid(1), null, "", null)), "data");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
   }
 
   @Test
@@ -1067,6 +1135,7 @@ class Mem0AdapterTest {
     assertError(await(adapter.update(uuid(1), "x", null, null)), "MCP_MEMORY_NOT_FOUND", uuid(1));
     // An updateOne on a missing key would insert a row, so it is never sent.
     assertThat(capturedReads(1)).allMatch(c -> c.has("findOne"));
+    verify(tables, never()).runIfExists(any(), any(), any());
   }
 
   @Test
@@ -1076,10 +1145,8 @@ class Mem0AdapterTest {
     JsonNode result = payload(await(adapter.delete(uuid(1))));
 
     assertThat(result).isEqualTo(json("{\"message\":\"Memory deleted successfully!\"}"));
-    assertThat(capturedReads(2))
-        .containsExactly(
-            Mem0Commands.findById(UUID.fromString(uuid(1))),
-            Mem0Commands.delete(UUID.fromString(uuid(1))));
+    assertThat(capturedReads(1)).containsExactly(Mem0Commands.findById(UUID.fromString(uuid(1))));
+    assertThat(capturedMutations(1)).containsExactly(Mem0Commands.delete(UUID.fromString(uuid(1))));
   }
 
   @Test
@@ -1088,6 +1155,7 @@ class Mem0AdapterTest {
 
     assertError(await(adapter.delete(uuid(1))), "MCP_MEMORY_NOT_FOUND", uuid(1));
     assertThat(capturedReads(1)).allMatch(c -> c.has("findOne"));
+    verify(tables, never()).runIfExists(any(), any(), any());
   }
 
   // ---- delete_all_memories ----
@@ -1096,22 +1164,18 @@ class Mem0AdapterTest {
   void deleteAllWithoutIdsIsInvalid() {
     assertInvalid(await(adapter.deleteAll(Ids.NONE)), "user_id", "agent_id", "app_id", "run_id");
     assertInvalid(await(adapter.deleteAll(null)), "user_id");
-    verifyNoInteractions(tables);
+    verifyNoDatabaseCalls();
   }
 
   @Test
   void deleteAllDeletesEveryMatchingId() {
     when(tables.read(eq(KS), same(SPEC), any()))
         .thenAnswer(
-            invocation -> {
-              ObjectNode command = invocation.getArgument(2);
-              if (!isIdList(command)) {
-                return found(ok());
-              }
-              return pageState(command) == null
-                  ? found(rows("p2", List.of(idRow(1), idRow(2))))
-                  : found(rows(null, List.of(idRow(3))));
-            });
+            invocation ->
+                pageState(invocation.getArgument(2)) == null
+                    ? found(rows("p2", List.of(idRow(1), idRow(2))))
+                    : found(rows(null, List.of(idRow(3)))));
+    when(tables.runIfExists(eq(KS), same(SPEC), any())).thenReturn(found(ok()));
 
     JsonNode result = payload(await(adapter.deleteAll(new Ids("alice", null, "app1", "r1"))));
 
@@ -1121,10 +1185,12 @@ class Mem0AdapterTest {
     ObjectNode filter =
         (ObjectNode) json("{\"user_id\":\"alice\",\"app_id\":\"app1\",\"run_id\":\"r1\"}");
     // It lists ids only, never whole rows, and deletes each by its key.
-    assertThat(capturedReads(5))
+    assertThat(capturedReads(2))
         .containsExactly(
             Mem0Commands.listIds(filter, Mem0Commands.ID_CAP + 1, null),
-            Mem0Commands.listIds(filter, Mem0Commands.ID_CAP + 1, "p2"),
+            Mem0Commands.listIds(filter, Mem0Commands.ID_CAP + 1, "p2"));
+    assertThat(capturedMutations(3))
+        .containsExactly(
             Mem0Commands.delete(UUID.fromString(uuid(1))),
             Mem0Commands.delete(UUID.fromString(uuid(2))),
             Mem0Commands.delete(UUID.fromString(uuid(3))));
@@ -1148,25 +1214,20 @@ class Mem0AdapterTest {
     when(tables.read(eq(KS), same(SPEC), any()))
         .thenAnswer(
             invocation -> {
-              ObjectNode command = invocation.getArgument(2);
-              if (!isIdList(command)) {
-                return found(ok());
-              }
-              String state = pageState(command);
+              String state = pageState(invocation.getArgument(2));
               int page = state == null ? 0 : Integer.parseInt(state.substring(5));
               return found(idPageOf5000(page));
             });
+    when(tables.runIfExists(eq(KS), same(SPEC), any())).thenReturn(found(ok()));
 
     ToolResponse response = await(adapter.deleteAll(user("alice")));
 
     assertError(response, "MCP_MEMORY_DELETE_LIMIT_REACHED", "10000");
     assertThat(tree(response).get("deleted").asInt()).isEqualTo(10_000);
-    List<ObjectNode> reads = capturedReads(3 + 10_000);
     // Three pages of ids: the third shows that more remain. Then the first 10,000 are deleted.
-    assertThat(reads).filteredOn(Mem0AdapterTest::isIdList).hasSize(3);
+    assertThat(capturedReads(3)).allMatch(Mem0AdapterTest::isIdList);
     List<String> deleted =
-        reads.stream()
-            .filter(c -> c.has("deleteOne"))
+        capturedMutations(10_000).stream()
             .map(c -> c.at("/deleteOne/filter/memory_id").asText())
             .toList();
     assertThat(deleted)
@@ -1174,47 +1235,62 @@ class Mem0AdapterTest {
   }
 
   @Test
+  void deleteAllTableDropDuringCapDeleteDoesNotReportLimitReached() {
+    when(tables.read(eq(KS), same(SPEC), any()))
+        .thenAnswer(
+            invocation -> {
+              String state = pageState(invocation.getArgument(2));
+              int page = state == null ? 0 : Integer.parseInt(state.substring(5));
+              return found(idPageOf5000(page));
+            });
+    when(tables.runIfExists(eq(KS), same(SPEC), any())).thenReturn(missing());
+
+    JsonNode result = payload(await(adapter.deleteAll(user("alice"))));
+
+    assertThat(result.get("deleted").asInt()).isZero();
+  }
+
+  @Test
   void deleteAllExactly10000IsNotAnError() {
     when(tables.read(eq(KS), same(SPEC), any()))
         .thenAnswer(
             invocation -> {
-              ObjectNode command = invocation.getArgument(2);
-              if (!isIdList(command)) {
-                return found(ok());
-              }
-              String state = pageState(command);
+              String state = pageState(invocation.getArgument(2));
               int page = state == null ? 0 : Integer.parseInt(state.substring(5));
               CommandResult ids = idPageOf5000(page);
               return page == 0 ? found(ids) : found(rows(null, ids.data().getResponseDocuments()));
             });
+    when(tables.runIfExists(eq(KS), same(SPEC), any())).thenReturn(found(ok()));
 
     JsonNode result = payload(await(adapter.deleteAll(user("alice"))));
 
     assertThat(result.get("deleted").asInt()).isEqualTo(10_000);
-    capturedReads(2 + 10_000);
+    capturedReads(2);
+    capturedMutations(10_000);
   }
 
   @Test
   void deleteAllReportsDeletedCountWhenADeleteFails() {
     ToolResponse failure = notConfigured();
     when(tables.read(eq(KS), same(SPEC), any()))
+        .thenReturn(found(rows(null, List.of(idRow(1), idRow(2), idRow(3)))));
+    when(tables.runIfExists(eq(KS), same(SPEC), any()))
         .thenAnswer(
-            invocation -> {
-              ObjectNode command = invocation.getArgument(2);
-              if (isIdList(command)) {
-                return found(rows(null, List.of(idRow(1), idRow(2), idRow(3))));
-              }
-              return command.at("/deleteOne/filter/memory_id").asText().equals(uuid(2))
-                  ? Uni.createFrom().item(MemoryOutcome.failed(failure))
-                  : found(ok());
-            });
+            invocation ->
+                ((ObjectNode) invocation.getArgument(2))
+                        .at("/deleteOne/filter/memory_id")
+                        .asText()
+                        .equals(uuid(2))
+                    ? Uni.createFrom().item(MemoryOutcome.failed(failure))
+                    : found(ok()));
 
     ToolResponse response = await(adapter.deleteAll(user("alice")));
 
     assertError(response, "MCP_MEMORY_NOT_CONFIGURED");
     assertThat(tree(response).get("deleted").asInt()).isEqualTo(1);
     // The first failure ends the call.
-    capturedReads(3);
+    capturedReads(1);
+    capturedMutations(2);
   }
 
   /**
@@ -1224,13 +1300,11 @@ class Mem0AdapterTest {
   private void deletesWaitFor(
       int count, Deque<UniEmitter<? super MemoryOutcome<Optional<CommandResult>>>> running) {
     List<ObjectNode> ids = IntStream.range(0, count).mapToObj(Mem0AdapterTest::idRow).toList();
-    when(tables.read(eq(KS), same(SPEC), any()))
+    when(tables.read(eq(KS), same(SPEC), any())).thenReturn(found(rows(null, ids)));
+    when(tables.runIfExists(eq(KS), same(SPEC), any()))
         .thenAnswer(
             invocation ->
-                isIdList(invocation.getArgument(2))
-                    ? found(rows(null, ids))
-                    : Uni.createFrom()
-                        .<MemoryOutcome<Optional<CommandResult>>>emitter(running::add));
+                Uni.createFrom().<MemoryOutcome<Optional<CommandResult>>>emitter(running::add));
   }
 
   @Test
@@ -1249,7 +1323,8 @@ class Mem0AdapterTest {
 
     assertThat(mostAtOnce.get()).isEqualTo(8);
     assertThat(payload(call.join()).get("deleted").asInt()).isEqualTo(30);
-    capturedReads(1 + 30);
+    capturedReads(1);
+    capturedMutations(30);
   }
 
   @Test
@@ -1272,28 +1347,51 @@ class Mem0AdapterTest {
     ToolResponse response = call.join();
     assertError(response, "MCP_MEMORY_NOT_CONFIGURED");
     assertThat(tree(response).get("deleted").asInt()).isEqualTo(7);
-    capturedReads(1 + 8);
+    capturedReads(1);
+    capturedMutations(8);
   }
 
   @Test
   void deleteAllFailedUniPropagates() {
     RuntimeException challenge = new IllegalStateException("token refused");
     when(tables.read(eq(KS), same(SPEC), any()))
+        .thenReturn(found(rows(null, List.of(idRow(1), idRow(2), idRow(3)))));
+    when(tables.runIfExists(eq(KS), same(SPEC), any()))
         .thenAnswer(
-            invocation -> {
-              ObjectNode command = invocation.getArgument(2);
-              if (isIdList(command)) {
-                return found(rows(null, List.of(idRow(1), idRow(2), idRow(3))));
-              }
-              return command.at("/deleteOne/filter/memory_id").asText().equals(uuid(2))
-                  ? Uni.createFrom().failure(challenge)
-                  : found(ok());
-            });
+            invocation ->
+                ((ObjectNode) invocation.getArgument(2))
+                        .at("/deleteOne/filter/memory_id")
+                        .asText()
+                        .equals(uuid(2))
+                    ? Uni.createFrom().failure(challenge)
+                    : found(ok()));
 
     assertThatThrownBy(() -> await(adapter.deleteAll(user("alice")))).isSameAs(challenge);
   }
 
   // ---- shared ----
+
+  @Test
+  void accessDenialStopsEveryToolBeforeArgumentsAndDatabase() {
+    ToolResponse denied =
+        MemoryResults.error(SchemaException.Code.MCP_MEMORY_FEATURE_NOT_ENABLED.get());
+    when(tables.checkAccess(eq(KS), any())).thenReturn(Optional.of(denied));
+
+    for (ToolResponse response :
+        List.of(
+            await(adapter.add("", null, Ids.NONE, null, null, true)),
+            await(adapter.search("", null, Ids.NONE, 0, null, 0.5, true)),
+            await(adapter.list(null, Ids.NONE, 0, 0, 0, true)),
+            await(adapter.get("not-a-uuid")),
+            await(adapter.update("not-a-uuid", null, null, null)),
+            await(adapter.delete("not-a-uuid")),
+            await(adapter.deleteAll(Ids.NONE)))) {
+      assertThat(response).isSameAs(denied);
+    }
+    verifyNoDatabaseCalls();
+    verify(tables, times(3)).checkAccess(KS, McpOAuthScope.READ);
+    verify(tables, times(4)).checkAccess(KS, McpOAuthScope.WRITE);
+  }
 
   @Test
   void readsOnMissingTableFindNothing() {

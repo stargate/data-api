@@ -29,13 +29,13 @@ import java.util.stream.Stream;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
- * Keeps discovery, authentication challenges and audience checks on the same public resource.
+ * Keeps discovery, authentication challenges and audience checks on the same public resource for
+ * each MCP endpoint ({@code /v1/mcp}, {@code /v1/mcp/memory} and each listed framework endpoint
+ * under {@code /v1/mcp/common}).
  *
- * <p>Each MCP endpoint is its own resource, whose identifier is the endpoint's public URL: the
- * default endpoint, the memory endpoint and each listed framework endpoint under {@code
- * /v1/mcp/common}. Every endpoint publishes RFC 9728 §3.1 path-inserted metadata below the
- * well-known path, and the default endpoint also publishes fallback metadata at the well-known path
- * itself.
+ * <p>Each MCP endpoint is its own resource, whose identifier is the endpoint's public URL. Every
+ * endpoint publishes RFC 9728 §3.1 path-inserted metadata below the well-known path, and the
+ * default endpoint also publishes fallback metadata at the well-known path itself.
  *
  * <p>A deployment with one public host configures the public origin with {@code
  * stargate.mcp.auth.public-base-url}. A deployment that serves one public host per database
@@ -353,7 +353,10 @@ public class McpOAuthMetadata {
    */
   public boolean acceptsAudience(RoutingContext context, Set<String> audience) {
     Endpoint addressed = endpointFor(context);
-    String endpoint = (addressed != null ? addressed : defaultEndpoint).publicPath();
+    if (addressed == null) {
+      return false;
+    }
+    String endpoint = addressed.publicPath();
     return audience != null
         && resourceBase(context)
             .map(base -> base.resolve(endpoint).toString())

@@ -140,6 +140,72 @@ class McpFrameworkOAuthTest {
         .isEqualTo("Insufficient OAuth scope: requires astra:db:write");
   }
 
+  @Test
+  void crossEndpointAudienceIsRejectedAndUnlistedFrameworkReturns404BeforeOrigin() {
+    String memoryOnlyToken =
+        tokenWithScope(
+            FIRST_SUBJECT,
+            FIRST_ORG,
+            "write-role",
+            "astra:db:write",
+            PUBLIC_BASE + "/v1/mcp/memory");
+    var wrongAudience =
+        request("tools/list")
+            .header("Authorization", "Bearer " + memoryOnlyToken)
+            .body(rpcPayload(1, "tools/list", Map.of()))
+            .post(MEM0_PATH);
+    assertThat(wrongAudience.statusCode()).as(wrongAudience.asString()).isEqualTo(401);
+
+    // Unlisted framework returns 404 before Origin check even with a disallowed Origin.
+    var unlistedWithBadOrigin =
+        request("tools/list")
+            .header("Origin", "https://evil.example.test")
+            .body(rpcPayload(1, "tools/list", Map.of()))
+            .post(SUPERMEMORY_PATH);
+    assertThat(unlistedWithBadOrigin.statusCode())
+        .as(unlistedWithBadOrigin.asString())
+        .isEqualTo(404);
+  }
+
+  @Test
+  void authDetailsKeyspaceRestrictionHidesAndDeniesFrameworkTools() {
+    String otherKeyspaceToken =
+        tokenWithClaim(
+            "astra:db:write",
+            "astra_auth_details",
+            List.of(
+                Map.of(
+                    "type",
+                    "astra_database",
+                    "keyspaces",
+                    List.of("other_ks"),
+                    "actions",
+                    List.of("read", "write"))),
+            MEM0_RESOURCE);
+
+    var catalog =
+        request("tools/list")
+            .header("Authorization", "Bearer " + otherKeyspaceToken)
+            .body(rpcPayload(1, "tools/list", Map.of()))
+            .post(MEM0_PATH);
+    assertThat(catalog.statusCode()).as(catalog.asString()).isEqualTo(200);
+    assertThat(catalog.jsonPath().getList("result.tools.name", String.class)).isEmpty();
+
+    var deniedCall =
+        request("tools/call")
+            .header("Mcp-Name", "search_memories")
+            .header("Authorization", "Bearer " + otherKeyspaceToken)
+            .body(toolPayload(1, "search_memories", Map.of("query", "tea")))
+            .post(MEM0_PATH);
+    assertThat(deniedCall.statusCode()).as(deniedCall.asString()).isEqualTo(200);
+    assertThat(deniedCall.jsonPath().getBoolean("result.isError")).isTrue();
+    assertThat(
+            deniedCall
+                .jsonPath()
+                .getList("result.structuredContent.errors.errorCode", String.class))
+        .containsExactly("TOKEN_AUTHORIZATION_DETAILS_DENIED");
+  }
+
   public static class FrameworkOAuthProfile implements NoGlobalResourcesTestProfile {
     @Override
     public Map<String, String> getConfigOverrides() {

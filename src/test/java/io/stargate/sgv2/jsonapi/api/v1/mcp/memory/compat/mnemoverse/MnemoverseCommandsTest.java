@@ -106,7 +106,7 @@ class MnemoverseCommandsTest {
     assertThat(body.get("projection"))
         .isEqualTo(
             json(
-                "{\"domain\":1,\"memory_id\":1,\"content\":1,\"superseded_by\":1,"
+                "{\"domain\":1,\"memory_id\":1,\"content\":1,\"concepts\":1,\"superseded_by\":1,"
                     + "\"created_at\":1}"));
 
     JsonNode everywhere =
@@ -146,7 +146,8 @@ class MnemoverseCommandsTest {
     assertThat(body.get("sort")).isEqualTo(json("{\"created_at\":-1,\"memory_id\":-1}"));
     assertThat(body.get("options")).isEqualTo(json("{\"skip\":3,\"limit\":21}"));
     assertThat(body.get("projection"))
-        .isEqualTo(json("{\"domain\":1,\"memory_id\":1,\"content\":1,\"created_at\":1}"));
+        .isEqualTo(
+            json("{\"domain\":1,\"memory_id\":1,\"content\":1,\"concepts\":1,\"created_at\":1}"));
 
     // No skip on a first chunk.
     assertThat(MnemoverseCommands.listAcrossDomains(null, null, 0, 21).get("find").get("options"))

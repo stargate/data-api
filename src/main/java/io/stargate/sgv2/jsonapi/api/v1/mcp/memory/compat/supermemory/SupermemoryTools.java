@@ -1,5 +1,6 @@
 package io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.supermemory;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.quarkiverse.mcp.server.McpServer;
 import io.quarkiverse.mcp.server.Tool;
 import io.quarkiverse.mcp.server.ToolArg;
@@ -15,8 +16,8 @@ import java.util.List;
  * Supermemory can use this endpoint. Each tool passes its arguments one-to-one to {@link
  * SupermemoryAdapter}, which applies the defaults, validates the arguments and runs the commands.
  *
- * <p>Every argument these tools take is declared, because the server refuses a call with an
- * undeclared argument.
+ * <p>Every argument these tools take is declared, including compatibility arguments that are not
+ * supported, because the server refuses a call with an undeclared argument.
  */
 @McpServer("supermemory")
 public class SupermemoryTools {
@@ -53,9 +54,9 @@ public class SupermemoryTools {
       name = "search_memory",
       description =
           "Supermemory-compatible. Finds the memories in one container closest in meaning to a"
-              + " query, at most 10, most similar first. Each result carries the memory id that"
-              + " forget_memory takes. passages is always empty, because this endpoint stores"
-              + " memories, not documents.",
+              + " query, most similar first. Each result carries the memory id that forget_memory"
+              + " takes. passages is always empty, because this endpoint stores memories, not"
+              + " documents.",
       annotations =
           @Tool.Annotations(
               readOnlyHint = true,
@@ -66,23 +67,62 @@ public class SupermemoryTools {
       @ToolArg(description = "Text describing what to look for, at most 1,000 characters")
           String query,
       @ToolArg(
+              description = "How many memories to return, 1 to 50. Defaults to 10.",
+              required = false)
+          Integer limit,
+      @ToolArg(
+              name = "searchMode",
+              description =
+                  "Search mode: \"memories\" (default) or \"hybrid\". \"chunks\" is not supported"
+                      + " because this endpoint stores memories only.",
+              required = false)
+          String searchMode,
+      @ToolArg(
               name = "includeStructuredPassages",
               description =
                   "Accepted for compatibility. It changes nothing: passages is always empty here.",
               required = false)
           Boolean includeStructuredPassages,
+      @ToolArg(
+              description =
+                  "Accepted for compatibility but not supported: vector search does not paginate"
+                      + " with a cursor here.",
+              required = false)
+          String cursor,
+      @ToolArg(
+              description =
+                  "Accepted for compatibility but not supported: metadata filter expressions are"
+                      + " not supported on this endpoint.",
+              required = false)
+          JsonNode filter,
+      @ToolArg(
+              description =
+                  "Accepted for compatibility but not supported: search one container at a time"
+                      + " with namespace instead.",
+              required = false)
+          List<String> namespaces,
       @ToolArg(description = NAMESPACE, required = false) String namespace,
       @ToolArg(name = "containerTag", description = CONTAINER_TAG, required = false)
           String containerTag) {
-    return adapter.search(query, includeStructuredPassages, namespace, containerTag);
+    return adapter.search(
+        query,
+        limit,
+        searchMode,
+        includeStructuredPassages,
+        cursor,
+        filter,
+        namespaces,
+        namespace,
+        containerTag);
   }
 
   @Tool(
       name = "list_memories",
       description =
           "Supermemory-compatible. Lists the memories in one container, newest first, one page"
-              + " at a time, with their ids. Use search_memory instead to find memories by"
-              + " meaning.",
+              + " at a time, with their ids. pagination.totalItems counts at most 10,000 memories,"
+              + " and pages starting at or past 10,000 return no entries. Use search_memory"
+              + " instead to find memories by meaning.",
       annotations =
           @Tool.Annotations(
               readOnlyHint = true,
@@ -122,8 +162,8 @@ public class SupermemoryTools {
       @ToolArg(
               description =
                   "Without ids: the closest memory whose text matches this, ignoring surrounding"
-                      + " whitespace, is deleted. At most 200,000 characters. Ignored when ids"
-                      + " is set.",
+                      + " whitespace, is deleted. At most 200,000 characters. When ids is set,"
+                      + " content is not used to match memories.",
               required = false)
           String content,
       @ToolArg(description = NAMESPACE, required = false) String namespace,

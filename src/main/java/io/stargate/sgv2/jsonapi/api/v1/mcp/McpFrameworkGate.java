@@ -19,8 +19,9 @@ import jakarta.inject.Inject;
 @ApplicationScoped
 public class McpFrameworkGate {
   // Filters run in descending priority, so this runs after request logging (Integer.MAX_VALUE)
-  // and before the Origin filter (CORS + 50), CORS, authentication and authorization.
-  static final int PRIORITY = SecurityHandlerPriorities.CORS + 100;
+  // and host validation (400), and before the Origin filter (CORS + 50), CORS, authentication
+  // and authorization.
+  static final int PRIORITY = SecurityHandlerPriorities.CORS + 75;
 
   private final McpMemoryEndpoints memoryEndpoints;
 

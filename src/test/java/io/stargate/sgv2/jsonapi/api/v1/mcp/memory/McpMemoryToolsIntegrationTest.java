@@ -201,6 +201,7 @@ class McpMemoryToolsIntegrationTest extends McpMemoryTestSupport {
   void defaultNamespaceIsDefault() {
     var stored = ok(call("store_memory", args("keyspace", sharedKeyspace, "content", content(1))));
     assertEquals("default", stored.getString("namespace"));
+    assertThat(ids(list(sharedKeyspace, "default"))).contains(stored.getString("memory_id"));
   }
 
   @Test
@@ -430,6 +431,31 @@ class McpMemoryToolsIntegrationTest extends McpMemoryTestSupport {
   }
 
   @Test
+  void searchOnIncompatibleTableWithUnindexedContentVectorDoesNotAddIndexes() {
+    String keyspace = newKeyspace();
+    createTable(
+        keyspace,
+        MemoryCommands.TABLE,
+        Map.of(
+            "columns",
+            Map.of(
+                "id",
+                "text",
+                MemoryCommands.CONTENT_VECTOR,
+                Map.of("type", "vector", "dimension", 5)),
+            "primaryKey",
+            Map.of("partitionBy", List.of("id"))));
+    var response = call("search_memory", args("keyspace", keyspace, "query", content(0)));
+    assertErrorCode(response, "MCP_MEMORY_TABLE_INCOMPATIBLE");
+    assertThat(structured(response).getJsonArray("errors").getJsonObject(0).getString("message"))
+        .contains("Missing expected columns:");
+    callToolAndAssert(
+        CommandName.Names.LIST_INDEXES,
+        Map.of("keyspace", keyspace, "table", MemoryCommands.TABLE),
+        assertStatusOnlyWithJson(status -> assertThat(status.getJsonArray("indexes")).isEmpty()));
+  }
+
+  @Test
   void collectionNamedAgentMemoryIsLeftAlone() {
     String keyspace = newKeyspace();
     createCollection(keyspace, MemoryCommands.TABLE, Map.of());
@@ -513,5 +539,15 @@ class McpMemoryToolsIntegrationTest extends McpMemoryTestSupport {
         call("delete_memory", args("keyspace", sharedKeyspace, "namespace", ns, "memory_id", id));
     assertErrorCode(missingDelete, "MCP_MEMORY_NOT_FOUND");
     assertTextMatchesStructured(missingDelete);
+  }
+
+  @Test
+  void undeclaredArgumentIsRejectedListingDeclaredArguments() {
+    var response =
+        call("list_memories", args("keyspace", sharedKeyspace, "namespace", "a", "bogus", 1));
+
+    assertThat(response.isError()).isTrue();
+    assertThat(((io.quarkiverse.mcp.server.TextContent) response.content().getFirst()).text())
+        .contains("COMMAND_FIELD_UNKNOWN", "'bogus'", "('keyspace', 'limit', 'namespace')");
   }
 }

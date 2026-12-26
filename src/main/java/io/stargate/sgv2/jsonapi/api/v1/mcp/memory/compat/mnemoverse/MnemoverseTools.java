@@ -29,6 +29,9 @@ public class MnemoverseTools {
   private static final String EXCLUDE_AUTHOR =
       "Accepted for compatibility but not supported: this endpoint does not record who wrote a"
           + " memory. Leave it out.";
+  private static final String CONCEPT_FILTER =
+      "Accepted for compatibility but not supported: filtering by concept is not supported on this"
+          + " endpoint. Leave it out.";
 
   @Inject MnemoverseAdapter adapter;
 
@@ -50,8 +53,8 @@ public class MnemoverseTools {
       @ToolArg(description = "Text of the memory, 1 to 10,000 characters") String content,
       @ToolArg(
               description =
-                  "Up to 256 keywords saved with the memory. They are kept, but search does not"
-                      + " use them yet.",
+                  "Up to 256 non-blank keywords (at most 200 characters each) saved with the"
+                      + " memory and returned on reads. Search does not filter by them yet.",
               required = false)
           List<String> concepts,
       @ToolArg(
@@ -67,8 +70,15 @@ public class MnemoverseTools {
                       + " marked with the new id. Ids that match no memory or could not be marked"
                       + " are named in reason; the new memory is stored either way.",
               required = false)
-          List<String> supersedes) {
-    return adapter.write(content, concepts, domain, supersedes);
+          List<String> supersedes,
+      @ToolArg(
+              name = "occurred_at",
+              description =
+                  "Accepted for compatibility but not supported: this endpoint records creation"
+                      + " time only, not separate event times. Leave it out.",
+              required = false)
+          String occurredAt) {
+    return adapter.write(content, concepts, domain, supersedes, occurredAt);
   }
 
   @Tool(
@@ -98,6 +108,7 @@ public class MnemoverseTools {
                   "Domain to search, matched exactly. Leave it out to search every domain.",
               required = false)
           String domain,
+      @ToolArg(description = CONCEPT_FILTER, required = false) String concept,
       @ToolArg(
               name = "order_by",
               description =
@@ -123,7 +134,16 @@ public class MnemoverseTools {
       @ToolArg(name = "exclude_author", description = EXCLUDE_AUTHOR, required = false)
           String excludeAuthor) {
     return adapter.read(
-        query, topK, domain, orderBy, since, until, includeHistory, diversity, excludeAuthor);
+        query,
+        topK,
+        domain,
+        concept,
+        orderBy,
+        since,
+        until,
+        includeHistory,
+        diversity,
+        excludeAuthor);
   }
 
   @Tool(
@@ -145,8 +165,17 @@ public class MnemoverseTools {
               description = "Domain to list, matched exactly. Leave it out to list every domain.",
               required = false)
           String domain,
+      @ToolArg(description = CONCEPT_FILTER, required = false) String concept,
       @ToolArg(description = SINCE, required = false) String since,
       @ToolArg(description = UNTIL, required = false) String until,
+      @ToolArg(
+              name = "time_basis",
+              description =
+                  "Accepted for compatibility. Only \"added\", the default, is supported;"
+                      + " \"event\" is not supported because separate event times are not"
+                      + " recorded.",
+              required = false)
+          String timeBasis,
       @ToolArg(description = "Page size, 1 to 100. Defaults to 20.", required = false)
           Integer limit,
       @ToolArg(
@@ -157,6 +186,7 @@ public class MnemoverseTools {
           String cursor,
       @ToolArg(name = "exclude_author", description = EXCLUDE_AUTHOR, required = false)
           String excludeAuthor) {
-    return adapter.listRecent(domain, since, until, limit, cursor, excludeAuthor);
+    return adapter.listRecent(
+        domain, concept, since, until, timeBasis, limit, cursor, excludeAuthor);
   }
 }

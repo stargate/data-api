@@ -32,33 +32,46 @@ class McpRequestLoggingPathTest {
   }
 
   @Test
-  void frameworkPathIsLogged() {
+  void frameworkPathsAreLoggedWhetherEnabledOrDisabled() {
     // Outside the default and memory endpoints, so only the framework's own endpoint can match.
-    var logging = new McpRequestLogging();
-    logging.endpointPath = "/service/tools";
-    logging.memoryEndpoints =
-        new McpMemoryEndpoints(
-            Optional.of("/service/memory"),
-            Map.of(MemoryFramework.MNEMOVERSE, "/service/common/mnemoverse"),
-            List.of("mnemoverse"));
-    when(context.normalizedPath()).thenReturn("/service/common/mnemoverse");
+    var logging =
+        new McpRequestLogging(
+            "/service/tools",
+            new McpMemoryEndpoints(
+                Optional.of("/service/memory"),
+                Map.of(
+                    MemoryFramework.MNEMOVERSE, "/service/common/mnemoverse",
+                    MemoryFramework.MEM0, "/service/common/mem0"),
+                List.of("mnemoverse")));
     when(context.request()).thenReturn(mock(HttpServerRequest.class));
+    for (String path : new String[] {"/service/common/mnemoverse", "/service/common/mem0"}) {
+      when(context.normalizedPath()).thenReturn(path);
+      logging.handle(context);
+    }
 
-    logging.handle(context);
-
-    verify(context).addEndHandler(any());
-    verify(context).next();
+    verify(context, org.mockito.Mockito.times(2)).addEndHandler(any());
+    verify(context, org.mockito.Mockito.times(2)).next();
   }
 
   @Test
   void leavesOtherPathsAlone() {
-    var logging = logging("/service/tools", Optional.of("/service/memory"));
-    when(context.normalizedPath()).thenReturn("/service/other");
-
-    logging.handle(context);
+    var logging =
+        new McpRequestLogging(
+            "/service/tools",
+            new McpMemoryEndpoints(
+                Optional.of("/service/memory"),
+                Map.of(MemoryFramework.MNEMOVERSE, "/service/common/mnemoverse"),
+                List.of("mnemoverse")));
+    for (String path :
+        new String[] {
+          "/service/other", "/service/memory-other", "/service/common/mnemoverse-other"
+        }) {
+      when(context.normalizedPath()).thenReturn(path);
+      logging.handle(context);
+    }
 
     verify(context, never()).addEndHandler(any());
-    verify(context).next();
+    verify(context, org.mockito.Mockito.times(3)).next();
   }
 
   @Test
@@ -73,9 +86,6 @@ class McpRequestLoggingPathTest {
   }
 
   private static McpRequestLogging logging(String endpoint, Optional<String> memory) {
-    var logging = new McpRequestLogging();
-    logging.endpointPath = endpoint;
-    logging.memoryEndpoints = new McpMemoryEndpoints(memory, Map.of(), List.of());
-    return logging;
+    return new McpRequestLogging(endpoint, new McpMemoryEndpoints(memory, Map.of(), List.of()));
   }
 }

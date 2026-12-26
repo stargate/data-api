@@ -18,6 +18,8 @@ public class MemoryFrameworkTest {
     assertThat(MemoryFramework.MNEMOVERSE.endpointPathProperty())
         .isEqualTo("stargate.jsonapi.mcp.mnemoverse-endpoint-path");
     assertThat(MemoryFramework.fromId("mem0")).contains(MemoryFramework.MEM0);
+    assertThat(MemoryFramework.fromId("MEM0")).isEmpty();
+    assertThat(MemoryFramework.fromId(" mem0")).isEmpty();
     assertThat(MemoryFramework.fromId("nope")).isEqualTo(Optional.empty());
     assertThat(MemoryFramework.fromId(null)).isEmpty();
   }

@@ -33,6 +33,18 @@ public final class Mem0Commands {
   public static final String METADATA = "metadata";
   public static final String CREATED_AT = "created_at";
   public static final String UPDATED_AT = "updated_at";
+  public static final Set<String> COLUMNS =
+      Set.of(
+          MEMORY_ID,
+          MEMORY,
+          MEMORY_VECTOR,
+          USER_ID,
+          AGENT_ID,
+          APP_ID,
+          RUN_ID,
+          METADATA,
+          CREATED_AT,
+          UPDATED_AT);
 
   /** The id columns, in the order results show them. */
   public static final List<String> ID_COLUMNS = List.of(USER_ID, AGENT_ID, APP_ID, RUN_ID);
@@ -70,6 +82,7 @@ public final class Mem0Commands {
               index("createIndex", UPDATED_AT_INDEX, UPDATED_AT),
               index("createVectorIndex", VECTOR_INDEX, MEMORY_VECTOR)),
           Set.of(),
+          COLUMNS,
           true);
 
   private Mem0Commands() {}

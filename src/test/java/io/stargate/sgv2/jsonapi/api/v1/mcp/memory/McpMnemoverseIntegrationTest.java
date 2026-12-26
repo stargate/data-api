@@ -16,7 +16,6 @@ import io.stargate.sgv2.jsonapi.testresource.DseTestResource;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -26,20 +25,14 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.MethodOrderer;
-import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestMethodOrder;
 
 /**
- * Integration tests for the Mnemoverse-compatible tools at {@code /v1/mcp/common/mnemoverse}. The
- * class starts with no {@code mcp_mnemoverse} keyspace, so the first two tests run in order: reads
- * first, which must create nothing, then the first write, which creates everything. The other tests
- * each use a domain of their own.
+ * Integration tests for the Mnemoverse-compatible tools at {@code /v1/mcp/common/mnemoverse}. Every
+ * test is self-contained and independent of execution order.
  */
 @QuarkusIntegrationTest
 @WithTestResource(value = DseTestResource.class)
-@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class McpMnemoverseIntegrationTest extends McpMemoryTestSupport {
   private static final String MNEMOVERSE_PATH = "/v1/mcp/common/mnemoverse";
   private static final String KEYSPACE = MemoryFramework.MNEMOVERSE.keyspace();
@@ -109,8 +102,9 @@ class McpMnemoverseIntegrationTest extends McpMemoryTestSupport {
   }
 
   @Test
-  @Order(1)
-  void readsBeforeAnyWriteCreateNothing() {
+  void coldStartReadsCreateNothingAndFirstWriteCreatesSchema() {
+    dropKeyspace(KEYSPACE);
+
     assertThat(read(toolArgs("query", content(0)))).isEmpty();
     assertThat(read(toolArgs("query", content(0), "domain", "general"))).isEmpty();
 
@@ -122,11 +116,7 @@ class McpMnemoverseIntegrationTest extends McpMemoryTestSupport {
     assertThat(inDomain.getString("next_cursor")).isNull();
 
     assertKeyspaceExists(false);
-  }
 
-  @Test
-  @Order(2)
-  void firstWriteCreatesKeyspaceTableAndIndexes() {
     var response = callMnemoverse("memory_write", toolArgs("content", content(0)));
     var written = ok(response);
     assertTextMatchesStructured(response);
@@ -289,41 +279,58 @@ class McpMnemoverseIntegrationTest extends McpMemoryTestSupport {
     assertThat(replaced.getString("memory_id")).isEqualTo(old);
     assertThat(replaced.getString("superseded_by")).isEqualTo(replacement);
 
-    // The listing still shows every memory.
-    assertThat(
-            ids(
-                ok(callMnemoverse("memory_list_recent", toolArgs("domain", domain)))
-                    .getJsonArray("items")))
-        .containsExactly(replacement, kept, old);
+    // The listing still shows every memory and returns stored concepts.
+    var listedItems =
+        ok(callMnemoverse("memory_list_recent", toolArgs("domain", domain))).getJsonArray("items");
+    assertThat(ids(listedItems)).containsExactly(replacement, kept, old);
+    assertThat(listedItems.getJsonObject(0).getJsonArray("concepts").getList())
+        .containsExactly("data");
+    var readReplacement =
+        read(toolArgs("query", content(5), "domain", domain, "top_k", 1)).getJsonObject(0);
+    assertThat(readReplacement.getString("memory_id")).isEqualTo(replacement);
+    assertThat(readReplacement.getJsonArray("concepts").getList()).containsExactly("data");
   }
 
   @Test
-  void listRecentCursorWalksPagesWithAndWithoutDomain() throws InterruptedException {
-    // Every earlier memory was written before this time, and every memory below after it, so a
-    // listing across domains from this time sees only these rows.
-    Instant since = Instant.now().truncatedTo(ChronoUnit.MILLIS).plusMillis(1);
-    Thread.sleep(5);
-    String domain = randomName("walk_");
-    Set<String> written = new HashSet<>();
+  void listRecentCursorWalksPagesWithAndWithoutDomain() {
+    // Write across two domains so cross-domain pagination actually merges multiple partitions.
+    String domainA = randomName("walk_a_");
+    String domainB = randomName("walk_b_");
+    Set<String> domainAIds = new HashSet<>();
+    Set<String> allWritten = new HashSet<>();
     for (int i = 0; i < 25; i++) {
-      written.add(write(domain, "walk row " + i));
+      String id = write(domainA, "walk row a " + i);
+      domainAIds.add(id);
+      allWritten.add(id);
+    }
+    for (int i = 0; i < 6; i++) {
+      allWritten.add(write(domainB, "walk row b " + i));
     }
 
-    List<List<String>> inDomain = walk(toolArgs("domain", domain, "limit", 10));
+    List<List<String>> inDomain = walk(toolArgs("domain", domainA, "limit", 10));
     assertThat(inDomain).extracting(List::size).containsExactly(10, 10, 5);
     List<String> domainIds = inDomain.stream().flatMap(List::stream).toList();
-    assertThat(new HashSet<>(domainIds)).isEqualTo(written).hasSize(25);
+    assertThat(new HashSet<>(domainIds)).isEqualTo(domainAIds).hasSize(25);
     // Newest first: ids are UUIDv7, so in one domain they fall from page to page.
     for (int i = 1; i < domainIds.size(); i++) {
       assertThat(UUID.fromString(domainIds.get(i)))
           .isLessThan(UUID.fromString(domainIds.get(i - 1)));
     }
 
+    // Use the server-recorded created_at of the oldest row written in this test to scope the
+    // cross-domain walk without relying on Thread.sleep or local clock alignment.
+    List<JsonObject> domainARows = new ArrayList<>();
+    walk(toolArgs("domain", domainA, "limit", 25), domainARows);
+    String oldestCreatedAt = domainARows.getLast().getString("created_at");
+
     List<JsonObject> rows = new ArrayList<>();
-    List<List<String>> acrossDomains = walk(toolArgs("since", since.toString(), "limit", 10), rows);
-    assertThat(acrossDomains).extracting(List::size).containsExactly(10, 10, 5);
+    List<List<String>> acrossDomains =
+        walk(toolArgs("since", oldestCreatedAt, "time_basis", "added", "limit", 10), rows);
     List<String> acrossIds = acrossDomains.stream().flatMap(List::stream).toList();
-    assertThat(new HashSet<>(acrossIds)).isEqualTo(written).hasSize(25);
+    assertThat(acrossIds).containsAll(allWritten).doesNotHaveDuplicates();
+    assertThat(acrossDomains.size()).isGreaterThanOrEqualTo(3);
+    assertThat(rows.stream().map(r -> r.getString("domain")).distinct().toList())
+        .contains(domainA, domainB);
     for (int i = 1; i < rows.size(); i++) {
       assertThat(Instant.parse(rows.get(i).getString("created_at")))
           .isBeforeOrEqualTo(Instant.parse(rows.get(i - 1).getString("created_at")));
@@ -331,12 +338,15 @@ class McpMnemoverseIntegrationTest extends McpMemoryTestSupport {
 
     // A cursor from one domain does not continue a listing of every domain.
     String cursor =
-        ok(callMnemoverse("memory_list_recent", toolArgs("domain", domain, "limit", 10)))
+        ok(callMnemoverse("memory_list_recent", toolArgs("domain", domainA, "limit", 10)))
             .getString("next_cursor");
     assertThat(cursor).isNotNull();
     assertErrorCode(
         callMnemoverse("memory_list_recent", toolArgs("cursor", cursor)),
         "MCP_MEMORY_INVALID_ARGUMENT");
+    assertErrorCode(
+        callMnemoverse("memory_list_recent", toolArgs("time_basis", "event")),
+        "MCP_MEMORY_ARGUMENT_NOT_SUPPORTED");
   }
 
   /** Lists every page, following next_cursor; returns each page's ids. */
@@ -379,12 +389,18 @@ class McpMnemoverseIntegrationTest extends McpMemoryTestSupport {
                   .forEach(t -> assertThat(t.description()).contains("Mnemoverse-compatible"));
 
               assertArguments(
-                  tools.get("memory_write"), "content", "concepts", "domain", "supersedes");
+                  tools.get("memory_write"),
+                  "content",
+                  "concepts",
+                  "domain",
+                  "supersedes",
+                  "occurred_at");
               assertArguments(
                   tools.get("memory_read"),
                   "query",
                   "top_k",
                   "domain",
+                  "concept",
                   "order_by",
                   "since",
                   "until",
@@ -394,8 +410,10 @@ class McpMnemoverseIntegrationTest extends McpMemoryTestSupport {
               assertArguments(
                   tools.get("memory_list_recent"),
                   "domain",
+                  "concept",
                   "since",
                   "until",
+                  "time_basis",
                   "limit",
                   "cursor",
                   "exclude_author");

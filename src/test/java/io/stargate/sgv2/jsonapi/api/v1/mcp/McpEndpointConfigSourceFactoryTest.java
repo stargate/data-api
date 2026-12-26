@@ -9,7 +9,6 @@ import io.smallrye.config.SmallRyeConfigBuilder;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.MemoryFramework;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -263,12 +262,8 @@ class McpEndpointConfigSourceFactoryTest {
             config.getOptionalValue(
                 McpEndpointConfigSourceFactory.MEMORY_ENDPOINT_PATH, String.class))
         .isEmpty();
-    assertThat(McpEndpointConfigSourceFactory.allTransportPaths("/v1/mcp", Optional.empty()))
-        .hasSize(1);
-    assertThat(
-            McpEndpointConfigSourceFactory.allTransportPaths(
-                "/v1/mcp", Optional.of("/v1/mcp/memory")))
-        .hasSize(2);
+    assertThat(config.getValue("quarkus.http.auth.permission.mcp.paths", String.class))
+        .isEqualTo("/v1/mcp,/v1/mcp/,/v1/mcp/sse,/v1/mcp/sse/,/v1/mcp/messages/*");
   }
 
   @Test
@@ -353,6 +348,19 @@ class McpEndpointConfigSourceFactoryTest {
         .isEqualTo(
             "/.well-known/oauth-protected-resource,"
                 + "/.well-known/oauth-protected-resource/api/json/v1/mcp");
+  }
+
+  @Test
+  void rootMemoryEndpointDoesNotAddTrailingSlashToMetadataPath() {
+    var config =
+        config(
+            Map.of(
+                "quarkus.mcp.server.http.root-path", "/v1/mcp",
+                "quarkus.mcp.server.memory.http.root-path", "/"));
+    assertThat(config.getValue("quarkus.http.auth.permission.mcp-metadata.paths", String.class))
+        .isEqualTo(
+            "/.well-known/oauth-protected-resource,"
+                + "/.well-known/oauth-protected-resource/v1/mcp");
   }
 
   @Test

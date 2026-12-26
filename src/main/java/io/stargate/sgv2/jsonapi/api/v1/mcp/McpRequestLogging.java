@@ -8,6 +8,7 @@ import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
+import java.util.Objects;
 import java.util.Set;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.slf4j.Logger;
@@ -21,10 +22,16 @@ public class McpRequestLogging {
   private static final Logger LOGGER = LoggerFactory.getLogger(McpRequestLogging.class);
   private static final Set<String> METHODS = Set.of("server/discover", "tools/list", "tools/call");
 
-  @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH)
-  String endpointPath;
+  private final String endpointPath;
+  private final McpMemoryEndpoints memoryEndpoints;
 
-  @Inject McpMemoryEndpoints memoryEndpoints;
+  @Inject
+  public McpRequestLogging(
+      @ConfigProperty(name = McpEndpointConfigSourceFactory.ENDPOINT_PATH) String endpointPath,
+      McpMemoryEndpoints memoryEndpoints) {
+    this.endpointPath = Objects.requireNonNull(endpointPath, "endpointPath");
+    this.memoryEndpoints = Objects.requireNonNull(memoryEndpoints, "memoryEndpoints");
+  }
 
   void register(@Observes Filters filters) {
     // Run before authentication and MCP parsing, so failures there are protected too.
@@ -34,8 +41,8 @@ public class McpRequestLogging {
   void handle(RoutingContext context) {
     String path = context.normalizedPath();
     if (!isUnder(path, endpointPath)
-        && memoryEndpoints.enabledTransportPaths().stream()
-            .noneMatch(paths -> isUnder(path, paths.endpoint()))) {
+        && memoryEndpoints.configuredEndpointPaths().stream()
+            .noneMatch(endpoint -> isUnder(path, endpoint))) {
       context.next();
       return;
     }
