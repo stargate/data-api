@@ -8,12 +8,14 @@ import io.quarkiverse.mcp.server.ToolResponse;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.MemoryOutcome;
 import io.stargate.sgv2.jsonapi.api.v1.mcp.memory.compat.CompatArgs;
 import io.stargate.sgv2.jsonapi.config.OperationsConfig;
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -462,14 +464,24 @@ public final class Mem0Filters {
             CompatArgs.invalid(
                 "'" + where + "' is not an ISO-8601 timestamp or date: '" + text + "'."));
       }
+      // Cassandra stores millisecond timestamps. For a timestamp with sub-millisecond nanos
+      // (m < p < m + 1ms), integer-millisecond rows match:
+      //   gte p  <=>  >= m + 1ms    gt p  <=>  > m
+      //   lte p  <=>  <= m          lt p  <=>  < m + 1ms
+      boolean roundUp = operator.equals("gte") || operator.equals("lt");
+      Instant millis;
       try {
-        parsed.toEpochMilli();
-      } catch (ArithmeticException e) {
+        millis = parsed.truncatedTo(ChronoUnit.MILLIS);
+        if (roundUp && parsed.getNano() % 1_000_000 != 0) {
+          millis = millis.plusMillis(1);
+        }
+        millis.toEpochMilli();
+      } catch (ArithmeticException | DateTimeException e) {
         throw new Reject(
             CompatArgs.invalid(
                 "'" + where + "' timestamp is out of supported range: '" + text + "'."));
       }
-      return parsed;
+      return millis;
     }
 
     private static Instant parseInstant(String text) {
@@ -583,7 +595,8 @@ public final class Mem0Filters {
               "filters",
               "The filters expand to more than "
                   + MAX_SCOPES
-                  + " scopes (each 'OR' branch and each 'in' value is one scope); at most "
+                  + " scopes (each 'OR' branch adds scopes and 'in' list lengths multiply within"
+                  + " a branch); at most "
                   + MAX_SCOPES
                   + " are supported."));
     }

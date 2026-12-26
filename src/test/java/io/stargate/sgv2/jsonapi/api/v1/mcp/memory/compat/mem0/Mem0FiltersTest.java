@@ -560,6 +560,50 @@ public class Mem0FiltersTest {
   }
 
   @Test
+  void subMillisecondTimestampsRoundToCassandraMillisecondPrecision() {
+    // Exact milliseconds stay unchanged for every operator.
+    JsonNode exact =
+        Mem0Filters.toSingleFilter(
+            scopes(
+                parse(
+                    "{\"user_id\":\"u\","
+                        + "\"created_at\":{\"gte\":\"2026-01-01T00:00:00.123000Z\","
+                        + "\"lt\":\"2026-01-01T00:00:00.456000Z\"},"
+                        + "\"updated_at\":{\"gt\":\"2026-01-01T00:00:00.123000Z\","
+                        + "\"lte\":\"2026-01-01T00:00:00.456000Z\"}}")));
+    assertThat(exact.get("created_at"))
+        .isEqualTo(
+            json("{\"$gte\":\"2026-01-01T00:00:00.123Z\",\"$lt\":\"2026-01-01T00:00:00.456Z\"}"));
+    assertThat(exact.get("updated_at"))
+        .isEqualTo(
+            json("{\"$gt\":\"2026-01-01T00:00:00.123Z\",\"$lte\":\"2026-01-01T00:00:00.456Z\"}"));
+
+    // Sub-millisecond nanos: gte and lt round up (+1 ms); gt and lte truncate down.
+    JsonNode subMs =
+        Mem0Filters.toSingleFilter(
+            scopes(
+                parse(
+                    "{\"user_id\":\"u\","
+                        + "\"created_at\":{\"gte\":\"2026-01-01T00:00:00.123500Z\","
+                        + "\"lte\":\"2026-01-01T00:00:00.123900Z\"},"
+                        + "\"updated_at\":{\"gt\":\"2026-01-01T00:00:00.123500Z\","
+                        + "\"lt\":\"2026-01-01T00:00:00.123500Z\"}}")));
+    assertThat(subMs.get("created_at"))
+        .isEqualTo(
+            json("{\"$gte\":\"2026-01-01T00:00:00.124Z\",\"$lte\":\"2026-01-01T00:00:00.123Z\"}"));
+    assertThat(subMs.get("updated_at"))
+        .isEqualTo(
+            json("{\"$gt\":\"2026-01-01T00:00:00.123Z\",\"$lt\":\"2026-01-01T00:00:00.124Z\"}"));
+
+    // Rounding up past Long.MAX_VALUE epoch millis is rejected cleanly as invalid.
+    assertInvalid(
+        parse(
+            "{\"user_id\":\"u\","
+                + "\"created_at\":{\"gte\":\"+292278994-08-17T07:12:55.807500Z\"}}"),
+        "created_at.gte");
+  }
+
+  @Test
   void toSingleFilterKeepsOneScopeFlat() {
     List<Mem0Scope> scopes =
         scopes(

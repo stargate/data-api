@@ -88,11 +88,20 @@ public final class SupermemoryCommands {
 
   /** Vector search in one container; the Data API embeds {@code query}. */
   public static ObjectNode search(String container, String query, int limit) {
+    return search(container, query, limit, null);
+  }
+
+  /**
+   * One page of vector search in one container; the Data API embeds {@code query}. {@code
+   * pageState} is the {@code nextPageState} of the previous page; null reads the first page.
+   */
+  public static ObjectNode search(
+      String container, String query, int limit, @Nullable String pageState) {
     ObjectNode body = F.objectNode();
     body.set("filter", containerFilter(container));
     body.set("projection", readProjection());
     body.set("sort", F.objectNode().put(CONTENT_VECTOR, query));
-    body.set("options", F.objectNode().put("limit", limit));
+    body.set("options", options(limit, pageState));
     return wrap("find", body);
   }
 

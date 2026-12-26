@@ -925,6 +925,18 @@ class Mem0AdapterTest {
         .endsWith(uuid(50), uuid(51), uuid(52));
   }
 
+  @Test
+  void getMemoriesFailsWhenTableDropsMidRead() {
+    when(tables.read(eq(KS), same(SPEC), any()))
+        .thenReturn(found(sortedRowsResult(100, rowsFor("alice", 50))))
+        .thenReturn(missing());
+
+    assertError(
+        await(adapter.list(null, user("alice"), 1, 100, null, null)),
+        "UNEXPECTED_SERVER_ERROR",
+        "unavailable");
+  }
+
   /** Id pages of 5,000 with a next page every time, so a count always reaches the cap. */
   private static CommandResult idPageOf5000(int page) {
     return rows(

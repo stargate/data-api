@@ -22,12 +22,12 @@ import io.stargate.sgv2.jsonapi.config.OperationsConfig;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.io.IOException;
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
@@ -87,7 +87,7 @@ public class MnemoverseAdapter {
   private static final String WRITE_TOOL = "memory_write";
   private static final String READ_TOOL = "memory_read";
   private static final String LIST_TOOL = "memory_list_recent";
-  private static final String NO_AUTHORS = "This endpoint does not record who wrote a memory.";
+  private static final String NO_AUTHORS = "this endpoint does not record who wrote a memory.";
   private static final String NO_CONCEPT_FILTER =
       "filtering by concept is not supported on this endpoint.";
   private static final String NO_EVENT_TIME =
@@ -397,7 +397,7 @@ public class MnemoverseAdapter {
     return Uni.createFrom()
         .deferred(
             () -> {
-              Chunks chunks = new Chunks(effectiveCursor, limit);
+              Chunks chunks = new Chunks(effectiveCursor, upper, limit);
               return Multi.createBy()
                   .repeating()
                   .uni(
@@ -451,17 +451,20 @@ public class MnemoverseAdapter {
   /** The rows of one listing page across domains, as its sorted chunks arrive. */
   private static final class Chunks {
     private final Boundary cursor;
+    private final Instant upper;
     private final int limit;
     private final List<JsonNode> kept = new ArrayList<>();
     private final Set<UUID> keptIds = new HashSet<>();
     private Boundary boundary;
     private int offset;
+    private boolean firstChunk = true;
     private boolean more;
     private boolean done;
     private ToolResponse failure;
 
-    private Chunks(@Nullable Boundary cursor, int limit) {
+    private Chunks(@Nullable Boundary cursor, @Nullable Instant upper, int limit) {
       this.cursor = cursor;
+      this.upper = upper;
       this.limit = limit;
       this.boundary = cursor;
       this.offset = cursor == null ? 0 : cursor.tied();
@@ -473,12 +476,17 @@ public class MnemoverseAdapter {
     }
 
     private Chunks take(MemoryOutcome<Optional<CommandResult>> outcome, int requested) {
+      boolean wasFirstChunk = firstChunk;
+      firstChunk = false;
       if (outcome.isFailed()) {
         failure = outcome.failure();
         done = true;
         return this;
       }
       if (outcome.value().isEmpty()) {
+        if (!wasFirstChunk) {
+          failure = TablePages.tableUnavailableDuringRead();
+        }
         done = true;
         return this;
       }
@@ -486,11 +494,17 @@ public class MnemoverseAdapter {
       offset += rows.size();
       for (JsonNode row : rows) {
         UUID id = memoryId(row);
-        // A row the cursor or this page already covers. Rows written since the last read can
-        // shift the sorted rows, which can bring one back; count skipped rows at the boundary
-        // timestamp so next_cursor.tied stays accurate.
+        // A row the cursor or this page already covers. Only increment boundary.tied when the
+        // query upper bound equals boundary.createdAt() — then no concurrent write at a newer
+        // timestamp can shift older rows down, so a reappearing row at boundary.createdAt() proves
+        // another row exists at that exact timestamp. When upper is null or newer than the
+        // boundary, leaving boundary.tied unchanged is lossless because the next page's
+        // cursor.covers() deduplicates any overlap.
         if ((cursor != null && cursor.covers(row)) || keptIds.contains(id)) {
-          if (boundary != null && boundary.createdAt().equals(createdAt(row))) {
+          if (upper != null
+              && boundary != null
+              && upper.equals(boundary.createdAt())
+              && upper.equals(createdAt(row))) {
             boundary = new Boundary(boundary.createdAt(), boundary.memoryId(), boundary.tied() + 1);
           }
           continue;
@@ -813,7 +827,7 @@ public class MnemoverseAdapter {
     try {
       Instant.parse(node.asText()).toEpochMilli();
       return true;
-    } catch (DateTimeParseException | ArithmeticException e) {
+    } catch (DateTimeException | ArithmeticException e) {
       return false;
     }
   }
@@ -918,7 +932,7 @@ public class MnemoverseAdapter {
       }
       millis.toEpochMilli();
       return MemoryOutcome.ok(millis);
-    } catch (DateTimeParseException | ArithmeticException e) {
+    } catch (DateTimeException | ArithmeticException e) {
       return MemoryOutcome.failed(invalid);
     }
   }

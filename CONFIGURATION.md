@@ -133,7 +133,7 @@ that service is integrated.
 | `quarkus.mcp.server.memory.http.root-path`         | `string` | `/v1/mcp/memory` | Path of the memory endpoint below `quarkus.http.root-path`. Named MCP servers (`memory`, `mem0`, `supermemory`, `mnemoverse`) in `application.yaml` repeat the settings of the default MCP server, which named servers do not inherit. |
 
 The server creates a memory table only when all three `vectorize` properties are set; leaving all three
-unset makes memory calls that need the table return `MCP_MEMORY_NOT_CONFIGURED`, while setting only
+unset makes writes that need to create a missing table return `MCP_MEMORY_NOT_CONFIGURED`, while setting only
 a subset, blank names or a non-positive dimension stops startup. For Astra, `nvidia`, `NV-Embed-QA` and
 `1024` need no API key. The commented example in `application.yaml` shows the same values. Changing
 them later does not change a table that already exists. With OAuth, `/v1/mcp/memory` and each listed

@@ -355,6 +355,30 @@ class SupermemoryAdapterTest {
   }
 
   @Test
+  void searchAndForgetContentFollowNextPageState() {
+    when(tables.search(eq(KS), same(SPEC), any()))
+        .thenAnswer(
+            invocation -> {
+              ObjectNode cmd = invocation.getArgument(2);
+              return pageState(cmd) == null
+                  ? found(rows("p2", List.of(row(uuid(1), "first tea"), row(uuid(2), "second"))))
+                  : found(rows(null, List.of(row(uuid(3), "exact tea"), row(uuid(4), "fourth"))));
+            });
+    when(tables.runIfExists(eq(KS), same(SPEC), any())).thenReturn(found(ok()));
+
+    JsonNode searched =
+        payload(await(adapter.search("tea", 3, null, null, null, null, null, "work", null)));
+    assertThat(ids(searched.get("results"))).containsExactly(uuid(1), uuid(2), uuid(3));
+    assertThat(searched.get("total").asInt()).isEqualTo(3);
+
+    JsonNode forgotten = payload(await(adapter.forget(null, "exact tea", "work", null)));
+    assertThat(forgotten.get("success").asBoolean()).isTrue();
+    assertThat(forgotten.get("id").asText()).isEqualTo(uuid(3));
+    assertThat(forgotten.get("forgotten"))
+        .isEqualTo(json("[{\"id\":\"" + uuid(3) + "\",\"memory\":\"exact tea\"}]"));
+  }
+
+  @Test
   void readsOnMissingTableFindNothing() {
     when(tables.search(eq(KS), same(SPEC), any())).thenReturn(missing());
     when(tables.read(eq(KS), same(SPEC), any())).thenReturn(missing());

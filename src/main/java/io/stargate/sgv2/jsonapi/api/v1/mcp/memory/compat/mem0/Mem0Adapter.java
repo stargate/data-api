@@ -606,7 +606,9 @@ public class Mem0Adapter {
                                     return false;
                                   }
                                   if (outcome.value().isEmpty()) {
-                                    if (totalCount[0] == null && kept.isEmpty()) {
+                                    if (i > 0) {
+                                      failure[0] = TablePages.tableUnavailableDuringRead();
+                                    } else if (totalCount[0] == null && kept.isEmpty()) {
                                       totalCount[0] = 0;
                                     }
                                     return false;

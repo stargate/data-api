@@ -943,6 +943,53 @@ class MnemoverseAdapterTest {
   }
 
   @Test
+  void crossDomainConcurrentWriteNewerThanBoundaryDoesNotInflateTied() {
+    FakeTable table = fakeTable(PAGE_SIZE);
+    for (int i = 1; i <= 60; i++) {
+      table.rows.add(row(i % 2 == 0 ? "a" : "b", i, T0.plusSeconds(i)));
+    }
+    int[] readCount = {0};
+    when(tables.read(eq(KS), same(SPEC), any()))
+        .thenAnswer(
+            invocation -> {
+              if (++readCount[0] == 2) {
+                // Concurrent write newer than page 1's boundary (T0+11) shifts row 11 into chunk 2.
+                table.rows.add(row("a", 99, T0.plusSeconds(100)));
+              }
+              return table.answer(invocation.getArgument(2));
+            });
+
+    JsonNode first = payload(list(null, 50, null));
+    assertThat(ids(first.get("items")))
+        .containsExactlyElementsOf(
+            IntStream.iterate(60, i -> i - 1).limit(50).mapToObj(i -> uuid(i)).toList());
+    String cursor = first.get("next_cursor").asText();
+    JsonNode decoded =
+        json(new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8));
+    assertThat(decoded.get("tied").asInt()).isEqualTo(1);
+
+    JsonNode second = payload(list(null, 50, cursor));
+    assertThat(ids(second.get("items")))
+        .containsExactlyElementsOf(
+            IntStream.iterate(10, i -> i - 1).limit(10).mapToObj(i -> uuid(i)).toList());
+    assertThat(second.get("next_cursor").isNull()).isTrue();
+  }
+
+  @Test
+  void crossDomainListFailsWhenTableDropsMidRead() {
+    List<ObjectNode> chunk1 =
+        IntStream.iterate(60, i -> i - 1)
+            .limit(50)
+            .mapToObj(i -> row("a", i, T0.plusSeconds(i)))
+            .toList();
+    when(tables.read(eq(KS), same(SPEC), any()))
+        .thenReturn(found(rows(null, chunk1)))
+        .thenReturn(missing());
+
+    assertError(list(null, 50, null), "UNEXPECTED_SERVER_ERROR", "unavailable");
+  }
+
+  @Test
   void crossDomainCursorWithEarlierUntilResetsOffset() {
     FakeTable table = fakeTable(PAGE_SIZE);
     table.rows.add(row("a", 1, T0));

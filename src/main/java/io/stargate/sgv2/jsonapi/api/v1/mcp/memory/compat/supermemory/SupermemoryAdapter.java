@@ -169,17 +169,14 @@ public class SupermemoryAdapter {
           }
           String c = container.value();
           long started = System.nanoTime();
-          return tables
-              .search(KEYSPACE, TABLE, SupermemoryCommands.search(c, query, wanted))
+          return searchRows(c, query, wanted)
               .map(
                   o -> {
                     if (o.isFailed()) {
                       return o.failure();
                     }
                     List<Map<String, Object>> results =
-                        o.value().map(TablePages::documents).orElse(List.of()).stream()
-                            .map(SupermemoryAdapter::idAndText)
-                            .toList();
+                        o.value().stream().map(SupermemoryAdapter::idAndText).toList();
                     Map<String, Object> payload = new LinkedHashMap<>();
                     payload.put("query", query);
                     payload.put("namespace", c);
@@ -305,6 +302,38 @@ public class SupermemoryAdapter {
             () -> {
               Optional<ToolResponse> denied = tables.checkAccess(KEYSPACE, requiredScope);
               return denied.isPresent() ? done(denied.get()) : action.get();
+            });
+  }
+
+  /**
+   * Vector-searches a container across any database pages until {@code limit} rows arrive or there
+   * is no next page.
+   */
+  private Uni<MemoryOutcome<List<JsonNode>>> searchRows(String container, String query, int limit) {
+    return Uni.createFrom()
+        .deferred(
+            () -> {
+              List<JsonNode> rows = new ArrayList<>();
+              return TablePages.forEach(
+                      pageState ->
+                          tables.search(
+                              KEYSPACE,
+                              TABLE,
+                              SupermemoryCommands.search(container, query, limit, pageState)),
+                      page -> {
+                        for (JsonNode row : page) {
+                          if (rows.size() >= limit) {
+                            return false;
+                          }
+                          rows.add(row);
+                        }
+                        return rows.size() < limit;
+                      })
+                  .map(
+                      failure ->
+                          failure
+                              .map(MemoryOutcome::<List<JsonNode>>failed)
+                              .orElseGet(() -> MemoryOutcome.ok(rows)));
             });
   }
 
@@ -464,15 +493,13 @@ public class SupermemoryAdapter {
   }
 
   private Uni<ToolResponse> forgetContent(String container, String wanted) {
-    return tables
-        .search(
-            KEYSPACE, TABLE, SupermemoryCommands.search(container, wanted, DEFAULT_SEARCH_LIMIT))
+    return searchRows(container, wanted, DEFAULT_SEARCH_LIMIT)
         .flatMap(
             o -> {
               if (o.isFailed()) {
                 return done(o.failure());
               }
-              List<JsonNode> closest = o.value().map(TablePages::documents).orElse(List.of());
+              List<JsonNode> closest = o.value();
               Optional<JsonNode> match =
                   closest.stream()
                       .filter(

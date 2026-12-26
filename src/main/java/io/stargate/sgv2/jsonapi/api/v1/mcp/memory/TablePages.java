@@ -83,6 +83,14 @@ public final class TablePages {
         : Optional.empty();
   }
 
+  /** Error returned when a memory table disappears after the first page or chunk of a read. */
+  public static ToolResponse tableUnavailableDuringRead() {
+    return MemoryResults.error(
+        ServerException.Code.UNEXPECTED_SERVER_ERROR.withPreformattedMessage(
+            "The memory table became unavailable while reading additional pages. Retry the"
+                + " request."));
+  }
+
   /** Where the reading is: the next page state, and whether and why it stopped. */
   private static final class Cursor {
     private final Set<String> seenPageStates = new HashSet<>();
@@ -100,11 +108,7 @@ public final class TablePages {
         done = true;
       } else if (outcome.value().isEmpty()) {
         if (!wasFirstPage) {
-          failure =
-              MemoryResults.error(
-                  ServerException.Code.UNEXPECTED_SERVER_ERROR.withPreformattedMessage(
-                      "The memory table became unavailable while reading additional pages. Retry"
-                          + " the request."));
+          failure = tableUnavailableDuringRead();
         }
         done = true;
       } else {
